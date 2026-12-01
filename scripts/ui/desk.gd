@@ -7,6 +7,7 @@ const C_INK := Color("#2b2a33")
 const C_ACCENT := Color("#d9708f")
 const C_GOOD := Color("#5c9e7a")
 const C_SMOG := Color("#6f6a5e")
+const C_CITATION := Color("#b8323f")
 
 var sim: ShiftSim
 var case_index := 0
@@ -22,6 +23,8 @@ var _glass_btn: Button
 var _glass_view: ColorRect
 var _glass_text: Label
 var _status: Label
+var _citation: PanelContainer
+var _citation_text: RichTextLabel
 var _overlay: PanelContainer
 var _dim: ColorRect
 var _overlay_text: RichTextLabel
@@ -75,6 +78,7 @@ func _build_ui() -> void:
 	_deny = _button("DENY", func(): _stamp("deny"))
 	stamps.add_child(_approve)
 	stamps.add_child(_deny)
+	_build_citation_slip()
 
 	# Right: rules + the Glass
 	var right := VBoxContainer.new()
@@ -132,6 +136,39 @@ func _build_ui() -> void:
 	_overlay_buttons.add_theme_constant_override("separation", 12)
 	ov.add_child(_overlay_buttons)
 	add_child(_overlay)
+
+
+## A small red warning notice under the stamps, shown only after a wrong stamp.
+func _build_citation_slip() -> void:
+	_citation = PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color("#fbe9e9")
+	sb.border_color = C_CITATION
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(4)
+	sb.set_content_margin_all(10)
+	_citation.add_theme_stylebox_override("panel", sb)
+	_citation_text = _rich(15)
+	_citation_text.fit_content = true
+	_citation_text.scroll_active = false
+	_citation_text.add_theme_color_override("default_color", C_CITATION)
+	_citation.add_child(_citation_text)
+	_citation.visible = false
+	_file_box.add_child(_citation)
+
+
+func _show_citation(slip: Dictionary) -> void:
+	if slip.is_empty():
+		_citation.visible = false
+		return
+	var txt := "[b]%s[/b]\n" % slip["title"]
+	for line in slip["lines"]:
+		txt += "%s\n" % line
+	txt += "[i]%s[/i]" % slip["footer"]
+	_citation_text.text = txt
+	_citation.visible = true
+	_citation.modulate.a = 0.0
+	create_tween().tween_property(_citation, "modulate:a", 1.0, 0.25)
 
 
 func _label(text: String, size: int) -> Label:
@@ -205,6 +242,7 @@ func _show_intro() -> void:
 	_overlay.visible = true
 	_dim.visible = true
 	_set_desk_enabled(false)
+	_citation.visible = false
 	_update_status()
 
 
@@ -233,7 +271,8 @@ func _show_case() -> void:
 
 func _stamp(verdict: String) -> void:
 	var c: Dictionary = sim.cases[case_index]
-	sim.decide(c, verdict)
+	var entry := sim.decide(c, verdict)
+	_show_citation(sim.citation(entry))
 	if verdict == "approve" and c["named"]:
 		_refresh_glass("%s smiles. She looks a little older than yesterday." % c["name"])
 	case_index += 1
@@ -286,7 +325,8 @@ func _show_summary() -> void:
 			total += 1
 			if h["verdict"] == "approve":
 				approved += 1
-	_overlay_text.text = "[center][b]End of shift %d[/b]\n\nApproved %d of %d files.\nThe Board is %s.[/center]" % [sim.day, approved, total, "pleased" if int(sim.scores["compliance"]) > 0 else "watching"]
+	_citation.visible = false
+	_overlay_text.text = "[center][b]End of shift %d[/b]\n\nApproved %d of %d files.\nCitations: %d\nThe Board is %s.[/center]" % [sim.day, approved, total, sim.citations_on_day(sim.day), "pleased" if int(sim.scores["compliance"]) > 0 else "watching"]
 	_clear_overlay_buttons()
 	if sim.is_finished():
 		_overlay_buttons.add_child(_button("Clock out", _show_ending))

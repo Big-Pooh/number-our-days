@@ -67,9 +67,40 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	elif correct == "approve" and after < PROTECT_THRESHOLD_YEARS:
 		delta["conscience"] = 1
 	_apply(delta)
-	var entry := {"day": day, "case": case["id"], "verdict": verdict, "correct": correct, "delta": delta}
+	var entry := {
+		"day": day, "case": case["id"], "verdict": verdict, "correct": correct, "delta": delta,
+		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules),
+	}
 	history.append(entry)
 	return entry
+
+
+## The citation slip for a decision entry: {} when the verdict was correct, otherwise
+## {"title", "lines", "footer"} where lines are the broken rules' texts (wrong approval)
+## or the wrongful-denial line (wrong denial). Text comes from data/shifts.json.
+func citation(entry: Dictionary) -> Dictionary:
+	if not bool(entry.get("cited", false)):
+		return {}
+	var slip: Dictionary = content["shifts"].get("citation_slip", {})
+	var lines := []
+	var broken: Array = entry.get("broken", [])
+	if broken.is_empty():
+		lines.append(String(slip.get("wrongful_denial", "")))
+	else:
+		var rules: Array = Content.shift_for_day(content, int(entry["day"])).get("rules", [])
+		for rid in broken:
+			for r in rules:
+				if r["id"] == rid:
+					lines.append(("%s %s" % [String(slip.get("rule_prefix", "")), r["text"]]).strip_edges())
+	return {"title": String(slip.get("title", "")), "lines": lines, "footer": String(slip.get("footer", ""))}
+
+
+func citations_on_day(p_day: int) -> int:
+	var n := 0
+	for h in history:
+		if int(h["day"]) == p_day and bool(h.get("cited", false)):
+			n += 1
+	return n
 
 
 func peek_glass() -> bool:
