@@ -1,0 +1,309 @@
+extends Control
+## The Comfort Bureau desk. Builds its UI in code (no art assets yet) and drives Game.sim.
+## Flow per shift: intro -> files (approve/deny) -> Board directive -> summary. After day 7: ending.
+
+const C_BG := Color("#f4efe6")
+const C_INK := Color("#2b2a33")
+const C_ACCENT := Color("#d9708f")
+const C_GOOD := Color("#5c9e7a")
+const C_SMOG := Color("#6f6a5e")
+
+var sim: ShiftSim
+var case_index := 0
+
+var _bg: ColorRect
+var _title: Label
+var _file_box: VBoxContainer
+var _file_text: RichTextLabel
+var _approve: Button
+var _deny: Button
+var _rules_text: RichTextLabel
+var _glass_btn: Button
+var _glass_view: ColorRect
+var _glass_text: Label
+var _status: Label
+var _overlay: PanelContainer
+var _dim: ColorRect
+var _overlay_text: RichTextLabel
+var _overlay_buttons: HBoxContainer
+
+
+func _ready() -> void:
+	_build_ui()
+	sim = Game.new_run()
+	_show_intro()
+
+
+# ---------- UI construction ----------
+
+func _build_ui() -> void:
+	_bg = ColorRect.new()
+	_bg.color = C_BG
+	_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_bg)
+
+	var root := MarginContainer.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	for side in ["left", "right", "top", "bottom"]:
+		root.add_theme_constant_override("margin_" + side, 24)
+	add_child(root)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 12)
+	root.add_child(col)
+
+	_title = _label("COMFORT BUREAU", 28)
+	col.add_child(_title)
+
+	var row := HBoxContainer.new()
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 16)
+	col.add_child(row)
+
+	# Left: the citizen file
+	_file_box = VBoxContainer.new()
+	_file_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_file_box.size_flags_stretch_ratio = 1.2
+	row.add_child(_file_box)
+	_file_text = _rich(20)
+	_file_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_file_box.add_child(_panel(_file_text))
+	var stamps := HBoxContainer.new()
+	stamps.add_theme_constant_override("separation", 12)
+	_file_box.add_child(stamps)
+	_approve = _button("APPROVE", func(): _stamp("approve"))
+	_deny = _button("DENY", func(): _stamp("deny"))
+	stamps.add_child(_approve)
+	stamps.add_child(_deny)
+
+	# Right: rules + the Glass
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", 12)
+	row.add_child(right)
+	_rules_text = _rich(16)
+	_rules_text.custom_minimum_size = Vector2(0, 180)
+	right.add_child(_panel(_rules_text))
+	_glass_view = ColorRect.new()
+	_glass_view.custom_minimum_size = Vector2(0, 200)
+	_glass_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right.add_child(_glass_view)
+	_glass_text = _label("", 16)
+	_glass_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_glass_text.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_glass_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_glass_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_glass_view.add_child(_glass_text)
+	_glass_btn = _button("Look into the City View", _peek)
+	right.add_child(_glass_btn)
+
+	_status = _label("", 16)
+	col.add_child(_status)
+
+	# Overlay for intro, directive, summary, ending: a solid card over a dimmed desk
+	_dim = ColorRect.new()
+	_dim.color = Color(0.1, 0.1, 0.14, 0.55)
+	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_dim)
+	_overlay = PanelContainer.new()
+	_overlay.anchor_left = 0.5
+	_overlay.anchor_top = 0.5
+	_overlay.anchor_right = 0.5
+	_overlay.anchor_bottom = 0.5
+	_overlay.offset_left = -380
+	_overlay.offset_right = 380
+	_overlay.offset_top = -190
+	_overlay.offset_bottom = 190
+	var osb := StyleBoxFlat.new()
+	osb.bg_color = C_BG
+	osb.border_color = C_ACCENT
+	osb.set_border_width_all(3)
+	osb.set_corner_radius_all(8)
+	osb.set_content_margin_all(24)
+	_overlay.add_theme_stylebox_override("panel", osb)
+	var ov := VBoxContainer.new()
+	ov.add_theme_constant_override("separation", 16)
+	_overlay.add_child(ov)
+	_overlay_text = _rich(20)
+	_overlay_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	ov.add_child(_overlay_text)
+	_overlay_buttons = HBoxContainer.new()
+	_overlay_buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	_overlay_buttons.add_theme_constant_override("separation", 12)
+	ov.add_child(_overlay_buttons)
+	add_child(_overlay)
+
+
+func _label(text: String, size: int) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", C_INK)
+	return l
+
+
+func _rich(size: int) -> RichTextLabel:
+	var r := RichTextLabel.new()
+	r.bbcode_enabled = true
+	r.fit_content = false
+	r.scroll_active = true
+	r.add_theme_font_size_override("normal_font_size", size)
+	r.add_theme_font_size_override("bold_font_size", size)
+	r.add_theme_color_override("default_color", C_INK)
+	return r
+
+
+func _panel(child: Control) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color.WHITE
+	sb.border_color = C_INK
+	sb.set_border_width_all(2)
+	sb.set_content_margin_all(16)
+	p.add_theme_stylebox_override("panel", sb)
+	p.add_child(child)
+	return p
+
+
+func _button(text: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(160, 48)
+	b.add_theme_font_size_override("font_size", 18)
+	b.pressed.connect(cb)
+	return b
+
+
+func _clear_overlay_buttons() -> void:
+	for c in _overlay_buttons.get_children():
+		c.queue_free()
+
+
+func _set_desk_enabled(on: bool) -> void:
+	_approve.disabled = not on
+	_deny.disabled = not on
+	_glass_btn.disabled = not on or sim.peeked_this_shift
+
+
+# ---------- Flow ----------
+
+func _show_intro() -> void:
+	var shift := sim.start_shift()
+	case_index = 0
+	var lab := sim.labels()
+	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
+	_glass_btn.text = "Look into the %s" % lab["glass"]
+	_refresh_glass("")
+	var rules_txt := "[b]Today's rules[/b]\n"
+	for r in shift.get("rules", []):
+		rules_txt += "- %s\n" % r["text"]
+	_rules_text.text = rules_txt
+	_overlay_text.text = "[center][b]Shift %d[/b]\n\n%d files are waiting.\nEvery approval makes paradise brighter.[/center]" % [sim.day, sim.cases.size()]
+	_clear_overlay_buttons()
+	_overlay_buttons.add_child(_button("Begin shift", _begin_cases))
+	_overlay.visible = true
+	_dim.visible = true
+	_set_desk_enabled(false)
+	_update_status()
+
+
+func _begin_cases() -> void:
+	_overlay.visible = false
+	_dim.visible = false
+	_show_case()
+
+
+func _show_case() -> void:
+	if case_index >= sim.cases.size():
+		_show_directive()
+		return
+	var c: Dictionary = sim.cases[case_index]
+	var lab := sim.labels()
+	var req: Dictionary = c["request"]
+	var price := "%d %s" % [int(req["credits"]), lab["currency"]]
+	if lab["currency"] != "Comfort Credits":
+		price = "%.1f %s" % [float(req["years_cost"]), lab["currency"]]
+	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
+	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d\n\n" % [c["name"], "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"])]
+	txt += "Requests: [b]%s[/b]\nPrice: %s" % [req["label"], price]
+	_file_text.text = txt
+	_set_desk_enabled(true)
+
+
+func _stamp(verdict: String) -> void:
+	var c: Dictionary = sim.cases[case_index]
+	sim.decide(c, verdict)
+	if verdict == "approve" and c["named"]:
+		_refresh_glass("%s smiles. She looks a little older than yesterday." % c["name"])
+	case_index += 1
+	_update_status()
+	_show_case()
+
+
+func _peek() -> void:
+	if sim.peek_glass():
+		var lines := {
+			"none": "Pastel towers. Fountains. Everyone is smiling.",
+			"retired": "A queue outside the Retirement Garden. Nobody comes back out.",
+			"years": "Above every head, a faint number counting down.",
+			"truth": "Beyond the dome: grey sky, rivers of rubbish, one small robot still sweeping.",
+		}
+		_refresh_glass(lines.get(sim.calibration_id(), ""))
+		_glass_btn.disabled = true
+		_update_status()
+
+
+func _refresh_glass(text: String) -> void:
+	var smog := clampf(float(sim.scores["planet"]) / 40.0, 0.0, 1.0) if sim else 0.0
+	_glass_view.color = Color("#bfe3f0").lerp(C_SMOG, smog)
+	_glass_text.text = text if text != "" else "(the %s is quiet)" % (sim.labels()["glass"] if sim else "City View")
+
+
+func _show_directive() -> void:
+	_set_desk_enabled(false)
+	var d := Content.directive_by_id(sim.content, String(sim.shift.get("directive", "")))
+	_overlay_text.text = "[center][b]Directive from the Board[/b]\n\n%s[/center]" % d.get("text", "")
+	_clear_overlay_buttons()
+	for o in d.get("options", []):
+		var oid: String = o["id"]
+		_overlay_buttons.add_child(_button(o["label"], func(): _directive_chosen(oid)))
+	_overlay.visible = true
+	_dim.visible = true
+
+
+func _directive_chosen(option_id: String) -> void:
+	sim.choose_directive(option_id)
+	sim.end_shift()
+	_show_summary()
+
+
+func _show_summary() -> void:
+	var approved := 0
+	var total := 0
+	for h in sim.history:
+		if int(h["day"]) == sim.day:
+			total += 1
+			if h["verdict"] == "approve":
+				approved += 1
+	_overlay_text.text = "[center][b]End of shift %d[/b]\n\nApproved %d of %d files.\nThe Board is %s.[/center]" % [sim.day, approved, total, "pleased" if int(sim.scores["compliance"]) > 0 else "watching"]
+	_clear_overlay_buttons()
+	if sim.is_finished():
+		_overlay_buttons.add_child(_button("Clock out", _show_ending))
+	else:
+		_overlay_buttons.add_child(_button("Next shift", _show_intro))
+	_update_status()
+
+
+func _show_ending() -> void:
+	var e := sim.ending()
+	_overlay_text.text = "[center][b]%s[/b]\n\n%s[/center]" % [e["title"], e["text"]]
+	_clear_overlay_buttons()
+	_overlay_buttons.add_child(_button("Start over", func():
+		sim = Game.new_run()
+		_show_intro()))
+
+
+func _update_status() -> void:
+	var lab := sim.labels()
+	_status.text = "Shift %d   -   Sky clarity %d%%   -   %s" % [sim.day, int(100 - clampf(float(sim.scores["planet"]) / 40.0, 0.0, 1.0) * 100), lab["pulse"]]

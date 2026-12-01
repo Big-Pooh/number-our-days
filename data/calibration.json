@@ -1,0 +1,9 @@
+{
+  "_doc": "Calibration levels strip friendly labels. Each level replaces the labels of all previous levels too. Keys are UI label ids.",
+  "levels": [
+    {"id": "none", "labels": {"currency": "Comfort Credits", "retired": "Retired", "pulse": "Ambience", "glass": "City View"}},
+    {"id": "retired", "labels": {"currency": "Comfort Credits", "retired": "Concluded", "pulse": "Ambience", "glass": "City View"}},
+    {"id": "years", "labels": {"currency": "Years", "retired": "Concluded", "pulse": "Heartbeat", "glass": "The Glass"}},
+    {"id": "truth", "labels": {"currency": "Years of Life", "retired": "Dead", "pulse": "Heartbeat", "glass": "The Glass"}}
+  ]
+}

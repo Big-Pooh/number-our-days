@@ -1,0 +1,61 @@
+{
+  "_doc": "Comfort request types. years_cost is HIDDEN from the player until Calibration level 'years'. credits is the friendly price shown. pollution is added to the Planet score when approved.",
+  "requests": [
+    {
+      "id": "sun_lamp",
+      "label": "Sun Lamp Upgrade",
+      "credits": 12,
+      "years_cost": 0.5,
+      "pollution": 1,
+      "gold": false
+    },
+    {
+      "id": "dream_sleep",
+      "label": "Dream-Sleep Subscription",
+      "credits": 30,
+      "years_cost": 1.5,
+      "pollution": 1,
+      "gold": false
+    },
+    {
+      "id": "garden_view",
+      "label": "Garden-View Apartment",
+      "credits": 55,
+      "years_cost": 3.0,
+      "pollution": 2,
+      "gold": false
+    },
+    {
+      "id": "joy_infusion",
+      "label": "Joy Infusion",
+      "credits": 40,
+      "years_cost": 2.0,
+      "pollution": 1,
+      "gold": false
+    },
+    {
+      "id": "festival_pass",
+      "label": "Festival Pass",
+      "credits": 25,
+      "years_cost": 1.0,
+      "pollution": 3,
+      "gold": false
+    },
+    {
+      "id": "youth_cream",
+      "label": "Youth Cream (Gold)",
+      "credits": 70,
+      "years_cost": 4.0,
+      "pollution": 2,
+      "gold": true
+    },
+    {
+      "id": "private_pod",
+      "label": "Private Travel Pod",
+      "credits": 90,
+      "years_cost": 5.0,
+      "pollution": 4,
+      "gold": false
+    }
+  ]
+}

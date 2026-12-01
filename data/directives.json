@@ -1,0 +1,40 @@
+{
+  "_doc": "One Board directive per shift. Each option applies score deltas. Valid scores: compliance, conscience, planet, clock, truth. flags set named story flags.",
+  "directives": [
+    {"id": "d_welcome", "text": "Welcome to the Comfort Bureau. Every approval makes paradise brighter. Approve with confidence.", "options": [
+      {"id": "comply", "label": "Thank the Board", "deltas": {"compliance": 1}},
+      {"id": "refuse", "label": "Ask what Comfort Credits are made of", "deltas": {"compliance": -1, "truth": 1}},
+      {"id": "fudge", "label": "Nod and say nothing", "deltas": {}}
+    ]},
+    {"id": "d_quota", "text": "The Bureau's approval quota is 90%. Hesitation is a symptom. Please see Wellness if symptoms persist.", "options": [
+      {"id": "comply", "label": "Meet the quota", "deltas": {"compliance": 1, "planet": 2}},
+      {"id": "refuse", "label": "Decide each file on its merits", "deltas": {"compliance": -1, "conscience": 1}},
+      {"id": "fudge", "label": "Log approvals you didn't make", "deltas": {"truth": 1, "clock": -1}}
+    ]},
+    {"id": "d_rebalance", "text": "Citizen Ilie Stan has requested a transfer of 4 Comfort Units from his daughter's account. Authorise.", "options": [
+      {"id": "comply", "label": "Authorise the transfer", "deltas": {"compliance": 1, "conscience": -2}},
+      {"id": "refuse", "label": "Refuse to authorise", "deltas": {"compliance": -1, "conscience": 2}},
+      {"id": "fudge", "label": "Lose the paperwork", "deltas": {"conscience": 1, "clock": -1}}
+    ]},
+    {"id": "d_overtime", "text": "Voluntary overtime is available. Overtime is rewarded with Comfort Credits.", "options": [
+      {"id": "comply", "label": "Work overtime", "deltas": {"compliance": 1, "clock": -2}},
+      {"id": "refuse", "label": "Go home", "deltas": {"compliance": -1}},
+      {"id": "fudge", "label": "Stay late, read the archive", "deltas": {"truth": 2, "clock": -2}}
+    ]},
+    {"id": "d_glass_audit", "text": "The Glass has recorded unauthorised observation from this desk. Explain.", "options": [
+      {"id": "comply", "label": "Apologise and hand over your notes", "deltas": {"compliance": 2, "truth": -1}},
+      {"id": "refuse", "label": "Say the Glass should show the truth", "deltas": {"compliance": -2, "truth": 1, "conscience": 1}},
+      {"id": "fudge", "label": "Blame a calibration fault", "deltas": {"truth": 1}}
+    ]},
+    {"id": "d_broadcast_offer", "text": "A maintenance robot outside the dome is requesting a vent override code. Request denied by default.", "options": [
+      {"id": "comply", "label": "Leave it denied", "deltas": {"compliance": 1}},
+      {"id": "refuse", "label": "Send the code", "deltas": {"compliance": -2, "planet": -3}, "flags": ["robot_has_code"]},
+      {"id": "fudge", "label": "Copy the code for later", "deltas": {"truth": 1}, "flags": ["code_copied"]}
+    ]},
+    {"id": "d_final", "text": "Final directive. The Board thanks you for your years of service. Please confirm your promotion.", "options": [
+      {"id": "comply", "label": "Accept the promotion", "deltas": {"compliance": 2}, "flags": ["accepted_promotion"]},
+      {"id": "refuse", "label": "Broadcast what the Glass shows", "deltas": {"truth": 2, "compliance": -3}, "flags": ["broadcast"]},
+      {"id": "fudge", "label": "Open the vents for the robot", "deltas": {"planet": -5, "compliance": -3}, "flags": ["vents_opened"]}
+    ]}
+  ]
+}

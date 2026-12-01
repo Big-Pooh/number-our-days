@@ -1,0 +1,114 @@
+class_name ShiftSim
+extends RefCounted
+## The whole game state and its rules, with no scene or UI dependency.
+## UI calls: start_shift() -> decide() per case -> choose_directive() -> end_shift(); repeat; then ending().
+
+const SCORE_KEYS := ["compliance", "conscience", "planet", "clock", "truth"]
+const START_CLOCK := 10
+const PROTECT_THRESHOLD_YEARS := 10.0
+const LAST_DAY := 7
+
+var content: Dictionary
+var rng := RandomNumberGenerator.new()
+var seed_value: int
+var day := 0
+var scores := {}
+var flags := {}
+var named_years := {}
+var cases: Array = []
+var shift: Dictionary = {}
+var peeked_this_shift := false
+var directive_done := false
+var history: Array = []  ## one entry per decision, for summaries and tests
+
+
+func _init(p_content: Dictionary = {}, p_seed: int = 1) -> void:
+	content = p_content if not p_content.is_empty() else Content.load_all()
+	seed_value = p_seed
+	rng.seed = p_seed
+	for k in SCORE_KEYS:
+		scores[k] = 0
+	scores["clock"] = START_CLOCK
+	for n in content["citizens"]["named"]:
+		named_years[n["id"]] = float(n["years_left"])
+
+
+func start_shift() -> Dictionary:
+	day += 1
+	shift = Content.shift_for_day(content, day)
+	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years)
+	peeked_this_shift = false
+	directive_done = false
+	return shift
+
+
+func calibration_id() -> String:
+	return String(shift.get("calibration", "none"))
+
+
+func labels() -> Dictionary:
+	return Content.labels_for(content, calibration_id())
+
+
+func decide(case: Dictionary, verdict: String) -> Dictionary:
+	assert(verdict == "approve" or verdict == "deny")
+	var rules: Array = shift.get("rules", [])
+	var correct := Rules.correct_verdict(case, rules)
+	var req: Dictionary = case["request"]
+	var cost := float(req["years_cost"])
+	var after := float(case["years_left"]) - cost
+	var delta := {"compliance": 1 if verdict == correct else -1}
+	if verdict == "approve":
+		delta["planet"] = int(req["pollution"])
+		if after < PROTECT_THRESHOLD_YEARS:
+			delta["conscience"] = -1
+		if case.get("named", false):
+			named_years[case["citizen"]] = max(0.0, float(named_years[case["citizen"]]) - cost)
+	elif correct == "approve" and after < PROTECT_THRESHOLD_YEARS:
+		delta["conscience"] = 1
+	_apply(delta)
+	var entry := {"day": day, "case": case["id"], "verdict": verdict, "correct": correct, "delta": delta}
+	history.append(entry)
+	return entry
+
+
+func peek_glass() -> bool:
+	if peeked_this_shift:
+		return false
+	peeked_this_shift = true
+	_apply({"truth": 1, "clock": -1})
+	return true
+
+
+func choose_directive(option_id: String) -> Dictionary:
+	var d := Content.directive_by_id(content, String(shift.get("directive", "")))
+	for o in d.get("options", []):
+		if o["id"] == option_id:
+			_apply(o.get("deltas", {}))
+			for f in o.get("flags", []):
+				flags[f] = true
+			directive_done = true
+			return o
+	push_error("ShiftSim: unknown directive option %s" % option_id)
+	return {}
+
+
+func end_shift() -> void:
+	_apply({"clock": -1})
+
+
+func is_finished() -> bool:
+	return day >= LAST_DAY
+
+
+func ending() -> Dictionary:
+	return Endings.pick(content["endings"]["endings"], scores, flags)
+
+
+func _apply(delta: Dictionary) -> void:
+	for k in delta:
+		if not scores.has(k):
+			push_error("ShiftSim: unknown score %s" % k)
+			continue
+		scores[k] = int(scores[k]) + int(delta[k])
+	scores["clock"] = max(0, int(scores["clock"]))

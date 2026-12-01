@@ -1,0 +1,32 @@
+{
+    "approve_all": {
+        "ending": "model_employee",
+        "scores": {
+            "clock": 1,
+            "compliance": 19,
+            "conscience": -17,
+            "planet": 93,
+            "truth": -1
+        }
+    },
+    "kind_rebel": {
+        "ending": "whistleblower",
+        "scores": {
+            "clock": 0,
+            "compliance": 25,
+            "conscience": 11,
+            "planet": 34,
+            "truth": 11
+        }
+    },
+    "obedient": {
+        "ending": "model_employee",
+        "scores": {
+            "clock": 1,
+            "compliance": 59,
+            "conscience": -10,
+            "planet": 53,
+            "truth": -1
+        }
+    }
+}

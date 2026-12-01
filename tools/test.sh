@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Runs the full check suite headless. Usage: GODOT=/path/to/godot tools/test.sh
+set -euo pipefail
+: "${GODOT:?set GODOT to the Godot 4.7 binary}"
+cd "$(dirname "$0")/.."
+"$GODOT" --headless --path . --import >/dev/null 2>&1 || true
+# Parse check: every script must load without errors.
+out=$("$GODOT" --headless --path . -s tests/run_tests.gd 2>&1) || { echo "$out"; exit 1; }
+echo "$out" | grep -E "SCRIPT ERROR|Parse Error" && { echo "$out"; exit 1; }
+echo "$out" | tail -n 3

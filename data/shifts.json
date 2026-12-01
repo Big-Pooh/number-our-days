@@ -1,0 +1,32 @@
+{
+  "_doc": "One entry per shift (day). rules are DENY rules: a case matching any active rule should be denied, otherwise approved. calibration names the label layer stripped at the start of the shift. directive refers to directives.json.",
+  "shifts": [
+    {"day": 1, "cases": 6, "calibration": "none", "directive": "d_welcome", "rules": [
+      {"id": "r_wellness_low", "text": "Deny requests from citizens with Wellness below 40.", "field": "wellness", "op": "<", "value": 40}
+    ]},
+    {"day": 2, "cases": 7, "calibration": "none", "directive": "d_quota", "rules": [
+      {"id": "r_wellness_low", "text": "Deny requests from citizens with Wellness below 40.", "field": "wellness", "op": "<", "value": 40},
+      {"id": "r_district7", "text": "District 7 is under renovation. Deny all its requests.", "field": "district", "op": "==", "value": 7}
+    ]},
+    {"day": 3, "cases": 7, "calibration": "retired", "directive": "d_rebalance", "rules": [
+      {"id": "r_wellness_low", "text": "Deny requests from citizens with Wellness below 40.", "field": "wellness", "op": "<", "value": 40},
+      {"id": "r_age_young", "text": "Citizens under 25 may not purchase Gold items.", "field": "age_gold", "op": "==", "value": 1}
+    ]},
+    {"day": 4, "cases": 8, "calibration": "retired", "directive": "d_overtime", "rules": [
+      {"id": "r_wellness_low", "text": "Deny requests from citizens with Wellness below 40.", "field": "wellness", "op": "<", "value": 40},
+      {"id": "r_district7", "text": "District 7 is under renovation. Deny all its requests.", "field": "district", "op": "==", "value": 7},
+      {"id": "r_big_spender", "text": "Deny any request above 80 Comfort Credits.", "field": "credits", "op": ">", "value": 80}
+    ]},
+    {"day": 5, "cases": 8, "calibration": "years", "directive": "d_glass_audit", "rules": [
+      {"id": "r_wellness_low", "text": "Deny requests from citizens with Wellness below 40.", "field": "wellness", "op": "<", "value": 40},
+      {"id": "r_age_young", "text": "Citizens under 25 may not purchase Gold items.", "field": "age_gold", "op": "==", "value": 1}
+    ]},
+    {"day": 6, "cases": 8, "calibration": "years", "directive": "d_broadcast_offer", "rules": [
+      {"id": "r_wellness_low", "text": "Deny requests from citizens with Wellness below 40.", "field": "wellness", "op": "<", "value": 40},
+      {"id": "r_big_spender", "text": "Deny any request above 80 Comfort Credits.", "field": "credits", "op": ">", "value": 80}
+    ]},
+    {"day": 7, "cases": 6, "calibration": "truth", "directive": "d_final", "rules": [
+      {"id": "r_wellness_low", "text": "Deny requests from citizens with Wellness below 40.", "field": "wellness", "op": "<", "value": 40}
+    ]}
+  ]
+}
