@@ -6,37 +6,42 @@ Rules: one item per run; split big items; never invent beyond the top 3; the dai
 - [x] Godot 4.7 project, data files, pure sim (ShiftSim, Rules, CaseGen, Endings), code-built desk UI, headless tests, golden replay, automation docs, agent team.
   - 2026-12-02: set-up run with the owner. 185 tests passing.
 
-## Milestone 1 — A shift that feels good (days 1–2)
+## Playtest by 6 Dec — TOP PRIORITY (owner goal: enjoyable for a human tester by 2026-12-06)
+Goal: a first-time tester plays all 7 shifts in 25–40 minutes, understands what to do within 1 minute, feels the stamps, cares about Mira, gasps at the reveal and sees an ending that reflects their choices. Prefer feel over new systems. The Streamliner may reorder these but not drop the goal.
+- [ ] Shift 1 as a gentle tutorial: 4 files, 1 rule, a one-line hint on the first two files ("Check Wellness against today's rule"), a warm Board welcome. Data-driven (data/shifts.json), no new system.
+- [ ] Keyboard shortcuts: A = approve, D = deny, G = Glass, Enter = continue. Add a test that the actions map to the same sim calls.
+- [ ] UI polish pass: consistent margins, larger stamp buttons with a stamp animation (tween), file card that slides in.
+- [ ] Start screen: title "Number Our Days", Begin, Quit. Wordless pastel dome drawn with Polygon2D shapes.
+- [ ] Mira's arc: her file shows a small portrait (procedural shapes) that ages with her years_left; the Glass shows her after each approval.
+- [ ] Calibration UI: when the level changes at a shift start, animate the old label crossing out and the new one typing in (Credits → Years etc.).
+- [ ] Inspecting the price (click or hover) plays a heartbeat sound (synthesised with AudioStreamGenerator, no files) from calibration level "years" onward.
+- [ ] Balance pass 1 (game-balance agent): Planet scale — approve_all reaches ~93 while the sky uses /40; pick one scale and make the sky reach full smog only in the worst plays. Golden update allowed; log why.
+- [ ] Balance pass 2: compliance rises too easily (approve_all still ends with +19). Make wrong approvals cost more than right ones earn. Golden update allowed.
+- [ ] Glass vignettes in data/glass.json, keyed by calibration level and by recent decisions (approved X → see X's outcome). At least 3 per level.
+- [ ] Shift summary shows: files approved/denied, citations, Board mood, and one line about Mira.
+- [ ] Board directives get a sealed-room visual: a dark panel with a single blinking light and the text typed out.
+- [ ] Ending screens: each ending gets a short wordless image (shapes) plus its text and a "your choices" recap.
+- [ ] Tempo music: a simple synthesised lounge loop whose BPM rises from 70 as your clock and citizens' years fall. One autoload, one variable, tests for the BPM mapping.
+- [ ] The dome jingle: 4-note chime on each approval whose low end grows into a heartbeat by shift 7.
+- [ ] Wordless robot interlude between shifts (20–30 s, skippable): a small robot sweeping the grey surface, drawn with shapes. Its scene changes with Planet.
+- [ ] Playtest pass: the first-time-player and senior-game-designer agents play the web build start to finish (headless Chrome screenshots per shift), list the top 5 friction points, and fix the cheapest 2. Repeat once a day until 6 Dec.
+
+## Milestone 1 — A shift that feels good (remaining)
 - [x] Show which rule a file breaks AFTER stamping wrongly (small red citation slip, like a warning notice), and count citations in the shift summary.
   - 2026-12-01: red citation slip under the stamps names the file and the broken rule (or "no rule required a denial"); last file's citation repeats on the directive card; per-shift count in the summary. Text in data/shifts.json citation_slip. 214 tests.
-- [ ] Keyboard shortcuts: A = approve, D = deny, G = Glass, Enter = continue. Add a test that the actions map to the same sim calls.
 - [ ] Give each file a second document: an ID card with district and age, so rules are checked by comparing two documents. Data-driven document types in data/documents.json.
 - [ ] Add a discrepancy rule type (ID age ≠ file age → deny) with generator support and tests that every generated case has exactly one correct verdict.
 - [ ] Shift timer: a soft clock on the desk; files left at the end are auto-denied with a compliance penalty. Tunable in data.
-- [ ] Balance pass 1 (game-balance agent): Planet scale — approve_all reaches ~93 while the sky uses /40; pick one scale and make the sky reach full smog only in the worst plays. Golden update allowed; log why.
-- [ ] Balance pass 2: compliance rises too easily (approve_all still ends with +19). Make wrong approvals cost more than right ones earn. Golden update allowed.
-- [ ] Shift summary shows: files approved/denied, citations, Board mood, and one line about Mira.
-- [ ] Start screen: title "Number Our Days", Begin, Quit. Wordless pastel dome drawn with Polygon2D shapes.
-- [ ] UI polish pass: consistent margins, larger stamp buttons with a stamp animation (tween), file card that slides in.
 
-## Milestone 2 — The reveal (days 3–4)
-- [ ] Calibration UI: when the level changes at a shift start, animate the old label crossing out and the new one typing in (Credits → Years etc.).
-- [ ] Inspecting the price (click or hover) plays a heartbeat sound (synthesised with AudioStreamGenerator, no files) from calibration level "years" onward.
-- [ ] Mira's arc: her file shows a small portrait (procedural shapes) that ages with her years_left; the Glass shows her after each approval.
-- [ ] Glass vignettes in data/glass.json, keyed by calibration level and by recent decisions (approved X → see X's outcome). At least 3 per level.
+## Milestone 2 — The reveal (remaining)
 - [ ] Glass view drawn as a tiny 2D city (Polygon2D towers, dome arc) whose colours lerp to smog with Planet.
 - [ ] Your clock: show it only as the music tempo and a faint desk lamp flicker until calibration "truth", then as a number. If it hits 0, trigger a special ending stub ("The Empty Desk", in_slice false).
-- [ ] Tempo music: a simple synthesised lounge loop whose BPM rises from 70 as your clock and citizens' years fall. One autoload, one variable, tests for the BPM mapping.
-- [ ] The dome jingle: 4-note chime on each approval whose low end grows into a heartbeat by shift 7.
 
-## Milestone 3 — World and heart (days 5–6)
-- [ ] Wordless robot interlude between shifts (20–30 s, skippable): a small robot sweeping the grey surface, drawn with shapes. Its scene changes with Planet.
-- [ ] Board directives get a sealed-room visual: a dark panel with a single blinking light and the text typed out.
+## Milestone 3 — World and heart (remaining)
 - [ ] Unreliable interface shift: on shift 6, one rule shown on screen differs from the rule the sim enforces; the Glass reveals the real one. Add a test that this is the only shift where they differ.
 - [ ] Window behind the desk shows the sky darkening shift by shift.
 - [ ] Second named citizen (a child in District 7) whose fate depends on the District 7 rule.
 - [ ] Narrative pass on all directive and ending text (narrative-writer agent).
-- [ ] Ending screens: each ending gets a short wordless image (shapes) plus its text and a "your choices" recap.
 
 ## Milestone 4 — Slice complete (day 7)
 - [ ] Endings tuning: each in-slice ending reachable by a plausible human strategy, not only bots. Add a bot "plausible_whistleblower" and "plausible_caretaker" to tests.
