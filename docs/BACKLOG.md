@@ -7,7 +7,8 @@ Rules: one item per run; split big items; never invent beyond the top 3; the dai
   - 2026-12-02: set-up run with the owner. 185 tests passing.
 
 ## Milestone 1 — A shift that feels good (days 1–2)
-- [ ] Show which rule a file breaks AFTER stamping wrongly (small red citation slip, like a warning notice), and count citations in the shift summary.
+- [x] Show which rule a file breaks AFTER stamping wrongly (small red citation slip, like a warning notice), and count citations in the shift summary.
+  - 2026-12-01: red citation slip under the stamps names the file and the broken rule (or "no rule required a denial"); last file's citation repeats on the directive card; per-shift count in the summary. Text in data/shifts.json citation_slip. 214 tests.
 - [ ] Keyboard shortcuts: A = approve, D = deny, G = Glass, Enter = continue. Add a test that the actions map to the same sim calls.
 - [ ] Give each file a second document: an ID card with district and age, so rules are checked by comparing two documents. Data-driven document types in data/documents.json.
 - [ ] Add a discrepancy rule type (ID age ≠ file age → deny) with generator support and tests that every generated case has exactly one correct verdict.

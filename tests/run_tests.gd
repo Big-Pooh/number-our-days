@@ -22,9 +22,11 @@ func _run() -> void:
 	_test_content()
 	_test_rules()
 	_test_sim()
+	_test_citations()
 	_test_endings_reachable()
 	_test_golden_replay()
 	await _test_boot()
+	await _test_desk_citation()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -221,5 +223,88 @@ func _test_boot() -> void:
 		await process_frame
 	check(desk.get("sim") != null, "desk starts a run")
 	check(int(desk.sim.day) == 1, "desk opens on shift 1")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- citations ----------
+
+func _first_case_with(sim: ShiftSim, verdict: String) -> Dictionary:
+	for c in sim.cases:
+		if Rules.correct_verdict(c, sim.shift["rules"]) == verdict:
+			return c
+	return {}
+
+
+func _test_citations() -> void:
+	var slip: Dictionary = content["shifts"].get("citation_slip", {})
+	for k in ["title", "rule_prefix", "wrongful_denial", "footer", "file_label", "summary_label"]:
+		check(String(slip.get(k, "")) != "", "citation_slip has %s" % k)
+	# Search seeds for a day-1 shift that has both a deny case and an approve case.
+	var sim: ShiftSim = null
+	for sd in range(1, 200):
+		var s := ShiftSim.new(content, sd)
+		s.start_shift()
+		if not _first_case_with(s, "deny").is_empty() and not _first_case_with(s, "approve").is_empty():
+			sim = s
+			break
+	check(sim != null, "a seed gives a shift with both deny and approve cases")
+	if sim == null:
+		return
+	var deny_case := _first_case_with(sim, "deny")
+	var ok_case := _first_case_with(sim, "approve")
+	var right := sim.decide(ok_case, "approve")
+	check(not bool(right["cited"]), "correct verdict is not cited")
+	check(sim.citation(right).is_empty(), "correct verdict has no citation slip")
+	var wrong_ok := sim.decide(deny_case, "approve")
+	check(bool(wrong_ok["cited"]), "wrong approval is cited")
+	check(wrong_ok["broken"] == Rules.broken_rules(deny_case, sim.shift["rules"]), "wrong approval records broken rules")
+	var slip_a := sim.citation(wrong_ok)
+	check(slip_a.get("title", "") == slip["title"], "citation slip has its title")
+	check(slip_a.get("name", "") == deny_case["name"], "citation slip names the citizen")
+	var rule_text := ""
+	for r in sim.shift["rules"]:
+		if r["id"] == wrong_ok["broken"][0]:
+			rule_text = r["text"]
+	check(slip_a["lines"].size() == wrong_ok["broken"].size(), "one citation line per broken rule")
+	check(String(slip_a["lines"][0]).contains(rule_text), "citation names the broken rule's text")
+	var wrong_deny := sim.decide(ok_case, "deny")
+	check(bool(wrong_deny["cited"]) and wrong_deny["broken"].is_empty(), "wrong denial is cited with no broken rule")
+	check(sim.citation(wrong_deny)["lines"] == [slip["wrongful_denial"]], "wrong denial cites the wrongful-denial line")
+	check(sim.citations_on_day(1) == 2, "citations counted per day")
+	check(sim.citations_on_day(2) == 0, "no citations on a day not played")
+
+
+func _test_desk_citation() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	check(packed != null, "main scene loads for the citation test")
+	if packed == null:
+		return
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk._begin_cases()
+	check(not desk._citation.visible, "citation slip hidden before any stamp")
+	var c: Dictionary = desk.sim.cases[0]
+	var correct := Rules.correct_verdict(c, desk.sim.shift["rules"])
+	desk._stamp("deny" if correct == "approve" else "approve")
+	check(desk._citation.visible, "citation slip shows after a wrong stamp")
+	check(String(desk._citation_text.text).contains(String(c["name"])), "citation slip says which file it is about")
+	check(String(desk._citation_text.text).contains(String(content["shifts"]["citation_slip"]["title"])), "citation slip shows its title")
+	var c2: Dictionary = desk.sim.cases[1]
+	desk._stamp(Rules.correct_verdict(c2, desk.sim.shift["rules"]))
+	check(not desk._citation.visible, "citation slip clears after a correct stamp")
+	while desk.case_index < desk.sim.cases.size() - 1:
+		desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+	var last: Dictionary = desk.sim.cases[desk.case_index]
+	desk._stamp("deny" if Rules.correct_verdict(last, desk.sim.shift["rules"]) == "approve" else "approve")
+	var title := String(content["shifts"]["citation_slip"]["title"])
+	check(String(desk._overlay_text.text).contains(title), "last file's citation is repeated on the directive card")
+	var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+	desk._directive_chosen(d["options"][0]["id"])
+	check(String(desk._overlay_text.text).contains("%s: 2" % content["shifts"]["citation_slip"]["summary_label"]), "shift summary counts citations")
+	check(not desk._citation.visible, "citation slip hidden on the summary")
+	desk._show_intro()
+	check(not desk._citation.visible, "citation slip hidden on the next shift's intro")
 	desk.queue_free()
 	await process_frame
