@@ -68,7 +68,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 		delta["conscience"] = 1
 	_apply(delta)
 	var entry := {
-		"day": day, "case": case["id"], "verdict": verdict, "correct": correct, "delta": delta,
+		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
 		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules),
 	}
 	history.append(entry)
@@ -76,23 +76,30 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 
 
 ## The citation slip for a decision entry: {} when the verdict was correct, otherwise
-## {"title", "lines", "footer"} where lines are the broken rules' texts (wrong approval)
+## {"title", "name", "lines", "footer"} where lines are the broken rules' texts (wrong approval)
 ## or the wrongful-denial line (wrong denial). Text comes from data/shifts.json.
 func citation(entry: Dictionary) -> Dictionary:
 	if not bool(entry.get("cited", false)):
 		return {}
 	var slip: Dictionary = content["shifts"].get("citation_slip", {})
-	var lines := []
+	var lines: Array[String] = []
 	var broken: Array = entry.get("broken", [])
 	if broken.is_empty():
 		lines.append(String(slip.get("wrongful_denial", "")))
 	else:
 		var rules: Array = Content.shift_for_day(content, int(entry["day"])).get("rules", [])
-		for rid in broken:
-			for r in rules:
+		for rid: String in broken:
+			var text := rid  # fallback: show the id if the rule text is missing
+			for r: Dictionary in rules:
 				if r["id"] == rid:
-					lines.append(("%s %s" % [String(slip.get("rule_prefix", "")), r["text"]]).strip_edges())
-	return {"title": String(slip.get("title", "")), "lines": lines, "footer": String(slip.get("footer", ""))}
+					text = String(r["text"])
+			if text == rid:
+				push_error("ShiftSim: citation rule %s not in day %d rules" % [rid, int(entry["day"])])
+			lines.append(("%s %s" % [String(slip.get("rule_prefix", "")), text]).strip_edges())
+	return {
+		"title": String(slip.get("title", "")), "name": String(entry.get("name", "")),
+		"lines": lines, "footer": String(slip.get("footer", "")),
+	}
 
 
 func citations_on_day(p_day: int) -> int:

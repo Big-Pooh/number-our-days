@@ -4,7 +4,9 @@
     "title": "CITATION",
     "rule_prefix": "Rule:",
     "wrongful_denial": "No rule required a denial. A citizen's comfort was withheld without cause.",
-    "footer": "Noted on your record."
+    "footer": "Noted on your record.",
+    "file_label": "File",
+    "summary_label": "Citations"
   },
   "shifts": [
     {"day": 1, "cases": 6, "calibration": "none", "directive": "d_welcome", "rules": [

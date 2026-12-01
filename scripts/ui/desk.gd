@@ -25,6 +25,7 @@ var _glass_text: Label
 var _status: Label
 var _citation: PanelContainer
 var _citation_text: RichTextLabel
+var _citation_tween: Tween
 var _overlay: PanelContainer
 var _dim: ColorRect
 var _overlay_text: RichTextLabel
@@ -139,6 +140,7 @@ func _build_ui() -> void:
 
 
 ## A small red warning notice under the stamps, shown only after a wrong stamp.
+## Test hooks (tests/run_tests.gd): _begin_cases, _stamp, _directive_chosen, _show_intro, _citation, _citation_text, _overlay_text.
 func _build_citation_slip() -> void:
 	_citation = PanelContainer.new()
 	var sb := StyleBoxFlat.new()
@@ -157,18 +159,27 @@ func _build_citation_slip() -> void:
 	_file_box.add_child(_citation)
 
 
-func _show_citation(slip: Dictionary) -> void:
+## file_no is 1-based so the slip says which (already stamped) file it is about.
+func _citation_bbcode(slip: Dictionary, file_no: int) -> String:
+	var file_label := String(sim.content["shifts"]["citation_slip"].get("file_label", "File"))
+	var txt := "[b]%s  -  %s %d: %s[/b]\n" % [slip["title"], file_label, file_no, slip["name"]]
+	for line: String in slip["lines"]:
+		txt += "%s\n" % line
+	txt += "[i]%s[/i]" % slip["footer"]
+	return txt
+
+
+func _show_citation(slip: Dictionary, file_no: int) -> void:
+	if _citation_tween:
+		_citation_tween.kill()
 	if slip.is_empty():
 		_citation.visible = false
 		return
-	var txt := "[b]%s[/b]\n" % slip["title"]
-	for line in slip["lines"]:
-		txt += "%s\n" % line
-	txt += "[i]%s[/i]" % slip["footer"]
-	_citation_text.text = txt
+	_citation_text.text = _citation_bbcode(slip, file_no)
 	_citation.visible = true
 	_citation.modulate.a = 0.0
-	create_tween().tween_property(_citation, "modulate:a", 1.0, 0.25)
+	_citation_tween = create_tween()
+	_citation_tween.tween_property(_citation, "modulate:a", 1.0, 0.25)
 
 
 func _label(text: String, size: int) -> Label:
@@ -272,7 +283,7 @@ func _show_case() -> void:
 func _stamp(verdict: String) -> void:
 	var c: Dictionary = sim.cases[case_index]
 	var entry := sim.decide(c, verdict)
-	_show_citation(sim.citation(entry))
+	_show_citation(sim.citation(entry), case_index + 1)
 	if verdict == "approve" and c["named"]:
 		_refresh_glass("%s smiles. She looks a little older than yesterday." % c["name"])
 	case_index += 1
@@ -302,7 +313,13 @@ func _refresh_glass(text: String) -> void:
 func _show_directive() -> void:
 	_set_desk_enabled(false)
 	var d := Content.directive_by_id(sim.content, String(sim.shift.get("directive", "")))
-	_overlay_text.text = "[center][b]Directive from the Board[/b]\n\n%s[/center]" % d.get("text", "")
+	var txt := "[center][b]Directive from the Board[/b]\n\n%s[/center]" % d.get("text", "")
+	# The slip under the stamps is hidden by this overlay, so repeat the last file's citation here.
+	if not sim.history.is_empty() and int(sim.history.back()["day"]) == sim.day:
+		var slip := sim.citation(sim.history.back())
+		if not slip.is_empty():
+			txt = "[color=#%s]%s[/color]\n\n%s" % [C_CITATION.to_html(false), _citation_bbcode(slip, sim.cases.size()), txt]
+	_overlay_text.text = txt
 	_clear_overlay_buttons()
 	for o in d.get("options", []):
 		var oid: String = o["id"]
@@ -326,7 +343,7 @@ func _show_summary() -> void:
 			if h["verdict"] == "approve":
 				approved += 1
 	_citation.visible = false
-	_overlay_text.text = "[center][b]End of shift %d[/b]\n\nApproved %d of %d files.\nCitations: %d\nThe Board is %s.[/center]" % [sim.day, approved, total, sim.citations_on_day(sim.day), "pleased" if int(sim.scores["compliance"]) > 0 else "watching"]
+	_overlay_text.text = "[center][b]End of shift %d[/b]\n\nApproved %d of %d files.\n%s: %d\nThe Board is %s.[/center]" % [sim.day, approved, total, String(sim.content["shifts"]["citation_slip"].get("summary_label", "Citations")), sim.citations_on_day(sim.day), "pleased" if int(sim.scores["compliance"]) > 0 else "watching"]
 	_clear_overlay_buttons()
 	if sim.is_finished():
 		_overlay_buttons.add_child(_button("Clock out", _show_ending))
