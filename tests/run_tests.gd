@@ -33,6 +33,9 @@ func _run() -> void:
 	await _test_desk_polish()
 	_test_title_shapes()
 	await _test_title_screen()
+	_test_mira_sim()
+	_test_portrait_shapes()
+	await _test_desk_mira()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -626,4 +629,117 @@ func _test_title_screen() -> void:
 	desk2._overlay_buttons.get_child(0).pressed.emit()
 	check(not desk2._title_screen.is_open and desk2._overlay.visible and int(desk2.sim.day) == 1, "Start over goes to shift 1's intro, not back to the start screen")
 	desk2.queue_free()
+	await process_frame
+
+
+# ---------- Mira's portrait ----------
+
+func _test_mira_sim() -> void:
+	var sim := ShiftSim.new(content, 7)
+	check(is_zero_approx(sim.named_wear("mira")), "Mira starts unworn")
+	check(is_zero_approx(sim.named_wear("nobody")) and sim.named_glass_line("nobody") == "", "unknown citizen: no wear, no Glass line")
+	var named: Dictionary = content["citizens"]["named"][0]
+	var lines: Array = named.get("glass_after_approval", [])
+	check(lines.size() >= 3, "Mira has at least 3 Glass lines (fresh to worn)")
+	var digit := RegEx.create_from_string("[0-9]")
+	for l: String in lines:
+		check(l.contains("{name}") and digit.search(l) == null, "Glass line names her and shows no number: %s" % l.left(30))
+	check(sim.named_glass_line("mira").begins_with(String(named["name"])), "Glass line fills in her name")
+	var first := sim.named_glass_line("mira")
+	var last_wear := 0.0
+	var monotonic := true
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		for c in sim.cases:
+			var before := sim.named_wear("mira")
+			sim.decide(c, "deny" if c["named"] and d == 0 else "approve")
+			if c["named"]:
+				if d == 0:
+					check(is_equal_approx(sim.named_wear("mira"), before), "denying Mira does not age her")
+				monotonic = monotonic and sim.named_wear("mira") >= last_wear
+				last_wear = sim.named_wear("mira")
+		sim.end_shift()
+	check(monotonic and last_wear > 0.0 and last_wear <= 1.0, "approving Mira wears her down, within 0..1")
+	check(sim.named_glass_line("mira") != first, "the Glass line changes as she wears")
+	sim.named_years["mira"] = 0.0
+	check(is_equal_approx(sim.named_wear("mira"), 1.0) and sim.named_glass_line("mira") == String(lines.back()).replace("{name}", String(named["name"])), "all years spent: fully worn, last line")
+
+
+func _test_portrait_shapes() -> void:
+	var sz := Vector2(110, 132)
+	var n := CitizenPortrait.portrait_shapes(0.0, sz).size()
+	var inside := true
+	var polys := true
+	for w: float in [0.0, 0.25, 0.5, 0.75, 1.0]:
+		var shapes := CitizenPortrait.portrait_shapes(w, sz)
+		check(shapes.size() == n, "portrait has the same shapes at wear %.2f" % w)
+		for s: Dictionary in shapes:
+			polys = polys and s["points"].size() >= 3 and not Geometry2D.triangulate_polygon(s["points"]).is_empty()
+			for p: Vector2 in s["points"]:
+				inside = inside and p.x >= -0.01 and p.y >= -0.01 and p.x <= sz.x + 0.01 and p.y <= sz.y + 0.01
+	check(polys, "every portrait shape is a drawable polygon")
+	check(inside, "portrait shapes stay inside the portrait")
+	var lum := -1.0
+	var whitening := true
+	for w: float in [0.0, 0.25, 0.5, 0.75, 1.0]:
+		var l := CitizenPortrait.hair_colour(w).get_luminance()
+		whitening = whitening and l > lum
+		lum = l
+	check(whitening, "her hair lightens steadily as she wears (dark, grey, white)")
+	var young := CitizenPortrait.portrait_shapes(0.0, sz)
+	var old := CitizenPortrait.portrait_shapes(1.0, sz)
+	var blush_young := 0.0
+	var blush_old := 1.0
+	var lines_young := 0.0
+	var lines_old := 0.0
+	for i in n:
+		if young[i]["name"] == "blush":
+			blush_young = young[i]["color"].a
+			blush_old = old[i]["color"].a
+		if young[i]["name"] == "line":
+			lines_young += young[i]["color"].a
+			lines_old += old[i]["color"].a
+	check(blush_young > 0.3 and is_zero_approx(blush_old), "blush fades as she wears")
+	check(is_zero_approx(lines_young) and lines_old > 3.0, "no lines at first, lines when worn")
+	check(CitizenPortrait.portrait_shapes(0.4, sz)[4]["points"] == CitizenPortrait.portrait_shapes(0.4, sz)[4]["points"], "portrait is deterministic")
+
+
+func _test_desk_mira() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 4242)
+	desk._show_intro()
+	desk._begin_cases()
+	check(not desk._glass_portrait.visible, "no portrait in the Glass at shift start")
+	var ok_files := true
+	var seen := false
+	while desk.case_index < desk.sim.cases.size():
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		ok_files = ok_files and desk._file_portrait.visible == bool(c["named"])
+		if c["named"]:
+			seen = true
+			check(is_equal_approx(desk._file_portrait.wear, desk.sim.named_wear("mira")), "Mira's file portrait shows her current wear")
+			await process_frame
+			var pr: Rect2 = desk._file_portrait.get_global_rect()
+			check(desk._file_card.get_global_rect().encloses(pr) and pr.size.x >= 100.0, "her portrait sits inside the file card")
+			check(not pr.intersects(desk._file_text.get_global_rect()), "her portrait does not cover the file text")
+			var before: float = desk._file_portrait.wear
+			desk._stamp("approve")
+			check(desk._ghost_portrait.visible and is_equal_approx(desk._ghost_portrait.wear, before), "stamped Mira file keeps her (pre-stamp) face as it slides away")
+			check(desk._glass_portrait.visible and is_equal_approx(desk._glass_portrait.wear, desk.sim.named_wear("mira")) and desk.sim.named_wear("mira") > before, "after approval the Glass shows her, more worn")
+			check(desk._glass_text.text == desk.sim.named_glass_line("mira"), "Glass text after approving her comes from data")
+			await process_frame
+			check(not desk._glass_portrait.get_global_rect().intersects(desk._glass_text.get_global_rect()), "Glass words sit clear of her portrait")
+		else:
+			desk._stamp(Rules.correct_verdict(c, desk.sim.shift["rules"]))
+			check(not desk._ghost_portrait.visible or seen, "a stranger's stamped file shows no portrait")
+	check(seen and ok_files, "only Mira's file shows a portrait")
+	desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
+	desk._show_intro()
+	check(not desk._glass_portrait.visible and not desk._glass_text.text.contains("Mira"), "next shift: the Glass is quiet again")
+	desk._glass_btn.pressed.emit()
+	check(not desk._glass_portrait.visible, "peeking shows the city, not her portrait")
+	desk.queue_free()
 	await process_frame

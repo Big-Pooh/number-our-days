@@ -17,6 +17,9 @@ const GAP := 16
 const PAD := 16
 const STAMP_SIZE := Vector2(240, 72)
 const STAMP_FONT := 26
+## Named citizens' portraits: on their file card, and in the Glass after an approval.
+const PORTRAIT_SIZE := Vector2(110, 132)
+const GLASS_PORTRAIT_SIZE := Vector2(120, 144)
 
 ## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
 const SLAM_TIME := 0.12
@@ -44,6 +47,9 @@ var _file_text: RichTextLabel
 var _file_ghost: PanelContainer
 var _ghost_text: RichTextLabel
 var _stamp_mark: Label
+var _file_portrait: CitizenPortrait
+var _ghost_portrait: CitizenPortrait
+var _glass_portrait: CitizenPortrait
 var _card_tween: Tween
 var _ghost_tween: Tween
 var _approve: Button
@@ -130,6 +136,13 @@ func _build_ui() -> void:
 	_glass_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_glass_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_glass_view.add_child(_glass_text)
+	_glass_portrait = _portrait(GLASS_PORTRAIT_SIZE)
+	_glass_portrait.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+	_glass_portrait.offset_left = PAD
+	_glass_portrait.offset_right = PAD + GLASS_PORTRAIT_SIZE.x
+	_glass_portrait.offset_top = -GLASS_PORTRAIT_SIZE.y / 2.0
+	_glass_portrait.offset_bottom = GLASS_PORTRAIT_SIZE.y / 2.0
+	_glass_view.add_child(_glass_portrait)
 	_glass_btn = _button("Look into the City View", _peek)
 	right.add_child(_glass_btn)
 
@@ -187,19 +200,24 @@ func _close_title() -> void:
 
 ## The file card sits in a plain Control (not a container) so it can slide. A "ghost" copy of the
 ## stamped file sits on top: it takes the stamp mark, then slides away while the next file slides in.
-## Test hooks: _file_card, _file_ghost, _ghost_text, _stamp_mark.
+## Each card is text plus a portrait column that only shows on a named citizen's file.
+## Test hooks: _file_card, _file_ghost, _ghost_text, _stamp_mark, _file_portrait, _ghost_portrait.
 func _build_file_slot() -> void:
 	_file_slot = Control.new()
 	_file_slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_file_slot.clip_contents = true
 	_file_box.add_child(_file_slot)
 	_file_text = _rich(20)
-	_file_card = _panel(_file_text)
+	_file_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_file_portrait = _portrait(PORTRAIT_SIZE)
+	_file_card = _panel(_card_row(_file_text, _file_portrait))
 	_file_card.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_file_slot.add_child(_file_card)
 	_ghost_text = _rich(20)
 	_ghost_text.scroll_active = false
-	_file_ghost = _panel(_ghost_text)
+	_ghost_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ghost_portrait = _portrait(PORTRAIT_SIZE)
+	_file_ghost = _panel(_card_row(_ghost_text, _ghost_portrait))
 	_file_ghost.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_file_ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ghost_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -215,12 +233,33 @@ func _build_file_slot() -> void:
 	_file_slot.add_child(_file_ghost)
 
 
-## Inks the stamped file (old_text) with the verdict, then slides it off. Instant in the sim.
-func _play_stamp(verdict: String, old_text: String) -> void:
+func _card_row(text: Control, portrait: CitizenPortrait) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", GAP)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(text)
+	row.add_child(portrait)
+	return row
+
+
+func _portrait(sz: Vector2) -> CitizenPortrait:
+	var p := CitizenPortrait.new()
+	p.custom_minimum_size = sz
+	p.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	p.visible = false
+	return p
+
+
+## Inks the stamped file (old_text, and the face it showed, if any) with the verdict, then slides it off.
+## Instant in the sim. old_wear < 0 means the file had no portrait.
+func _play_stamp(verdict: String, old_text: String, old_wear := -1.0) -> void:
 	if _ghost_tween:
 		_ghost_tween.kill()
 	var col := C_GOOD if verdict == "approve" else C_DENY
 	_ghost_text.text = old_text
+	_ghost_portrait.visible = old_wear >= 0.0
+	if old_wear >= 0.0:
+		_ghost_portrait.set_wear(old_wear)
 	_stamp_mark.text = sim.stamp_mark(verdict)
 	_stamp_mark.add_theme_color_override("font_color", col)
 	_file_ghost.visible = true
@@ -488,6 +527,9 @@ func _show_case() -> void:
 	if hint != "":
 		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), sim.hint_label(), hint]
 	_file_text.text = txt
+	_file_portrait.visible = bool(c["named"])
+	if c["named"]:
+		_file_portrait.set_wear(sim.named_wear(String(c["citizen"])))
 	_slide_in_card(SLIDE_DELAY if _file_ghost.visible else 0.0)
 	_set_desk_enabled(true)
 
@@ -495,11 +537,14 @@ func _show_case() -> void:
 func _stamp(verdict: String) -> void:
 	var c: Dictionary = sim.cases[case_index]
 	var old_text := String(_file_text.text)
+	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
 	var entry := sim.decide(c, verdict)
-	_play_stamp(verdict, old_text)
+	_play_stamp(verdict, old_text, old_wear)
 	_show_citation(sim.citation(entry), case_index + 1)
+	# The Glass shows her right after each approval, a little more worn each time.
 	if verdict == "approve" and c["named"]:
-		_refresh_glass("%s smiles. She looks a little older than yesterday." % c["name"])
+		var who := String(c["citizen"])
+		_refresh_glass(sim.named_glass_line(who), sim.named_wear(who))
 	case_index += 1
 	_update_status()
 	_show_case()
@@ -518,10 +563,18 @@ func _peek() -> void:
 		_update_status()
 
 
-func _refresh_glass(text: String) -> void:
+## portrait_wear >= 0 shows a named citizen's portrait beside the text (after approving her).
+## Test hooks: _glass_text, _glass_portrait.
+func _refresh_glass(text: String, portrait_wear := -1.0) -> void:
 	var smog := clampf(float(sim.scores["planet"]) / 40.0, 0.0, 1.0) if sim else 0.0
 	_glass_view.color = Color("#bfe3f0").lerp(C_SMOG, smog)
 	_glass_text.text = text if text != "" else "(the %s is quiet)" % (sim.labels()["glass"] if sim else "City View")
+	_glass_portrait.visible = portrait_wear >= 0.0
+	if portrait_wear >= 0.0:
+		_glass_portrait.set_wear(portrait_wear)
+	# Keep the words clear of the portrait.
+	_glass_text.offset_left = (GLASS_PORTRAIT_SIZE.x + PAD * 2.0) if _glass_portrait.visible else 0.0
+	_glass_text.offset_right = -PAD if _glass_portrait.visible else 0.0
 
 
 func _show_directive() -> void:
