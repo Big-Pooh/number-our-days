@@ -8,14 +8,15 @@ Rules: one item per run; split big items; never invent beyond the top 3; the dai
 
 ## Playtest by 6 Dec — TOP PRIORITY (owner goal: enjoyable for a human tester by 2026-12-06)
 Goal: a first-time tester plays all 7 shifts in 25–40 minutes, understands what to do within 1 minute, feels the stamps, cares about Mira, gasps at the reveal and sees an ending that reflects their choices. Prefer feel over new systems. The Streamliner may reorder these but not drop the goal.
-- [ ] Shift 1 as a gentle tutorial: 4 files, 1 rule, a one-line hint on the first two files ("Check Wellness against today's rule"), a warm Board welcome. Data-driven (data/shifts.json), no new system.
+- [x] Shift 1 as a gentle tutorial (slice 1): 1 rule, a one-line hint on the first two files ("Check Wellness against today's rule"), a warm Board welcome. Data-driven (data/shifts.json), no new system.
+  - 2026-12-02: welcome replaces the intro line on shift 1's card; "Tip:" hints on files 1-2 (shifts.json welcome/hints/intro_line/hint_label, ShiftSim.intro_line/hint_for/hint_label); tests incl. hint number == rule value and intro card fits. The "4 files" part moved to Balance pass 1: it changes the golden replay, which this item did not allow. 238 tests.
 - [ ] Keyboard shortcuts: A = approve, D = deny, G = Glass, Enter = continue. Add a test that the actions map to the same sim calls.
 - [ ] UI polish pass: consistent margins, larger stamp buttons with a stamp animation (tween), file card that slides in.
 - [ ] Start screen: title "Number Our Days", Begin, Quit. Wordless pastel dome drawn with Polygon2D shapes.
 - [ ] Mira's arc: her file shows a small portrait (procedural shapes) that ages with her years_left; the Glass shows her after each approval.
 - [ ] Calibration UI: when the level changes at a shift start, animate the old label crossing out and the new one typing in (Credits → Years etc.).
 - [ ] Inspecting the price (click or hover) plays a heartbeat sound (synthesised with AudioStreamGenerator, no files) from calibration level "years" onward.
-- [ ] Balance pass 1 (game-balance agent): Planet scale — approve_all reaches ~93 while the sky uses /40; pick one scale and make the sky reach full smog only in the worst plays. Golden update allowed; log why.
+- [ ] Balance pass 1 (game-balance agent): set shift 1 to 4 files (tutorial, moved here from the Shift 1 item because it shifts the golden). Planet scale — approve_all reaches ~93 while the sky uses /40; pick one scale and make the sky reach full smog only in the worst plays. Golden update allowed; log why.
 - [ ] Balance pass 2: compliance rises too easily (approve_all still ends with +19). Make wrong approvals cost more than right ones earn. Golden update allowed.
 - [ ] Glass vignettes in data/glass.json, keyed by calibration level and by recent decisions (approved X → see X's outcome). At least 3 per level.
 - [ ] Shift summary shows: files approved/denied, citations, Board mood, and one line about Mira.

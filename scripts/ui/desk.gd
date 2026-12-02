@@ -247,7 +247,7 @@ func _show_intro() -> void:
 	for r in shift.get("rules", []):
 		rules_txt += "- %s\n" % r["text"]
 	_rules_text.text = rules_txt
-	_overlay_text.text = "[center][b]Shift %d[/b]\n\n%d files are waiting.\nEvery approval makes paradise brighter.[/center]" % [sim.day, sim.cases.size()]
+	_overlay_text.text = "[center][b]Shift %d[/b]\n\n%s\n\n%d files are waiting.[/center]" % [sim.day, sim.intro_line(), sim.cases.size()]
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Begin shift", _begin_cases))
 	_overlay.visible = true
@@ -276,6 +276,9 @@ func _show_case() -> void:
 	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
 	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d\n\n" % [c["name"], "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"])]
 	txt += "Requests: [b]%s[/b]\nPrice: %s" % [req["label"], price]
+	var hint := sim.hint_for(case_index)
+	if hint != "":
+		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), sim.hint_label(), hint]
 	_file_text.text = txt
 	_set_desk_enabled(true)
 
