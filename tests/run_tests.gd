@@ -785,7 +785,7 @@ func _test_calibration_sim() -> void:
 		var old_l := Content.labels_for(content, prev_id)
 		var new_l := sim.labels()
 		var expected := 0
-		for k in new_l:
+		for k: String in new_l:
 			if String(old_l.get(k, new_l[k])) != String(new_l[k]):
 				expected += 1
 		if sim.day == 1:
@@ -798,7 +798,7 @@ func _test_calibration_sim() -> void:
 			any_change_days += 1
 		prev_id = sim.calibration_id()
 	check(ok, "calibration_changes matches calibration.json on every day")
-	check(any_change_days == 3, "the slice recalibrates on exactly 3 shift starts (retired, years, truth)")
+	check(any_change_days == _calibration_change_days() and any_change_days > 0, "calibration_changes is non-empty exactly on the shift starts whose level changes in data")
 	var s2 := ShiftSim.new(Content.load_all(), 7)
 	for d in 5:
 		s2.start_shift()
@@ -806,6 +806,15 @@ func _test_calibration_sim() -> void:
 	for ch: Dictionary in s2.calibration_changes():
 		has_credits = has_credits or (ch["key"] == "currency" and ch["old"] == "Comfort Credits" and ch["new"] == "Years")
 	check(has_credits, "day 5 crosses out Comfort Credits for Years")
+
+
+## Days 2..7 whose calibration level differs from the day before, counted from data/shifts.json.
+func _calibration_change_days() -> int:
+	var n := 0
+	for d in range(2, SLICE_DAYS + 1):
+		if String(Content.shift_for_day(content, d).get("calibration", "none")) != String(Content.shift_for_day(content, d - 1).get("calibration", "none")):
+			n += 1
+	return n
 
 
 func _test_desk_recalibration() -> void:
@@ -824,7 +833,7 @@ func _test_desk_recalibration() -> void:
 		ok = ok and _check_soft(box.visible == not changes.is_empty(), "day %d: recalibration block shows only on a level change" % desk.sim.day)
 		ok = ok and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: intro text fits without scrolling" % desk.sim.day)
 		ok = ok and _check_soft(desk._overlay.get_combined_minimum_size().y <= desk.OVERLAY_SIZE.y, "day %d: intro card keeps its size" % desk.sim.day)
-		ok = ok and _check_soft(not String(desk._glass_btn.text).contains("the The"), "day %d: Glass button reads naturally" % desk.sim.day)
+		ok = ok and _check_soft(not String(desk._glass_btn.text).contains("the The") and not String(desk._glass_text.text).contains("the The"), "day %d: Glass button and quiet text read naturally" % desk.sim.day)
 		if not changes.is_empty():
 			shown += 1
 			ok = ok and _check_soft(box.get_child_count() == changes.size() + 1, "day %d: notice + one row per change" % desk.sim.day)
@@ -848,6 +857,6 @@ func _test_desk_recalibration() -> void:
 		desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
 		ok = ok and _check_soft(not desk._recal_box.visible, "day %d: no recalibration block on the summary" % desk.sim.day)
 	check(ok, "intro card recalibration: shows, animates, fits and hides on every shift")
-	check(shown == 3, "recalibration block played on 3 shift starts")
+	check(shown == _calibration_change_days(), "recalibration block played on every shift start whose level changes")
 	desk.queue_free()
 	await process_frame

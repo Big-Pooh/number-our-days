@@ -479,7 +479,7 @@ func _show_recalibration(changes: Array[Dictionary]) -> void:
 		row.add_child(neu)
 		_recal_box.add_child(row)
 		# Strike width follows the laid-out label, so it is right at any font size.
-		_recal_tween.tween_method(func(t: float):
+		_recal_tween.tween_method(func(t: float) -> void:
 			strike.position = Vector2(-2.0, old.size.y * 0.5 - 1.5)
 			strike.size = Vector2((old.size.x + 4.0) * t, 3.0), 0.0, 1.0, RECAL_STRIKE)
 		_recal_tween.tween_property(arrow, "modulate:a", 1.0, 0.15)
@@ -643,7 +643,7 @@ func _peek() -> void:
 func _refresh_glass(text: String, portrait_wear := -1.0) -> void:
 	var smog := clampf(float(sim.scores["planet"]) / 40.0, 0.0, 1.0) if sim else 0.0
 	_glass_view.color = Color("#bfe3f0").lerp(C_SMOG, smog)
-	_glass_text.text = text if text != "" else "(the %s is quiet)" % (sim.labels()["glass"] if sim else "City View")
+	_glass_text.text = text if text != "" else "(the %s is quiet)" % (sim.glass_noun() if sim else "City View")
 	_glass_portrait.visible = portrait_wear >= 0.0
 	if portrait_wear >= 0.0:
 		_glass_portrait.set_wear(portrait_wear)

@@ -56,7 +56,10 @@ func calibration_changes() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if day <= 1:
 		return out
-	var prev_id := String(Content.shift_for_day(content, day - 1).get("calibration", "none"))
+	var prev := Content.shift_for_day(content, day - 1)
+	if prev.is_empty():
+		return out  # no previous shift in data: nothing to cross out
+	var prev_id := String(prev.get("calibration", "none"))
 	var old_labels := Content.labels_for(content, prev_id)
 	var new_labels := labels()
 	for k: String in new_labels:
