@@ -3,7 +3,7 @@
   "endings": [
     {"id": "caretaker", "title": "Caretaker", "in_slice": true,
      "text": "The vents open. The robot rolls into the dome with a seedling in its tray. The surface begins, very slowly, to breathe. You do not live to see it.",
-     "conditions": [{"flag": "vents_opened"}, {"score": "conscience", "op": ">=", "value": 1}]},
+     "conditions": [{"flag": "vents_opened"}, {"score": "conscience", "op": ">=", "value": -3}]},
     {"id": "whistleblower", "title": "Whistleblower", "in_slice": true,
      "text": "Every screen in the dome shows what the Glass shows. The music stops. Somewhere, a citizen counts her years for the first time.",
      "conditions": [{"flag": "broadcast"}, {"score": "truth", "op": ">=", "value": 3}]},

@@ -25,6 +25,7 @@ func _run() -> void:
 	_test_citations()
 	_test_endings_reachable()
 	_test_golden_replay()
+	_test_balance_pass()
 	await _test_boot()
 	await _test_desk_citation()
 	_test_tutorial_data()
@@ -221,6 +222,51 @@ func _test_golden_replay() -> void:
 			check(int(gold[k]["scores"][s]) == int(now[k]["scores"][s]), "golden score %s stable for %s" % [s, k])
 	if failed > 0:
 		print("GOLDEN CANDIDATE: " + JSON.stringify(now))
+
+
+# ---------- balance pass (Playtest by 6 Dec) ----------
+
+func _test_balance_pass() -> void:
+	# Shift 1 is a short tutorial: 4 files.
+	check(int(Content.shift_for_day(content, 1)["cases"]) == 4, "balance: shift 1 has 4 files (tutorial)")
+	var s1 := ShiftSim.new(content, 3)
+	s1.start_shift()
+	check(s1.cases.size() == 4, "balance: shift 1 deals 4 files")
+	# Compliance asymmetry: a wrong approval costs more than a right verdict earns.
+	var sc: Dictionary = content["shifts"]["scoring"]
+	var probe := ShiftSim.new(content, 1)
+	check(probe.compliance_delta("approve", "approve") == int(sc["compliance_right"]) and probe.compliance_delta("deny", "deny") == int(sc["compliance_right"]), "balance: right verdicts earn compliance_right")
+	check(probe.compliance_delta("approve", "deny") == int(sc["compliance_wrong_approval"]), "balance: wrong approval costs compliance_wrong_approval")
+	check(probe.compliance_delta("deny", "approve") == int(sc["compliance_wrong_denial"]), "balance: wrong denial costs compliance_wrong_denial")
+	check(-int(sc["compliance_wrong_approval"]) > int(sc["compliance_right"]), "balance: a wrong approval costs more compliance than a right verdict earns")
+	probe.start_shift()
+	var found_deny := false
+	for c: Dictionary in probe.cases:
+		if Rules.correct_verdict(c, probe.shift["rules"]) == "deny":
+			found_deny = true
+			var before := int(probe.scores["compliance"])
+			var e := probe.decide(c, "approve")
+			check(int(probe.scores["compliance"]) == before + int(sc["compliance_wrong_approval"]) and int(e["delta"]["compliance"]) == int(sc["compliance_wrong_approval"]), "balance: decide() applies the wrong-approval cost")
+			break
+	check(found_deny, "balance: probe shift has a file that should be denied (so the wrong-approval check ran)")
+	for k: String in ["compliance_right", "compliance_wrong_approval", "compliance_wrong_denial", "planet_full_smog"]:
+		check(sc.has(k), "balance: data/shifts.json scoring has %s" % k)
+	# Sky scale: planet_full_smog in data; only approving everything ends with a fully grey sky.
+	check(float(sc["planet_full_smog"]) == 100.0, "balance: sky scale planet_full_smog is 100")
+	var runs := _golden_runs()
+	var smog := {}
+	for k: String in runs:
+		var sim := ShiftSim.new(content, 1)
+		sim.scores["planet"] = int(runs[k]["scores"]["planet"])
+		smog[k] = sim.smog()
+		check(is_equal_approx(sim.smog(), clampf(float(sim.scores["planet"]) / float(sc["planet_full_smog"]), 0.0, 1.0)), "balance: smog() = planet / planet_full_smog for %s" % k)
+	check(is_equal_approx(float(smog["approve_all"]), 1.0), "balance: approve_all ends with a fully grey sky")
+	check(float(smog["obedient"]) < 1.0 and float(smog["kind_rebel"]) < 1.0, "balance: obedient and kind_rebel do not end fully grey")
+	check(float(smog["kind_rebel"]) < float(smog["obedient"]), "balance: the kind rebel leaves a clearer sky than the obedient clerk")
+	check(int(runs["approve_all"]["scores"]["compliance"]) < int(runs["obedient"]["scores"]["compliance"]) - 40, "balance: approving everything earns far less compliance than following the rules")
+	var zero := ShiftSim.new(content, 1)
+	zero.scores["planet"] = -5
+	check(is_equal_approx(zero.smog(), 0.0), "balance: smog() clamps below 0")
 
 
 # ---------- boot smoke ----------
@@ -491,7 +537,13 @@ func _test_desk_polish() -> void:
 	var desk := packed.instantiate()
 	root.add_child(desk)
 	await process_frame
-	desk.sim = ShiftSim.new(Content.load_all(), 4242)
+	# Fixture: shift 1 has only 4 files since the balance pass; the rapid-stamp check below needs
+	# 1 + 3 stamps with a file still left, so this desk's copy of the data keeps 6 files on shift 1.
+	var polish_content: Dictionary = Content.load_all().duplicate(true)
+	for s: Dictionary in polish_content["shifts"]["shifts"]:
+		if int(s["day"]) == 1:
+			s["cases"] = maxi(int(s["cases"]), 6)
+	desk.sim = ShiftSim.new(polish_content, 4242)
 	desk._show_intro()
 	check(String(desk.sim.stamp_mark("approve")) == String(content["shifts"]["stamp_marks"]["approve"]) and String(desk.sim.stamp_mark("deny")) == String(content["shifts"]["stamp_marks"]["deny"]), "stamp marks come from data/shifts.json")
 	for b: Button in [desk._approve, desk._deny]:
