@@ -5,5 +5,14 @@
     {"id": "retired", "labels": {"currency": "Comfort Credits", "retired": "Concluded", "pulse": "Ambience", "glass": "City View"}},
     {"id": "years", "labels": {"currency": "Years", "retired": "Concluded", "pulse": "Heartbeat", "glass": "The Glass"}},
     {"id": "truth", "labels": {"currency": "Years of Life", "retired": "Dead", "pulse": "Heartbeat", "glass": "The Glass"}}
-  ]
+  ],
+  "heartbeat": {
+    "_doc": "Inspecting a file's price (hover or click) plays a synthesised heartbeat from calibration level from_level onward. BPM = bpm_base + bpm_per_year * the request's years_cost, capped at bpm_max: dearer requests race. beats = lub-dubs per play.",
+    "from_level": "years",
+    "bpm_base": 60,
+    "bpm_per_year": 9,
+    "bpm_max": 110,
+    "beats": 3,
+    "volume_db": -4.0
+  }
 }

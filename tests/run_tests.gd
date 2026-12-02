@@ -38,6 +38,8 @@ func _run() -> void:
 	await _test_desk_mira()
 	_test_calibration_sim()
 	await _test_desk_recalibration()
+	_test_heartbeat_sim()
+	await _test_desk_heartbeat()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -858,5 +860,97 @@ func _test_desk_recalibration() -> void:
 		ok = ok and _check_soft(not desk._recal_box.visible, "day %d: no recalibration block on the summary" % desk.sim.day)
 	check(ok, "intro card recalibration: shows, animates, fits and hides on every shift")
 	check(shown == _calibration_change_days(), "recalibration block played on every shift start whose level changes")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- heartbeat on the price (Playtest by 6 Dec) ----------
+
+func _level_index(id: String) -> int:
+	var levels: Array = content["calibration"]["levels"]
+	for i in levels.size():
+		if levels[i]["id"] == id:
+			return i
+	return -1
+
+
+func _test_heartbeat_sim() -> void:
+	var hb: Dictionary = content["calibration"].get("heartbeat", {})
+	var from_i := _level_index(String(hb.get("from_level", "")))
+	check(from_i >= 0, "heartbeat.from_level names a calibration level")
+	check(float(hb.get("bpm_base", 0)) > 0.0 and float(hb.get("bpm_max", 0)) >= float(hb.get("bpm_base", 0)) and int(hb.get("beats", 0)) > 0, "heartbeat numbers are sane")
+	var sim := ShiftSim.new(Content.load_all(), 11)
+	var ok := true
+	var active_days := 0
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		var want := _level_index(sim.calibration_id()) >= from_i
+		ok = ok and _check_soft(sim.heartbeat_active() == want, "day %d: heartbeat active only from %s" % [sim.day, hb.get("from_level")])
+		if want:
+			active_days += 1
+			var prev := 0.0
+			var costs: Array[float] = []
+			for r: Dictionary in content["requests"]["requests"]:
+				costs.append(float(r["years_cost"]))
+			costs.sort()
+			for c in costs:
+				var bpm := sim.heartbeat_bpm(c)
+				ok = ok and _check_soft(bpm >= float(hb["bpm_base"]) and bpm <= float(hb["bpm_max"]) and bpm >= prev, "day %d: bpm in range and never slower for a dearer request" % sim.day)
+				prev = bpm
+			ok = ok and _check_soft(sim.heartbeat_bpm(costs.back()) > sim.heartbeat_bpm(costs.front()), "day %d: the dearest request beats faster than the cheapest" % sim.day)
+		else:
+			ok = ok and _check_soft(sim.heartbeat_bpm(5.0) == 0.0, "day %d: no heartbeat before calibration" % sim.day)
+	check(ok, "heartbeat_active / heartbeat_bpm follow data/calibration.json on every day")
+	check(active_days > 0 and active_days < SLICE_DAYS, "the heartbeat arrives mid-week, not from shift 1")
+	var smp := Heartbeat.beat_samples(Heartbeat.MIX_RATE, 60.0, 3)
+	check(smp.size() == int(3.0 * Heartbeat.MIX_RATE), "beat_samples length = beats * period")
+	var peak := 0.0
+	var tail := 0.0
+	for i in smp.size():
+		peak = maxf(peak, absf(smp[i]))
+		if fmod(float(i) / Heartbeat.MIX_RATE, 1.0) > 0.85:
+			tail = maxf(tail, absf(smp[i]))
+	check(peak > 0.5 and peak <= 1.0, "heartbeat is audible and never clips")
+	check(tail < 0.01, "each beat ends in silence before the next lub")
+	check(smp == Heartbeat.beat_samples(Heartbeat.MIX_RATE, 60.0, 3), "beat_samples is deterministic")
+	check(Heartbeat.beat_samples(Heartbeat.MIX_RATE, 0.0, 3).is_empty() and Heartbeat.beat_samples(Heartbeat.MIX_RATE, 80.0, 0).is_empty(), "no samples for 0 bpm or 0 beats")
+
+
+func _test_desk_heartbeat() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 31)
+	var hbeat: Heartbeat = desk._heartbeat
+	var ok := true
+	var heard_days := 0
+	for d in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		var active: bool = desk.sim.heartbeat_active()
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		var has_link := String(desk._file_text.text).contains("[url=price]")
+		ok = ok and _check_soft(has_link == active, "day %d: price is a link only once the heartbeat is active" % desk.sim.day)
+		var before := hbeat.plays
+		hbeat._process(60.0)  # let any earlier heartbeat finish
+		desk._file_text.meta_hover_started.emit("price")
+		if active:
+			heard_days += 1
+			ok = ok and _check_soft(hbeat.plays == before + 1 and is_equal_approx(hbeat.last_bpm, desk.sim.heartbeat_bpm(float(c["request"]["years_cost"]))), "day %d: hovering the price beats at the request's bpm" % desk.sim.day)
+			ok = ok and _check_soft(not desk._inspect_price("price") and hbeat.plays == before + 1, "day %d: a second hover while beating does not stack" % desk.sim.day)
+			hbeat._process(60.0)
+			ok = ok and _check_soft(not hbeat.is_beating(), "day %d: the heartbeat stops by itself" % desk.sim.day)
+			desk._file_text.meta_clicked.emit("price")
+			ok = ok and _check_soft(hbeat.plays == before + 2, "day %d: clicking the price plays it again" % desk.sim.day)
+			ok = ok and _check_soft(not desk._inspect_price("other"), "day %d: other links do not beat" % desk.sim.day)
+		else:
+			ok = ok and _check_soft(hbeat.plays == before and not desk._inspect_price("price"), "day %d: no heartbeat before calibration" % desk.sim.day)
+		while desk.case_index < desk.sim.cases.size():
+			desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+		ok = ok and _check_soft(not desk._inspect_price("price"), "day %d: no heartbeat once the files are done" % desk.sim.day)
+		desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
+	check(ok, "desk heartbeat: price link, hover and click, no stacking, silent before calibration")
+	check(heard_days > 0, "the heartbeat was heard on at least one shift")
 	desk.queue_free()
 	await process_frame
