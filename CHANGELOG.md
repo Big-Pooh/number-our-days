@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- A pulse under the price: from shift 5, hovering or clicking a file's price plays a soft synthesised heartbeat, faster for dearer requests.
 - The reveal, felt: when the Board recalibrates your desk, the shift card crosses out the old words (Comfort Credits, Ambience, City View, Retired...) and types in the new ones (Years, Heartbeat, The Glass, Dead...). Fixed "Look into the The Glass".
 - Mira Calder has a face: a small drawn portrait on her file that visibly ages (greying hair, fading smile) as you spend her years, and the City View shows her after each approval.
 - Start screen: "Number Our Days" over a wordless pastel dome city, with Begin (Enter) and Quit.

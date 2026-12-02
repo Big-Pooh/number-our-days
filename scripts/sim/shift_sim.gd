@@ -123,6 +123,29 @@ func glass_noun() -> String:
 	return g.substr(4) if g.begins_with("The ") else g
 
 
+## True from data/calibration.json heartbeat.from_level onward: the price on a file has a pulse.
+func heartbeat_active() -> bool:
+	var from_id := String(content["calibration"].get("heartbeat", {}).get("from_level", ""))
+	var levels: Array = content["calibration"]["levels"]
+	var from_i := -1
+	var cur_i := -1
+	for i in levels.size():
+		if levels[i]["id"] == from_id:
+			from_i = i
+		if levels[i]["id"] == calibration_id():
+			cur_i = i
+	return from_i >= 0 and cur_i >= from_i
+
+
+## The heartbeat's speed for a request's hidden years_cost; 0 when the heartbeat is not active yet.
+func heartbeat_bpm(years_cost: float) -> float:
+	if not heartbeat_active():
+		return 0.0
+	var hb: Dictionary = content["calibration"]["heartbeat"]
+	var base := float(hb.get("bpm_base", 60))
+	return clampf(base + float(hb.get("bpm_per_year", 0)) * maxf(years_cost, 0.0), base, float(hb.get("bpm_max", base)))
+
+
 func _named_start_years(citizen_id: String) -> float:
 	for n: Dictionary in content["citizens"]["named"]:
 		if n["id"] == citizen_id:

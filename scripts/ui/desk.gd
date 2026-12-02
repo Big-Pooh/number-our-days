@@ -77,6 +77,7 @@ var _overlay_buttons: BoxContainer
 var _recal_box: VBoxContainer
 var _recal_tween: Tween
 var _title_screen: TitleScreen
+var _heartbeat: Heartbeat
 
 
 func _ready() -> void:
@@ -223,6 +224,12 @@ func _build_file_slot() -> void:
 	_file_box.add_child(_file_slot)
 	_file_text = _rich(20)
 	_file_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# From calibration "years" the price is a link: hovering or clicking it plays a heartbeat.
+	_file_text.meta_hover_started.connect(_inspect_price)
+	_file_text.meta_clicked.connect(_inspect_price)
+	var hb: Dictionary = Content.load_all()["calibration"].get("heartbeat", {})
+	_heartbeat = Heartbeat.new(float(hb.get("volume_db", -4.0)))
+	add_child(_heartbeat)
 	_file_portrait = _portrait(PORTRAIT_SIZE)
 	_file_card = _panel(_card_row(_file_text, _file_portrait))
 	_file_card.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -555,6 +562,7 @@ func _press(b: BaseButton) -> bool:
 
 func _show_intro() -> void:
 	_close_title()
+	_heartbeat.stop()
 	var shift := sim.start_shift()
 	case_index = 0
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
@@ -593,6 +601,8 @@ func _show_case() -> void:
 	var price := "%d %s" % [int(req["credits"]), lab["currency"]]
 	if lab["currency"] != "Comfort Credits":
 		price = "%.1f %s" % [float(req["years_cost"]), lab["currency"]]
+	if sim.heartbeat_active():
+		price = "[url=price]%s[/url]" % price
 	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
 	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d\n\n" % [c["name"], "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"])]
 	txt += "Requests: [b]%s[/b]\nPrice: %s" % [req["label"], price]
@@ -607,11 +617,21 @@ func _show_case() -> void:
 	_set_desk_enabled(true)
 
 
+## Hover or click on the file's price (a [url=price] link from calibration "years" on).
+func _inspect_price(meta: Variant) -> bool:
+	if String(meta) != "price" or case_index >= sim.cases.size() or not sim.heartbeat_active():
+		return false
+	var req: Dictionary = sim.cases[case_index]["request"]
+	var beats := int(sim.content["calibration"]["heartbeat"].get("beats", 3))
+	return _heartbeat.play(sim.heartbeat_bpm(float(req["years_cost"])), beats)
+
+
 func _stamp(verdict: String) -> void:
 	var c: Dictionary = sim.cases[case_index]
 	var old_text := String(_file_text.text)
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
 	var entry := sim.decide(c, verdict)
+	_heartbeat.stop()  # the next price beats at its own pace
 	_play_stamp(verdict, old_text, old_wear)
 	_show_citation(sim.citation(entry), case_index + 1)
 	# The Glass shows her right after each approval, a little more worn each time.
@@ -654,6 +674,7 @@ func _refresh_glass(text: String, portrait_wear := -1.0) -> void:
 
 func _show_directive() -> void:
 	_set_desk_enabled(false)
+	_heartbeat.stop()
 	# No file left: the desk behind the card is empty (the ghost still slides away).
 	if _card_tween:
 		_card_tween.kill()

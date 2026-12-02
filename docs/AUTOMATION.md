@@ -1,5 +1,10 @@
 # Automation rules (BINDING for every unattended run)
 
+> **Owner overrides, 2026-12-02 (win where they differ from the rules below):**
+> - NO REVIEWS: once a day (first run after 18:00 Europe/Bucharest), if tools/test.sh is green on `dev` and the last run on `dev` was not red, the run itself merges `dev` into `main` (`git merge --no-ff dev` on a fresh main, never force-push, never a red dev) and writes the day's changelog and panel summary to docs/DAILY.md (newest day on top) instead of opening a PR.
+> - PLAYTEST DEADLINE: enjoyable for a human tester by 2026-12-06; every run takes the top "Playtest by 6 Dec" item; prefer feel over new systems.
+> - NO NOTIFICATIONS: no per-run messages; the owner reads a daily PMO brief built from docs/AUTOMATION_LOG.md and docs/DAILY.md. Each log line says merged-to-main yes/no and any major red flag.
+
 The owner is usually not watching. Runs are scheduled every 3 hours (may step up to every 2 hours, see Cadence). Each run is a fresh cloud session. Nothing runs on the owner's Mac.
 
 ## Branches
