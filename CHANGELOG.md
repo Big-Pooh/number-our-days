@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- A pulse under the price: from shift 5, hovering or clicking a file's price plays a soft synthesised heartbeat, faster for dearer requests.
+- The reveal, felt: when the Board recalibrates your desk, the shift card crosses out the old words (Comfort Credits, Ambience, City View, Retired...) and types in the new ones (Years, Heartbeat, The Glass, Dead...). Fixed "Look into the The Glass".
+- Mira Calder has a face: a small drawn portrait on her file that visibly ages (greying hair, fading smile) as you spend her years, and the City View shows her after each approval.
+- Start screen: "Number Our Days" over a wordless pastel dome city, with Begin (Enter) and Quit.
+- Desk feel: big rubber-stamp buttons, a tilted APPROVED/DENIED mark slams onto the file, which slides away as the next file slides in; consistent margins.
+- Keyboard shortcuts: A approve, D deny, G look into the Glass, Enter continue, 1-3 pick a Board directive option. Buttons show their key.
+- Shift 1 tutorial: a warm Board welcome on the first intro card and a short tip on the first two files.
+- Citation slip: a wrong stamp shows a small red notice naming the file and the rule it broke; the shift summary counts citations.
 - Project skeleton: Comfort Bureau desk, 7 shifts of rules, Board directives, the Glass, Mira Calder, Calibration labels, 3 endings (Model Employee, Whistleblower, Caretaker).
 - Headless test suite (content validation, rules, sim, ending reachability, golden replay, boot smoke).
 - Automation rules, backlog and agent team (including the Streamliner).

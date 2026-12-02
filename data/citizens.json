@@ -4,6 +4,12 @@
   "last_names": ["Vale", "Morrow", "Quill", "Stan", "Doru", "Bright", "Calder", "Ilin", "Sorrel", "Pike"],
   "districts": [1, 2, 3, 4, 5, 6, 7],
   "named": [
-    {"id": "mira", "name": "Mira Calder", "age": 31, "district": 3, "years_left": 22.0, "arc": "The citizen whose file returns every shift. She ages as you approve."}
+    {"id": "mira", "name": "Mira Calder", "age": 31, "district": 3, "years_left": 22.0, "arc": "The citizen whose file returns every shift. She ages as you approve.",
+      "glass_after_approval": [
+        "{name} waves up at the {glass}, delighted. Somehow she looks a little older than yesterday.",
+        "{name} laughs on a bench in the sun. There is grey in her hair now.",
+        "{name} rests a hand on the railing before the stairs. She is still smiling, mostly.",
+        "{name} sits very still in her garden, white-haired and thin. She waves at the {glass} as if she knows who you are."
+      ]}
   ]
 }

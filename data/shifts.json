@@ -1,7 +1,26 @@
 {
-  "_doc": "One entry per shift (day). rules are DENY rules: a case matching any active rule should be denied, otherwise approved. calibration names the label layer stripped at the start of the shift. directive refers to directives.json.",
+  "_doc": "One entry per shift (day). rules are DENY rules: a case matching any active rule should be denied, otherwise approved. calibration names the label layer stripped at the start of the shift. directive refers to directives.json. Optional per shift: welcome (replaces intro_line on the shift intro card), hints (one line per file, by position; missing or empty = no hint). title_screen: text on the start screen. calibration_notice: shown above the crossed-out labels on the intro card of a shift whose calibration level changes.",
+  "title_screen": {"name": "Number Our Days", "begin": "Begin", "quit": "Quit"},
+  "intro_line": "Every approval makes paradise brighter.",
+  "hint_label": "Tip",
+  "calibration_notice": "The Board has updated some words on your desk. Nothing else has changed.",
+  "stamp_marks": {"approve": "APPROVED", "deny": "DENIED"},
+  "citation_slip": {
+    "title": "CITATION",
+    "rule_prefix": "Rule:",
+    "wrongful_denial": "No rule required a denial. A citizen's comfort was withheld without cause.",
+    "footer": "Noted on your record.",
+    "file_label": "File",
+    "summary_label": "Citations"
+  },
   "shifts": [
-    {"day": 1, "cases": 6, "calibration": "none", "directive": "d_welcome", "rules": [
+    {"day": 1, "cases": 6, "calibration": "none", "directive": "d_welcome",
+      "welcome": "Good morning, Clerk. The Board is so glad you're here.\n\nEach file is a citizen asking for a small comfort. Read today's rule on the right, then stamp APPROVE or DENY.\nThat's all. Paradise takes care of the rest.",
+      "hints": [
+        "Check Wellness against today's rule. Below 40? DENY. Otherwise, APPROVE.",
+        "Check Wellness against today's rule."
+      ],
+      "rules": [
       {"id": "r_wellness_low", "text": "Deny requests from citizens with Wellness below 40.", "field": "wellness", "op": "<", "value": 40}
     ]},
     {"day": 2, "cases": 7, "calibration": "none", "directive": "d_quota", "rules": [

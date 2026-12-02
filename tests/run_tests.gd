@@ -22,9 +22,24 @@ func _run() -> void:
 	_test_content()
 	_test_rules()
 	_test_sim()
+	_test_citations()
 	_test_endings_reachable()
 	_test_golden_replay()
 	await _test_boot()
+	await _test_desk_citation()
+	_test_tutorial_data()
+	await _test_desk_tutorial()
+	await _test_desk_keys()
+	await _test_desk_polish()
+	_test_title_shapes()
+	await _test_title_screen()
+	_test_mira_sim()
+	_test_portrait_shapes()
+	await _test_desk_mira()
+	_test_calibration_sim()
+	await _test_desk_recalibration()
+	_test_heartbeat_sim()
+	await _test_desk_heartbeat()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -221,5 +236,729 @@ func _test_boot() -> void:
 		await process_frame
 	check(desk.get("sim") != null, "desk starts a run")
 	check(int(desk.sim.day) == 1, "desk opens on shift 1")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- citations ----------
+
+func _first_case_with(sim: ShiftSim, verdict: String) -> Dictionary:
+	for c in sim.cases:
+		if Rules.correct_verdict(c, sim.shift["rules"]) == verdict:
+			return c
+	return {}
+
+
+func _test_citations() -> void:
+	var slip: Dictionary = content["shifts"].get("citation_slip", {})
+	for k in ["title", "rule_prefix", "wrongful_denial", "footer", "file_label", "summary_label"]:
+		check(String(slip.get(k, "")) != "", "citation_slip has %s" % k)
+	# Search seeds for a day-1 shift that has both a deny case and an approve case.
+	var sim: ShiftSim = null
+	for sd in range(1, 200):
+		var s := ShiftSim.new(content, sd)
+		s.start_shift()
+		if not _first_case_with(s, "deny").is_empty() and not _first_case_with(s, "approve").is_empty():
+			sim = s
+			break
+	check(sim != null, "a seed gives a shift with both deny and approve cases")
+	if sim == null:
+		return
+	var deny_case := _first_case_with(sim, "deny")
+	var ok_case := _first_case_with(sim, "approve")
+	var right := sim.decide(ok_case, "approve")
+	check(not bool(right["cited"]), "correct verdict is not cited")
+	check(sim.citation(right).is_empty(), "correct verdict has no citation slip")
+	var wrong_ok := sim.decide(deny_case, "approve")
+	check(bool(wrong_ok["cited"]), "wrong approval is cited")
+	check(wrong_ok["broken"] == Rules.broken_rules(deny_case, sim.shift["rules"]), "wrong approval records broken rules")
+	var slip_a := sim.citation(wrong_ok)
+	check(slip_a.get("title", "") == slip["title"], "citation slip has its title")
+	check(slip_a.get("name", "") == deny_case["name"], "citation slip names the citizen")
+	var rule_text := ""
+	for r in sim.shift["rules"]:
+		if r["id"] == wrong_ok["broken"][0]:
+			rule_text = r["text"]
+	check(slip_a["lines"].size() == wrong_ok["broken"].size(), "one citation line per broken rule")
+	check(String(slip_a["lines"][0]).contains(rule_text), "citation names the broken rule's text")
+	var wrong_deny := sim.decide(ok_case, "deny")
+	check(bool(wrong_deny["cited"]) and wrong_deny["broken"].is_empty(), "wrong denial is cited with no broken rule")
+	check(sim.citation(wrong_deny)["lines"] == [slip["wrongful_denial"]], "wrong denial cites the wrongful-denial line")
+	check(sim.citations_on_day(1) == 2, "citations counted per day")
+	check(sim.citations_on_day(2) == 0, "no citations on a day not played")
+
+
+func _test_desk_citation() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	check(packed != null, "main scene loads for the citation test")
+	if packed == null:
+		return
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk._begin_cases()
+	check(not desk._citation.visible, "citation slip hidden before any stamp")
+	var c: Dictionary = desk.sim.cases[0]
+	var correct := Rules.correct_verdict(c, desk.sim.shift["rules"])
+	desk._stamp("deny" if correct == "approve" else "approve")
+	check(desk._citation.visible, "citation slip shows after a wrong stamp")
+	check(String(desk._citation_text.text).contains(String(c["name"])), "citation slip says which file it is about")
+	check(String(desk._citation_text.text).contains(String(content["shifts"]["citation_slip"]["title"])), "citation slip shows its title")
+	var c2: Dictionary = desk.sim.cases[1]
+	desk._stamp(Rules.correct_verdict(c2, desk.sim.shift["rules"]))
+	check(not desk._citation.visible, "citation slip clears after a correct stamp")
+	while desk.case_index < desk.sim.cases.size() - 1:
+		desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+	var last: Dictionary = desk.sim.cases[desk.case_index]
+	desk._stamp("deny" if Rules.correct_verdict(last, desk.sim.shift["rules"]) == "approve" else "approve")
+	var title := String(content["shifts"]["citation_slip"]["title"])
+	check(String(desk._overlay_text.text).contains(title), "last file's citation is repeated on the directive card")
+	var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+	desk._directive_chosen(d["options"][0]["id"])
+	check(String(desk._overlay_text.text).contains("%s: 2" % content["shifts"]["citation_slip"]["summary_label"]), "shift summary counts citations")
+	check(not desk._citation.visible, "citation slip hidden on the summary")
+	desk._show_intro()
+	check(not desk._citation.visible, "citation slip hidden on the next shift's intro")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- shift 1 tutorial ----------
+
+func _test_tutorial_data() -> void:
+	check(String(content["shifts"].get("intro_line", "")) != "", "shifts.json has a shared intro_line")
+	var s1 := Content.shift_for_day(content, 1)
+	check(s1.get("rules", []).size() == 1, "shift 1 teaches exactly one rule")
+	check(String(s1.get("welcome", "")) != "", "shift 1 has a Board welcome")
+	var hints: Array = s1.get("hints", [])
+	check(hints.size() == 2, "shift 1 hints the first two files")
+	var field := String(s1["rules"][0]["field"]) if s1.get("rules", []).size() > 0 else ""
+	# hints.size() == 2 mirrors the backlog item ("a hint on the first two files").
+	var rule_value := str(int(s1["rules"][0]["value"])) if s1.get("rules", []).size() > 0 else ""
+	for h in hints:
+		check(String(h).to_lower().contains(field), "shift 1 hint names the rule's field (%s)" % field)
+		var has_digit := false
+		for ch in String(h):
+			if ch >= "0" and ch <= "9":
+				has_digit = true
+		check(not has_digit or String(h).contains(rule_value), "a shift 1 hint that quotes a number quotes the rule's value (%s)" % rule_value)
+	for s in content["shifts"]["shifts"]:
+		if int(s["day"]) > 1:
+			check(s.get("hints", []).is_empty() and String(s.get("welcome", "")) == "", "only shift 1 is a tutorial (day %d)" % int(s["day"]))
+	var sim := ShiftSim.new(content, 7)
+	sim.start_shift()
+	check(sim.intro_line() == String(s1["welcome"]), "shift 1 intro uses the welcome")
+	check(sim.hint_for(0) == String(hints[0]) and sim.hint_for(1) == String(hints[1]), "hint_for returns hints by file")
+	check(sim.hint_for(2) == "" and sim.hint_for(-1) == "", "no hint past the tutorial files")
+	sim.start_shift()
+	check(sim.intro_line() == String(content["shifts"]["intro_line"]), "shift 2 intro uses the shared line")
+	check(sim.hint_for(0) == "", "shift 2 has no hints")
+
+
+func _test_desk_tutorial() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var s1 := Content.shift_for_day(content, 1)
+	var welcome_first := String(s1["welcome"]).split("\n")[0]
+	check(String(desk._overlay_text.text).contains(welcome_first), "shift 1 intro card shows the Board welcome")
+	await process_frame
+	check(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "shift 1 intro card fits without scrolling")
+	desk._begin_cases()
+	var hints: Array = s1["hints"]
+	check(String(desk._file_text.text).contains(String(hints[0])), "file 1 shows its tutorial hint")
+	desk._stamp(Rules.correct_verdict(desk.sim.cases[0], desk.sim.shift["rules"]))
+	check(String(desk._file_text.text).contains(String(hints[1])), "file 2 shows its tutorial hint")
+	desk._stamp(Rules.correct_verdict(desk.sim.cases[1], desk.sim.shift["rules"]))
+	var label := String(content["shifts"]["hint_label"])
+	check(not String(desk._file_text.text).contains(label + ":"), "file 3 has no hint")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- keyboard shortcuts (Playtest by 6 Dec) ----------
+
+## Plays a whole seeded run with keys only (A/D/G, Enter, 1 on directives) and checks it lands on
+## exactly the same sim state as the pure-sim bot doing the same decisions.
+func _test_desk_keys() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 4242)
+	desk._show_intro()
+	check(not desk.handle_key(KEY_A), "A does nothing while the intro card is up")
+	check(desk.sim.history.is_empty(), "no stamp from A behind the intro card")
+	check(not desk.handle_key(KEY_1), "number keys do nothing on a one-button card")
+	check(desk.handle_key(KEY_ENTER) and not desk._overlay.visible, "Enter begins the shift")
+	check(not desk.handle_key(KEY_ENTER), "Enter does nothing at the desk")
+	check(not desk.handle_key(KEY_X), "unmapped keys do nothing")
+	var keys_ok := true
+	var days := 0
+	while days < SLICE_DAYS:
+		keys_ok = keys_ok and desk.handle_key(KEY_G)
+		keys_ok = keys_ok and desk.sim.peeked_this_shift
+		keys_ok = keys_ok and not desk.handle_key(KEY_G)
+		while desk.case_index < desk.sim.cases.size():
+			var c: Dictionary = desk.sim.cases[desk.case_index]
+			var correct := Rules.correct_verdict(c, desk.sim.shift["rules"])
+			var before: int = desk.sim.history.size()
+			keys_ok = keys_ok and desk.handle_key(KEY_A if correct == "approve" else KEY_D)
+			keys_ok = keys_ok and desk.sim.history.size() == before + 1
+			keys_ok = keys_ok and String(desk.sim.history.back()["verdict"]) == correct
+		keys_ok = keys_ok and desk._overlay.visible
+		keys_ok = keys_ok and not desk.handle_key(KEY_A)
+		keys_ok = keys_ok and not desk.handle_key(KEY_ENTER)
+		keys_ok = keys_ok and not desk.handle_key(KEY_4)
+		await process_frame
+		var card_w: float = desk._overlay.size.x - 48.0
+		keys_ok = keys_ok and _check_soft(desk._overlay_buttons.get_combined_minimum_size().x <= card_w, "day %d directive buttons fit the card width" % (days + 1))
+		keys_ok = keys_ok and _check_soft(desk._overlay.get_combined_minimum_size().y <= desk._overlay.offset_bottom - desk._overlay.offset_top, "day %d directive card keeps its size (no growth off-centre)" % (days + 1))
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		keys_ok = keys_ok and _check_soft(String(d["options"][0]["id"]) == "comply", "day %d: key 1 is 'comply' (the bot below assumes it)" % (days + 1))
+		keys_ok = keys_ok and desk.handle_key(KEY_1 if days % 2 == 0 else KEY_KP_1)
+		days += 1
+		if days < SLICE_DAYS:
+			keys_ok = keys_ok and desk.handle_key(KEY_KP_ENTER)
+			keys_ok = keys_ok and int(desk.sim.day) == days + 1
+			keys_ok = keys_ok and desk.handle_key(KEY_ENTER) and not desk._overlay.visible
+	check(keys_ok, "keys alone play all 7 shifts (G once per shift, A/D stamp, 1 / numpad 1 picks, Enter continues)")
+	var bot := play(4242, "correct", ["comply", "comply", "comply", "comply", "comply", "comply", "comply"], true)
+	check(desk.sim.scores == bot.scores, "keyboard run ends with the same scores as the same choices made via sim calls")
+	check(desk.sim.history.size() == bot.history.size(), "keyboard run logs the same number of decisions")
+	check(desk.sim.is_finished(), "keyboard run reaches the end of the slice")
+	_test_key_events(desk)
+	check(desk.handle_key(KEY_ENTER), "Enter clocks out")
+	check(String(desk._overlay_text.text).contains(String(desk.sim.ending()["title"])), "Enter shows the ending")
+	check(desk.handle_key(KEY_ENTER) and int(desk.sim.day) == 1 and desk.sim.history.is_empty(), "Enter starts over on the ending card")
+	desk.queue_free()
+	await process_frame
+
+
+## Prints why a soft check failed, returns the condition (the caller folds it into one check).
+func _check_soft(cond: bool, name: String) -> bool:
+	if not cond:
+		printerr("  detail: " + name)
+	return cond
+
+
+func _key_event(keycode: Key, echo := false, ctrl := false) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.keycode = keycode
+	e.physical_keycode = keycode
+	e.pressed = true
+	e.echo = echo
+	e.ctrl_pressed = ctrl
+	return e
+
+
+## The real input path (_unhandled_key_input): echo and Ctrl combos are ignored. Runs on the
+## final summary card (one button: Clock out), so a press would change the card text.
+func _test_key_events(desk: Node) -> void:
+	var before := String(desk._overlay_text.text)
+	desk._unhandled_key_input(_key_event(KEY_ENTER, true))
+	check(String(desk._overlay_text.text) == before, "a held (echo) Enter does not press")
+	desk._unhandled_key_input(_key_event(KEY_ENTER, false, true))
+	check(String(desk._overlay_text.text) == before, "Ctrl+Enter does not press")
+	var desk_sim: ShiftSim = desk.sim
+	var probe := ShiftSim.new(Content.load_all(), 7)
+	desk.sim = probe
+	desk._show_intro()
+	desk._begin_cases()
+	desk._unhandled_key_input(_key_event(KEY_D, false, true))
+	check(probe.history.is_empty(), "Ctrl+D does not stamp")
+	desk._unhandled_key_input(_key_event(KEY_D))
+	check(probe.history.size() == 1 and String(probe.history[0]["verdict"]) == "deny", "a real D key event stamps deny")
+	desk.sim = desk_sim
+	desk._show_summary()
+	desk._overlay.visible = true
+
+
+# ---------- UI polish: stamps, slide-in, margins (Playtest by 6 Dec) ----------
+
+## Waits until every feel animation (slam + hold + slide away, delayed slide in) is over.
+func _settle() -> void:
+	await create_timer(0.9).timeout
+
+
+func _test_desk_polish() -> void:
+	var probe := ShiftSim.new(Content.load_all().duplicate(true), 1)
+	check(probe.stamp_mark("approve") != "" and probe.stamp_mark("deny") != "", "sim: both stamp marks are set")
+	probe.content["shifts"].erase("stamp_marks")
+	check(probe.stamp_mark("deny") == "DENY", "sim: stamp mark falls back to the verdict when data is missing")
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 4242)
+	desk._show_intro()
+	check(String(desk.sim.stamp_mark("approve")) == String(content["shifts"]["stamp_marks"]["approve"]) and String(desk.sim.stamp_mark("deny")) == String(content["shifts"]["stamp_marks"]["deny"]), "stamp marks come from data/shifts.json")
+	for b: Button in [desk._approve, desk._deny]:
+		check(b.get_combined_minimum_size().x >= 220.0 and b.get_combined_minimum_size().y >= 64.0, "%s stamp button is large (>= 220x64)" % b.text)
+		check(b.get_theme_font_size("font_size") >= 24, "%s stamp button has large text" % b.text)
+	check(desk._overlay.get_theme_stylebox("panel").content_margin_left == float(desk.MARGIN), "overlay card padding uses the shared margin")
+	desk._begin_cases()
+	check(desk._file_card.position.x > 0.0 and desk._file_card.modulate.a < 1.0, "first file slides in on Begin")
+	await _settle()
+	check(desk._file_card.position == Vector2.ZERO and is_equal_approx(desk._file_card.modulate.a, 1.0), "file card comes to rest in place, fully visible")
+	var fits := true
+	var c0: Dictionary = desk.sim.cases[0]
+	var verdict := Rules.correct_verdict(c0, desk.sim.shift["rules"])
+	desk._stamp(verdict)
+	check(desk._file_ghost.visible and String(desk._ghost_text.text).contains(String(c0["name"])), "stamped file stays on screen as a ghost")
+	check(String(desk._stamp_mark.text) == desk.sim.stamp_mark(verdict), "ghost carries the verdict's stamp mark")
+	await process_frame
+	await process_frame
+	check(not is_zero_approx(desk._stamp_mark.rotation), "stamp mark keeps its tilt after layout")
+	var mark_centre: Vector2 = desk._stamp_mark.get_global_rect().get_center()
+	check(desk._file_ghost.get_global_rect().has_point(mark_centre), "stamp mark sits on the stamped file")
+	check(String(desk._file_text.text).contains(String(desk.sim.cases[1]["name"])), "next file is ready at once (sim is not delayed)")
+	check(desk._file_card.position.x > 0.0, "next file slides in after a stamp")
+	await _settle()
+	check(not desk._file_ghost.visible, "ghost is gone after the stamp animation")
+	check(desk._file_card.position == Vector2.ZERO and is_equal_approx(desk._file_card.modulate.a, 1.0), "next file rests in place after the stamp animation")
+	check(is_equal_approx(desk._approve.scale.x, 1.0) and is_equal_approx(desk._deny.scale.x, 1.0), "stamp buttons spring back to full size")
+	fits = fits and _check_soft(desk._file_text.get_content_height() <= desk._file_text.size.y, "file 2 text fits its card")
+	# Fast stamping: three stamps in one frame must not leave the card stranded mid-slide.
+	var before: int = desk.sim.history.size()
+	for i in 3:
+		desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+	check(desk.sim.history.size() == before + 3, "rapid stamps all reach the sim")
+	await _settle()
+	check(desk._file_card.position == Vector2.ZERO and is_equal_approx(desk._file_card.modulate.a, 1.0) and not desk._file_ghost.visible, "rapid stamps settle cleanly")
+	# Every file of every shift fits its card at the default window size, hint included.
+	for day in SLICE_DAYS:
+		while desk.case_index < desk.sim.cases.size():
+			await process_frame
+			fits = fits and _check_soft(desk._file_text.get_content_height() <= desk._file_text.size.y, "day %d file %d text fits its card" % [desk.sim.day, desk.case_index + 1])
+			# Stamp wrongly so the citation slip shows and squeezes the next card (worst case).
+			var right := Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"])
+			desk._stamp("deny" if right == "approve" else "approve")
+		if day == 0:
+			check(is_equal_approx(desk._file_card.modulate.a, 0.0), "desk is empty behind the directive card")
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+		if not desk.sim.is_finished():
+			desk._show_intro()
+			desk._begin_cases()
+	check(fits, "every file's text fits its card without scrolling, citation slip showing (1280x720)")
+	await _settle()
+	check(is_equal_approx(desk._file_card.modulate.a, 0.0) and not desk._file_ghost.visible, "desk is empty and still at the end of the run")
+	desk._show_ending()
+	desk._overlay_buttons.get_child(0).pressed.emit()
+	desk._begin_cases()
+	await _settle()
+	check(desk._file_card.position == Vector2.ZERO and is_equal_approx(desk._file_card.modulate.a, 1.0) and not desk._file_ghost.visible, "after Start over the first file rests in place, no ghost")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- start screen ----------
+
+func _test_title_shapes() -> void:
+	for sz: Vector2 in [Vector2(1280, 720), Vector2(1920, 1080), Vector2(1280, 1000)]:
+		var shapes := TitleScreen.dome_shapes(sz)
+		var names := {}
+		var inside := true
+		var pastel := true
+		for s: Dictionary in shapes:
+			names[s["name"]] = true
+			check(s["points"].size() >= 3, "start screen shape %s is a polygon" % s["name"])
+			for p: Vector2 in s["points"]:
+				inside = inside and p.x >= -0.01 and p.y >= -0.01 and p.x <= sz.x + 0.01 and p.y <= sz.y + 0.01
+			var col: Color = s["color"]
+			pastel = pastel and col.get_luminance() > 0.6
+		check(inside, "start screen shapes stay on a %dx%d screen" % [sz.x, sz.y])
+		check(pastel, "start screen shapes are pastel (light) at %dx%d" % [sz.x, sz.y])
+		for n in ["sky", "ground", "tower", "dome", "rim"]:
+			check(names.has(n), "start screen draws the %s at %dx%d" % [n, sz.x, sz.y])
+	var a := TitleScreen.dome_shapes(Vector2(1280, 720))
+	var b := TitleScreen.dome_shapes(Vector2(1280, 720))
+	check(a.size() == b.size() and a[3]["points"] == b[3]["points"], "start screen art is deterministic")
+
+
+func _test_title_screen() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var ts: TitleScreen = desk._title_screen
+	var txt: Dictionary = content["shifts"]["title_screen"]
+	check(ts != null and ts.is_open and ts.visible, "game opens on the start screen")
+	check(is_equal_approx(ts.modulate.a, 1.0), "start screen covers the desk from the first frame (no intro card showing through)")
+	for k in ["name", "begin", "quit"]:
+		check(String(txt.get(k, "")) != "", "data/shifts.json title_screen has %s" % k)
+	# A standalone screen: the desk's own would really quit the test run.
+	var lone := TitleScreen.new()
+	lone.setup(txt, true)
+	var quits := [0]
+	lone.quit_pressed.connect(func(): quits[0] += 1)
+	lone.quit_button.pressed.emit()
+	check(quits[0] == 1, "Quit button emits quit_pressed")
+	lone.free()
+	check(ts.get_index() == desk.get_child_count() - 1, "start screen sits over the desk and its cards")
+	check(ts.title_label.text == String(txt["name"]), "start screen shows the title from data")
+	check(String(ts.begin_button.text).begins_with(String(txt["begin"])) and ts.quit_button.text == String(txt["quit"]), "Begin and Quit labels come from data")
+	check(ts.quit_button.visible == not OS.has_feature("web"), "Quit shows on desktop, hidden on the web")
+	check(ts.mouse_filter == Control.MOUSE_FILTER_STOP, "start screen blocks clicks to the desk")
+	check(ts.art.get_child_count() == TitleScreen.dome_shapes(Vector2.ONE).size(), "one Polygon2D per dome shape")
+	check(ts.title_label.get_combined_minimum_size().x <= ts.size.x, "title fits the screen width")
+	check(not desk._overlay_text.text.is_empty() and desk._overlay.visible and int(desk.sim.day) == 1, "shift 1 intro card waits under the start screen")
+	check(not desk.handle_key(KEY_A) and not desk.handle_key(KEY_D) and not desk.handle_key(KEY_G) and not desk.handle_key(KEY_1), "desk keys do nothing on the start screen")
+	check(desk.sim.history.is_empty() and not desk.sim.peeked_this_shift, "no stamp or peek behind the start screen")
+	check(desk.handle_key(KEY_ENTER) and not ts.is_open, "Enter presses Begin")
+	var all_ignore := true
+	var stack: Array[Node] = [ts]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is Control:
+			all_ignore = all_ignore and (n as Control).mouse_filter == Control.MOUSE_FILTER_IGNORE
+		stack.append_array(n.get_children())
+	check(all_ignore, "closed start screen lets clicks through at once (every control ignores the mouse)")
+	check(desk._overlay.visible and not desk.sim.history.size(), "Begin reveals the shift 1 intro card (no shift skipped)")
+	check(desk.handle_key(KEY_ENTER) and not desk._overlay.visible, "next Enter begins the shift")
+	check(desk.handle_key(KEY_ENTER) == false, "Enter on the desk does not reopen anything")
+	await _settle()
+	check(not ts.visible, "start screen is gone after its fade")
+	desk.queue_free()
+	await process_frame
+	# Mouse path: the Begin button closes it too.
+	var desk2 := packed.instantiate()
+	root.add_child(desk2)
+	await process_frame
+	desk2._title_screen.begin_button.pressed.emit()
+	check(not desk2._title_screen.is_open and desk2._overlay.visible, "Begin button closes the start screen onto the intro card")
+	desk2._show_ending()
+	desk2._overlay_buttons.get_child(0).pressed.emit()
+	check(not desk2._title_screen.is_open and desk2._overlay.visible and int(desk2.sim.day) == 1, "Start over goes to shift 1's intro, not back to the start screen")
+	desk2.queue_free()
+	await process_frame
+
+
+# ---------- Mira's portrait ----------
+
+func _test_mira_sim() -> void:
+	var sim := ShiftSim.new(content, 7)
+	check(is_zero_approx(sim.named_wear("mira")), "Mira starts unworn")
+	check(is_zero_approx(sim.named_wear("nobody")) and sim.named_glass_line("nobody") == "", "unknown citizen: no wear, no Glass line")
+	var named: Dictionary = content["citizens"]["named"][0]
+	var lines: Array = named.get("glass_after_approval", [])
+	check(lines.size() >= 3, "Mira has at least 3 Glass lines (fresh to worn)")
+	var digit := RegEx.create_from_string("[0-9]")
+	for l: String in lines:
+		check(l.contains("{name}") and digit.search(l) == null, "Glass line names her and shows no number: %s" % l.left(30))
+	check(sim.named_glass_line("mira").begins_with(String(named["name"])), "Glass line fills in her name")
+	# The Glass is only called "the Glass" once calibration says so: lines use the current label.
+	var glass_labels := {}
+	for lvl: Dictionary in content["calibration"]["levels"]:
+		glass_labels[String(lvl["labels"]["glass"])] = true
+	var probe := ShiftSim.new(content, 7)
+	var label_ok := true
+	for d in SLICE_DAYS:
+		probe.start_shift()
+		var own := String(probe.labels()["glass"])
+		for w_years: float in [22.0, 15.0, 8.0, 0.0]:
+			probe.named_years["mira"] = w_years
+			var l := probe.named_glass_line("mira")
+			label_ok = label_ok and not l.contains("{") and not l.contains("the The")
+			for other: String in glass_labels:
+				if other != own and not own.contains(other):
+					label_ok = label_ok and not l.contains(other)
+	check(label_ok, "Mira's Glass lines use the current Glass label on every day (never 'the Glass' too early)")
+	var first := sim.named_glass_line("mira")
+	var last_wear := 0.0
+	var monotonic := true
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		for c in sim.cases:
+			var before := sim.named_wear("mira")
+			sim.decide(c, "deny" if c["named"] and d == 0 else "approve")
+			if c["named"]:
+				if d == 0:
+					check(is_equal_approx(sim.named_wear("mira"), before), "denying Mira does not age her")
+				monotonic = monotonic and sim.named_wear("mira") >= last_wear
+				last_wear = sim.named_wear("mira")
+		sim.end_shift()
+	check(monotonic and last_wear > 0.0 and last_wear <= 1.0, "approving Mira wears her down, within 0..1")
+	check(sim.named_glass_line("mira") != first, "the Glass line changes as she wears")
+	var heavy := play(7, "approve_all", ["comply", "comply", "comply", "comply", "comply", "comply", "comply"], false)
+	check(heavy.named_glass_line("mira") == String(lines.back()).replace("{name}", String(named["name"])).replace("{glass}", heavy.glass_noun()), "approving everything can reach her last, most worn line by day 7")
+	sim.named_years["mira"] = 0.0
+	check(is_equal_approx(sim.named_wear("mira"), 1.0) and sim.named_glass_line("mira") == String(lines.back()).replace("{name}", String(named["name"])).replace("{glass}", sim.glass_noun()), "all years spent: fully worn, last line")
+
+
+func _test_portrait_shapes() -> void:
+	var sz := Vector2(110, 132)
+	var n := CitizenPortrait.portrait_shapes(0.0, sz).size()
+	var inside := true
+	var polys := true
+	for w: float in [0.0, 0.25, 0.5, 0.75, 1.0]:
+		var shapes := CitizenPortrait.portrait_shapes(w, sz)
+		check(shapes.size() == n, "portrait has the same shapes at wear %.2f" % w)
+		for s: Dictionary in shapes:
+			polys = polys and s["points"].size() >= 3 and not Geometry2D.triangulate_polygon(s["points"]).is_empty()
+			for p: Vector2 in s["points"]:
+				inside = inside and p.x >= -0.01 and p.y >= -0.01 and p.x <= sz.x + 0.01 and p.y <= sz.y + 0.01
+	check(polys, "every portrait shape is a drawable polygon")
+	check(inside, "portrait shapes stay inside the portrait")
+	var lum := -1.0
+	var whitening := true
+	for w: float in [0.0, 0.25, 0.5, 0.75, 1.0]:
+		var l := CitizenPortrait.hair_colour(w).get_luminance()
+		whitening = whitening and l > lum
+		lum = l
+	check(whitening, "her hair lightens steadily as she wears (dark, grey, white)")
+	var young := CitizenPortrait.portrait_shapes(0.0, sz)
+	var old := CitizenPortrait.portrait_shapes(1.0, sz)
+	var blush_young := 0.0
+	var blush_old := 1.0
+	var lines_young := 0.0
+	var lines_old := 0.0
+	for i in n:
+		if young[i]["name"] == "blush":
+			blush_young = young[i]["color"].a
+			blush_old = old[i]["color"].a
+		if young[i]["name"] == "line":
+			lines_young += young[i]["color"].a
+			lines_old += old[i]["color"].a
+	check(blush_young > 0.3 and is_zero_approx(blush_old), "blush fades as she wears")
+	check(is_zero_approx(lines_young) and lines_old > 3.0, "no lines at first, lines when worn")
+	var a := CitizenPortrait.portrait_shapes(0.4, sz)
+	var b := CitizenPortrait.portrait_shapes(0.4, sz)
+	var same := a.size() == b.size()
+	for i in mini(a.size(), b.size()):
+		same = same and a[i]["name"] == b[i]["name"] and a[i]["points"] == b[i]["points"] and a[i]["color"] == b[i]["color"]
+	check(same, "portrait is deterministic (every shape, points and colour)")
+
+
+func _test_desk_mira() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 4242)
+	desk._show_intro()
+	desk._begin_cases()
+	check(not desk._glass_portrait.visible, "no portrait in the Glass at shift start")
+	var ok_files := true
+	var seen := false
+	while desk.case_index < desk.sim.cases.size():
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		ok_files = ok_files and desk._file_portrait.visible == bool(c["named"])
+		if c["named"]:
+			seen = true
+			check(is_equal_approx(desk._file_portrait.wear, desk.sim.named_wear("mira")), "Mira's file portrait shows her current wear")
+			await process_frame
+			var pr: Rect2 = desk._file_portrait.get_global_rect()
+			check(desk._file_card.get_global_rect().encloses(pr) and pr.size.x >= 100.0, "her portrait sits inside the file card")
+			check(not pr.intersects(desk._file_text.get_global_rect()), "her portrait does not cover the file text")
+			var before: float = desk._file_portrait.wear
+			desk._stamp("approve")
+			check(desk._ghost_portrait.visible and is_equal_approx(desk._ghost_portrait.wear, before), "stamped Mira file keeps her (pre-stamp) face as it slides away")
+			check(desk._glass_portrait.visible and is_equal_approx(desk._glass_portrait.wear, desk.sim.named_wear("mira")) and desk.sim.named_wear("mira") > before, "after approval the Glass shows her, more worn")
+			check(desk._glass_text.text == desk.sim.named_glass_line("mira"), "Glass text after approving her comes from data")
+			await process_frame
+			check(not desk._glass_portrait.get_global_rect().intersects(desk._glass_text.get_global_rect()), "Glass words sit clear of her portrait")
+		else:
+			desk._stamp(Rules.correct_verdict(c, desk.sim.shift["rules"]))
+			check(not desk._ghost_portrait.visible, "a stranger's stamped file shows no portrait")
+	check(seen and ok_files, "only Mira's file shows a portrait")
+	desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
+	desk._show_intro()
+	check(not desk._glass_portrait.visible and not desk._glass_text.text.contains("Mira"), "next shift: the Glass is quiet again")
+	desk._glass_btn.pressed.emit()
+	check(not desk._glass_portrait.visible, "peeking shows the city, not her portrait")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- calibration UI (Playtest by 6 Dec) ----------
+
+func _test_calibration_sim() -> void:
+	check(String(content["shifts"].get("calibration_notice", "")) != "", "calibration_notice text is in data")
+	var sim := ShiftSim.new(Content.load_all(), 7)
+	var ok := true
+	var any_change_days := 0
+	var prev_id := "none"
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		var changes := sim.calibration_changes()
+		var old_l := Content.labels_for(content, prev_id)
+		var new_l := sim.labels()
+		var expected := 0
+		for k: String in new_l:
+			if String(old_l.get(k, new_l[k])) != String(new_l[k]):
+				expected += 1
+		if sim.day == 1:
+			expected = 0
+		ok = ok and _check_soft(changes.size() == expected, "day %d: one change per differing label" % sim.day)
+		ok = ok and _check_soft(changes.is_empty() == (sim.day == 1 or sim.calibration_id() == prev_id), "day %d: changes only when the level changes" % sim.day)
+		for ch: Dictionary in changes:
+			ok = ok and _check_soft(String(old_l[ch["key"]]) == ch["old"] and String(new_l[ch["key"]]) == ch["new"] and ch["old"] != ch["new"], "day %d %s: old/new match calibration.json" % [sim.day, ch["key"]])
+		if not changes.is_empty():
+			any_change_days += 1
+		prev_id = sim.calibration_id()
+	check(ok, "calibration_changes matches calibration.json on every day")
+	check(any_change_days == _calibration_change_days() and any_change_days > 0, "calibration_changes is non-empty exactly on the shift starts whose level changes in data")
+	var s2 := ShiftSim.new(Content.load_all(), 7)
+	for d in 5:
+		s2.start_shift()
+	var has_credits := false
+	for ch: Dictionary in s2.calibration_changes():
+		has_credits = has_credits or (ch["key"] == "currency" and ch["old"] == "Comfort Credits" and ch["new"] == "Years")
+	check(has_credits, "day 5 crosses out Comfort Credits for Years")
+
+
+## Days 2..7 whose calibration level differs from the day before, counted from data/shifts.json.
+func _calibration_change_days() -> int:
+	var n := 0
+	for d in range(2, SLICE_DAYS + 1):
+		if String(Content.shift_for_day(content, d).get("calibration", "none")) != String(Content.shift_for_day(content, d - 1).get("calibration", "none")):
+			n += 1
+	return n
+
+
+func _test_desk_recalibration() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 99)
+	var ok := true
+	var shown := 0
+	for d in SLICE_DAYS:
+		desk._show_intro()
+		await process_frame
+		var changes: Array[Dictionary] = desk.sim.calibration_changes()
+		var box: VBoxContainer = desk._recal_box
+		ok = ok and _check_soft(box.visible == not changes.is_empty(), "day %d: recalibration block shows only on a level change" % desk.sim.day)
+		ok = ok and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: intro text fits without scrolling" % desk.sim.day)
+		ok = ok and _check_soft(desk._overlay.get_combined_minimum_size().y <= desk.OVERLAY_SIZE.y, "day %d: intro card keeps its size" % desk.sim.day)
+		ok = ok and _check_soft(not String(desk._glass_btn.text).contains("the The") and not String(desk._glass_text.text).contains("the The"), "day %d: Glass button and quiet text read naturally" % desk.sim.day)
+		if not changes.is_empty():
+			shown += 1
+			ok = ok and _check_soft(box.get_child_count() == changes.size() + 1, "day %d: notice + one row per change" % desk.sim.day)
+			var row0: HBoxContainer = box.get_child(1)
+			var new0: Label = row0.get_child(2)
+			ok = ok and _check_soft(new0.visible_ratio == 0.0, "day %d: new word starts untyped" % desk.sim.day)
+			desk._recal_tween.custom_step(30.0)
+			for i in changes.size():
+				var row: HBoxContainer = box.get_child(i + 1)
+				var old_l: Label = row.get_child(0)
+				var strike: ColorRect = old_l.get_child(0)
+				var new_l: Label = row.get_child(2)
+				ok = ok and _check_soft(old_l.text == changes[i]["old"] and new_l.text == changes[i]["new"], "day %d row %d: old and new labels" % [desk.sim.day, i])
+				ok = ok and _check_soft(new_l.visible_ratio == 1.0 and strike.size.x >= old_l.size.x, "day %d row %d: struck through and fully typed after the animation" % [desk.sim.day, i])
+				ok = ok and _check_soft(row.get_combined_minimum_size().x <= desk.OVERLAY_SIZE.x - 2.0 * desk.MARGIN, "day %d row %d: fits the card width" % [desk.sim.day, i])
+		# Enter mid-animation still begins the shift; the block goes with the card.
+		ok = ok and _check_soft(desk.handle_key(KEY_ENTER) and not desk._overlay.visible and not desk._recal_box.visible, "day %d: Enter begins the shift and hides the block" % desk.sim.day)
+		while desk.case_index < desk.sim.cases.size():
+			desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+		ok = ok and _check_soft(not desk._recal_box.visible, "day %d: no recalibration block on the directive card" % desk.sim.day)
+		desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
+		ok = ok and _check_soft(not desk._recal_box.visible, "day %d: no recalibration block on the summary" % desk.sim.day)
+	check(ok, "intro card recalibration: shows, animates, fits and hides on every shift")
+	check(shown == _calibration_change_days(), "recalibration block played on every shift start whose level changes")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- heartbeat on the price (Playtest by 6 Dec) ----------
+
+func _level_index(id: String) -> int:
+	var levels: Array = content["calibration"]["levels"]
+	for i in levels.size():
+		if levels[i]["id"] == id:
+			return i
+	return -1
+
+
+func _test_heartbeat_sim() -> void:
+	var hb: Dictionary = content["calibration"].get("heartbeat", {})
+	var from_i := _level_index(String(hb.get("from_level", "")))
+	check(from_i >= 0, "heartbeat.from_level names a calibration level")
+	check(float(hb.get("bpm_base", 0)) > 0.0 and float(hb.get("bpm_max", 0)) >= float(hb.get("bpm_base", 0)) and int(hb.get("beats", 0)) > 0, "heartbeat numbers are sane")
+	var sim := ShiftSim.new(Content.load_all(), 11)
+	var ok := true
+	var active_days := 0
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		var want := _level_index(sim.calibration_id()) >= from_i
+		ok = ok and _check_soft(sim.heartbeat_active() == want, "day %d: heartbeat active only from %s" % [sim.day, hb.get("from_level")])
+		if want:
+			active_days += 1
+			var prev := 0.0
+			var costs: Array[float] = []
+			for r: Dictionary in content["requests"]["requests"]:
+				costs.append(float(r["years_cost"]))
+			costs.sort()
+			for c in costs:
+				var bpm := sim.heartbeat_bpm(c)
+				ok = ok and _check_soft(bpm >= float(hb["bpm_base"]) and bpm <= float(hb["bpm_max"]) and bpm >= prev, "day %d: bpm in range and never slower for a dearer request" % sim.day)
+				prev = bpm
+			ok = ok and _check_soft(sim.heartbeat_bpm(costs.back()) > sim.heartbeat_bpm(costs.front()), "day %d: the dearest request beats faster than the cheapest" % sim.day)
+		else:
+			ok = ok and _check_soft(sim.heartbeat_bpm(5.0) == 0.0, "day %d: no heartbeat before calibration" % sim.day)
+	check(ok, "heartbeat_active / heartbeat_bpm follow data/calibration.json on every day")
+	check(active_days > 0 and active_days < SLICE_DAYS, "the heartbeat arrives mid-week, not from shift 1")
+	var smp := Heartbeat.beat_samples(Heartbeat.MIX_RATE, 60.0, 3)
+	check(smp.size() == int(3.0 * Heartbeat.MIX_RATE), "beat_samples length = beats * period")
+	var peak := 0.0
+	var tail := 0.0
+	for i in smp.size():
+		peak = maxf(peak, absf(smp[i]))
+		if fmod(float(i) / Heartbeat.MIX_RATE, 1.0) > 0.85:
+			tail = maxf(tail, absf(smp[i]))
+	check(peak > 0.5 and peak <= 1.0, "heartbeat is audible and never clips")
+	check(tail < 0.01, "each beat ends in silence before the next lub")
+	check(smp == Heartbeat.beat_samples(Heartbeat.MIX_RATE, 60.0, 3), "beat_samples is deterministic")
+	check(Heartbeat.beat_samples(Heartbeat.MIX_RATE, 0.0, 3).is_empty() and Heartbeat.beat_samples(Heartbeat.MIX_RATE, 80.0, 0).is_empty(), "no samples for 0 bpm or 0 beats")
+
+
+func _test_desk_heartbeat() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 31)
+	var hbeat: Heartbeat = desk._heartbeat
+	var ok := true
+	var heard_days := 0
+	for d in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		var active: bool = desk.sim.heartbeat_active()
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		var has_link := String(desk._file_text.text).contains("[url=price]")
+		ok = ok and _check_soft(has_link == active, "day %d: price is a link only once the heartbeat is active" % desk.sim.day)
+		var before := hbeat.plays
+		hbeat._process(60.0)  # let any earlier heartbeat finish
+		desk._file_text.meta_hover_started.emit("price")
+		if active:
+			heard_days += 1
+			ok = ok and _check_soft(hbeat.plays == before + 1 and is_equal_approx(hbeat.last_bpm, desk.sim.heartbeat_bpm(float(c["request"]["years_cost"]))), "day %d: hovering the price beats at the request's bpm" % desk.sim.day)
+			ok = ok and _check_soft(not desk._inspect_price("price") and hbeat.plays == before + 1, "day %d: a second hover while beating does not stack" % desk.sim.day)
+			hbeat._process(60.0)
+			ok = ok and _check_soft(not hbeat.is_beating(), "day %d: the heartbeat stops by itself" % desk.sim.day)
+			desk._file_text.meta_clicked.emit("price")
+			ok = ok and _check_soft(hbeat.plays == before + 2, "day %d: clicking the price plays it again" % desk.sim.day)
+			ok = ok and _check_soft(not desk._inspect_price("other"), "day %d: other links do not beat" % desk.sim.day)
+			# Stamping cuts the old file's heartbeat; the next price beats at its own pace.
+			desk._stamp(Rules.correct_verdict(c, desk.sim.shift["rules"]))
+			ok = ok and _check_soft(not hbeat.is_beating(), "day %d: stamping stops the old file's heartbeat" % desk.sim.day)
+			if desk.case_index < desk.sim.cases.size():
+				var c2: Dictionary = desk.sim.cases[desk.case_index]
+				desk._file_text.meta_hover_started.emit("price")
+				ok = ok and _check_soft(hbeat.plays == before + 3 and is_equal_approx(hbeat.last_bpm, desk.sim.heartbeat_bpm(float(c2["request"]["years_cost"]))), "day %d: the next price beats at its own bpm right away" % desk.sim.day)
+		else:
+			ok = ok and _check_soft(hbeat.plays == before and not desk._inspect_price("price"), "day %d: no heartbeat before calibration" % desk.sim.day)
+		while desk.case_index < desk.sim.cases.size():
+			desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+		ok = ok and _check_soft(not desk._inspect_price("price"), "day %d: no heartbeat once the files are done" % desk.sim.day)
+		ok = ok and _check_soft(not hbeat.is_beating(), "day %d: the directive card silences the heartbeat" % desk.sim.day)
+		desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
+	check(ok, "desk heartbeat: price link, hover and click, no stacking, silent before calibration")
+	check(heard_days > 0, "the heartbeat was heard on at least one shift")
 	desk.queue_free()
 	await process_frame

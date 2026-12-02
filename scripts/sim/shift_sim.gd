@@ -50,6 +50,109 @@ func labels() -> Dictionary:
 	return Content.labels_for(content, calibration_id())
 
 
+## Labels that changed since the previous shift, in data/calibration.json key order:
+## [{"key", "old", "new"}]. Empty on day 1 and on shifts that keep the previous level.
+func calibration_changes() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if day <= 1:
+		return out
+	var prev := Content.shift_for_day(content, day - 1)
+	if prev.is_empty():
+		return out  # no previous shift in data: nothing to cross out
+	var prev_id := String(prev.get("calibration", "none"))
+	var old_labels := Content.labels_for(content, prev_id)
+	var new_labels := labels()
+	for k: String in new_labels:
+		if old_labels.has(k) and String(old_labels[k]) != String(new_labels[k]):
+			out.append({"key": k, "old": String(old_labels[k]), "new": String(new_labels[k])})
+	return out
+
+
+## The text above the label changes on the intro card, from data/shifts.json calibration_notice.
+func calibration_notice() -> String:
+	return String(content["shifts"].get("calibration_notice", ""))
+
+
+## The line on the current shift's intro card: the shift's own welcome if it has one, else the shared intro_line.
+func intro_line() -> String:
+	var w := String(shift.get("welcome", ""))
+	return w if w != "" else String(content["shifts"].get("intro_line", ""))
+
+
+## Onboarding hint for the file at 0-based index i on the current shift, or "" for none.
+func hint_for(i: int) -> String:
+	var hints: Array = shift.get("hints", [])
+	return String(hints[i]) if i >= 0 and i < hints.size() else ""
+
+
+## The label shown before a hint ("Tip"), from data/shifts.json.
+func hint_label() -> String:
+	return String(content["shifts"].get("hint_label", "Tip"))
+
+
+## The word inked on a file by the stamp animation, from data/shifts.json stamp_marks.
+func stamp_mark(verdict: String) -> String:
+	var marks: Dictionary = content["shifts"].get("stamp_marks", {})
+	return String(marks.get(verdict, verdict.to_upper()))
+
+
+## How worn a named citizen looks: 0 = all their starting years left, 1 = none left. Eased (square
+## root of the share spent) so the first approvals already show on her face. Drives portrait and Glass lines.
+func named_wear(citizen_id: String) -> float:
+	var start := _named_start_years(citizen_id)
+	if start <= 0.0:
+		return 0.0
+	return sqrt(clampf(1.0 - float(named_years.get(citizen_id, start)) / start, 0.0, 1.0))
+
+
+## What the Glass shows after approving a named citizen, by wear (data/citizens.json glass_after_approval).
+func named_glass_line(citizen_id: String) -> String:
+	for n: Dictionary in content["citizens"]["named"]:
+		if n["id"] == citizen_id:
+			var lines: Array = n.get("glass_after_approval", [])
+			if lines.is_empty():
+				return ""
+			var i := mini(int(named_wear(citizen_id) * lines.size()), lines.size() - 1)
+			return String(lines[i]).replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
+	return ""
+
+
+## The Glass's current label for use mid-sentence after "the": "City View", "Glass" (drops a leading "The ").
+func glass_noun() -> String:
+	var g := String(labels().get("glass", ""))
+	return g.substr(4) if g.begins_with("The ") else g
+
+
+## True from data/calibration.json heartbeat.from_level onward: the price on a file has a pulse.
+func heartbeat_active() -> bool:
+	var from_id := String(content["calibration"].get("heartbeat", {}).get("from_level", ""))
+	var levels: Array = content["calibration"]["levels"]
+	var from_i := -1
+	var cur_i := -1
+	for i in levels.size():
+		if levels[i]["id"] == from_id:
+			from_i = i
+		if levels[i]["id"] == calibration_id():
+			cur_i = i
+	return from_i >= 0 and cur_i >= from_i
+
+
+## The heartbeat's speed for a request's hidden years_cost; 0 when the heartbeat is not active yet.
+func heartbeat_bpm(years_cost: float) -> float:
+	if not heartbeat_active():
+		return 0.0
+	var hb: Dictionary = content["calibration"]["heartbeat"]
+	var base := float(hb.get("bpm_base", 60))
+	return clampf(base + float(hb.get("bpm_per_year", 0)) * maxf(years_cost, 0.0), base, float(hb.get("bpm_max", base)))
+
+
+func _named_start_years(citizen_id: String) -> float:
+	for n: Dictionary in content["citizens"]["named"]:
+		if n["id"] == citizen_id:
+			return float(n["years_left"])
+	return 0.0
+
+
 func decide(case: Dictionary, verdict: String) -> Dictionary:
 	assert(verdict == "approve" or verdict == "deny")
 	var rules: Array = shift.get("rules", [])
@@ -67,9 +170,47 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	elif correct == "approve" and after < PROTECT_THRESHOLD_YEARS:
 		delta["conscience"] = 1
 	_apply(delta)
-	var entry := {"day": day, "case": case["id"], "verdict": verdict, "correct": correct, "delta": delta}
+	var entry := {
+		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
+		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules),
+	}
 	history.append(entry)
 	return entry
+
+
+## The citation slip for a decision entry: {} when the verdict was correct, otherwise
+## {"title", "name", "lines", "footer"} where lines are the broken rules' texts (wrong approval)
+## or the wrongful-denial line (wrong denial). Text comes from data/shifts.json.
+func citation(entry: Dictionary) -> Dictionary:
+	if not bool(entry.get("cited", false)):
+		return {}
+	var slip: Dictionary = content["shifts"].get("citation_slip", {})
+	var lines: Array[String] = []
+	var broken: Array = entry.get("broken", [])
+	if broken.is_empty():
+		lines.append(String(slip.get("wrongful_denial", "")))
+	else:
+		var rules: Array = Content.shift_for_day(content, int(entry["day"])).get("rules", [])
+		for rid: String in broken:
+			var text := rid  # fallback: show the id if the rule text is missing
+			for r: Dictionary in rules:
+				if r["id"] == rid:
+					text = String(r["text"])
+			if text == rid:
+				push_error("ShiftSim: citation rule %s not in day %d rules" % [rid, int(entry["day"])])
+			lines.append(("%s %s" % [String(slip.get("rule_prefix", "")), text]).strip_edges())
+	return {
+		"title": String(slip.get("title", "")), "name": String(entry.get("name", "")),
+		"lines": lines, "footer": String(slip.get("footer", "")),
+	}
+
+
+func citations_on_day(p_day: int) -> int:
+	var n := 0
+	for h in history:
+		if int(h["day"]) == p_day and bool(h.get("cited", false)):
+			n += 1
+	return n
 
 
 func peek_glass() -> bool:
