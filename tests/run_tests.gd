@@ -29,6 +29,7 @@ func _run() -> void:
 	await _test_desk_citation()
 	_test_tutorial_data()
 	await _test_desk_tutorial()
+	await _test_desk_keys()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -362,5 +363,57 @@ func _test_desk_tutorial() -> void:
 	desk._stamp(Rules.correct_verdict(desk.sim.cases[1], desk.sim.shift["rules"]))
 	var label := String(content["shifts"]["hint_label"])
 	check(not String(desk._file_text.text).contains(label + ":"), "file 3 has no hint")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- keyboard shortcuts (Playtest by 6 Dec) ----------
+
+## Plays a whole seeded run with keys only (A/D/G, Enter, 1 on directives) and checks it lands on
+## exactly the same sim state as the pure-sim bot doing the same decisions.
+func _test_desk_keys() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 4242)
+	desk._show_intro()
+	check(not desk.handle_key(KEY_A), "A does nothing while the intro card is up")
+	check(desk.sim.history.is_empty(), "no stamp from A behind the intro card")
+	check(not desk.handle_key(KEY_1), "number keys do nothing on a one-button card")
+	check(desk.handle_key(KEY_ENTER) and not desk._overlay.visible, "Enter begins the shift")
+	check(not desk.handle_key(KEY_ENTER), "Enter does nothing at the desk")
+	check(not desk.handle_key(KEY_X), "unmapped keys do nothing")
+	var keys_ok := true
+	var days := 0
+	while days < SLICE_DAYS:
+		keys_ok = keys_ok and desk.handle_key(KEY_G)
+		keys_ok = keys_ok and desk.sim.peeked_this_shift
+		keys_ok = keys_ok and not desk.handle_key(KEY_G)
+		while desk.case_index < desk.sim.cases.size():
+			var c: Dictionary = desk.sim.cases[desk.case_index]
+			var correct := Rules.correct_verdict(c, desk.sim.shift["rules"])
+			var before: int = desk.sim.history.size()
+			keys_ok = keys_ok and desk.handle_key(KEY_A if correct == "approve" else KEY_D)
+			keys_ok = keys_ok and desk.sim.history.size() == before + 1
+			keys_ok = keys_ok and String(desk.sim.history.back()["verdict"]) == correct
+		keys_ok = keys_ok and desk._overlay.visible
+		keys_ok = keys_ok and not desk.handle_key(KEY_A)
+		keys_ok = keys_ok and not desk.handle_key(KEY_ENTER)
+		keys_ok = keys_ok and not desk.handle_key(KEY_4)
+		keys_ok = keys_ok and desk.handle_key(KEY_1)
+		days += 1
+		if days < SLICE_DAYS:
+			keys_ok = keys_ok and desk.handle_key(KEY_KP_ENTER)
+			keys_ok = keys_ok and int(desk.sim.day) == days + 1
+			keys_ok = keys_ok and desk.handle_key(KEY_ENTER) and not desk._overlay.visible
+	check(keys_ok, "keys alone play all 7 shifts (G once per shift, A/D stamp, 1 picks, Enter continues)")
+	var bot := play(4242, "correct", ["comply", "comply", "comply", "comply", "comply", "comply", "comply"], true)
+	check(desk.sim.scores == bot.scores, "keyboard run ends with the same scores as the same choices made via sim calls")
+	check(desk.sim.history.size() == bot.history.size(), "keyboard run logs the same number of decisions")
+	check(desk.sim.is_finished(), "keyboard run reaches the end of the slice")
+	check(desk.handle_key(KEY_ENTER), "Enter clocks out")
+	check(String(desk._overlay_text.text).contains(String(desk.sim.ending()["title"])), "Enter shows the ending")
+	check(desk.handle_key(KEY_ENTER) and int(desk.sim.day) == 1 and desk.sim.history.is_empty(), "Enter starts over on the ending card")
 	desk.queue_free()
 	await process_frame
