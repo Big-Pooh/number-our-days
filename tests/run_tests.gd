@@ -27,6 +27,8 @@ func _run() -> void:
 	_test_golden_replay()
 	await _test_boot()
 	await _test_desk_citation()
+	_test_tutorial_data()
+	await _test_desk_tutorial()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -306,5 +308,50 @@ func _test_desk_citation() -> void:
 	check(not desk._citation.visible, "citation slip hidden on the summary")
 	desk._show_intro()
 	check(not desk._citation.visible, "citation slip hidden on the next shift's intro")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- shift 1 tutorial ----------
+
+func _test_tutorial_data() -> void:
+	check(String(content["shifts"].get("intro_line", "")) != "", "shifts.json has a shared intro_line")
+	var s1 := Content.shift_for_day(content, 1)
+	check(s1.get("rules", []).size() == 1, "shift 1 teaches exactly one rule")
+	check(String(s1.get("welcome", "")) != "", "shift 1 has a Board welcome")
+	var hints: Array = s1.get("hints", [])
+	check(hints.size() == 2, "shift 1 hints the first two files")
+	var field := String(s1["rules"][0]["field"]) if s1.get("rules", []).size() > 0 else ""
+	for h in hints:
+		check(String(h).to_lower().contains(field), "shift 1 hint names the rule's field (%s)" % field)
+	for s in content["shifts"]["shifts"]:
+		if int(s["day"]) > 1:
+			check(s.get("hints", []).is_empty() and String(s.get("welcome", "")) == "", "only shift 1 is a tutorial (day %d)" % int(s["day"]))
+	var sim := ShiftSim.new(content, 7)
+	sim.start_shift()
+	check(sim.intro_line() == String(s1["welcome"]), "shift 1 intro uses the welcome")
+	check(sim.hint_for(0) == String(hints[0]) and sim.hint_for(1) == String(hints[1]), "hint_for returns hints by file")
+	check(sim.hint_for(2) == "" and sim.hint_for(-1) == "", "no hint past the tutorial files")
+	sim.start_shift()
+	check(sim.intro_line() == String(content["shifts"]["intro_line"]), "shift 2 intro uses the shared line")
+	check(sim.hint_for(0) == "", "shift 2 has no hints")
+
+
+func _test_desk_tutorial() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var s1 := Content.shift_for_day(content, 1)
+	var welcome_first := String(s1["welcome"]).split("\n")[0]
+	check(String(desk._overlay_text.text).contains(welcome_first), "shift 1 intro card shows the Board welcome")
+	desk._begin_cases()
+	var hints: Array = s1["hints"]
+	check(String(desk._file_text.text).contains(String(hints[0])), "file 1 shows its tutorial hint")
+	desk._stamp(Rules.correct_verdict(desk.sim.cases[0], desk.sim.shift["rules"]))
+	check(String(desk._file_text.text).contains(String(hints[1])), "file 2 shows its tutorial hint")
+	desk._stamp(Rules.correct_verdict(desk.sim.cases[1], desk.sim.shift["rules"]))
+	var label := String(content["shifts"]["hint_label"])
+	check(not String(desk._file_text.text).contains(label + ":"), "file 3 has no hint")
 	desk.queue_free()
 	await process_frame

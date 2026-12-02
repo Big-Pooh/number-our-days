@@ -50,6 +50,18 @@ func labels() -> Dictionary:
 	return Content.labels_for(content, calibration_id())
 
 
+## The line on the current shift's intro card: the shift's own welcome if it has one, else the shared intro_line.
+func intro_line() -> String:
+	var w := String(shift.get("welcome", ""))
+	return w if w != "" else String(content["shifts"].get("intro_line", ""))
+
+
+## Onboarding hint for the file at 0-based index i on the current shift, or "" for none.
+func hint_for(i: int) -> String:
+	var hints: Array = shift.get("hints", [])
+	return String(hints[i]) if i >= 0 and i < hints.size() else ""
+
+
 func decide(case: Dictionary, verdict: String) -> Dictionary:
 	assert(verdict == "approve" or verdict == "deny")
 	var rules: Array = shift.get("rules", [])
