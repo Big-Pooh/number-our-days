@@ -240,12 +240,17 @@ func _test_balance_pass() -> void:
 	check(probe.compliance_delta("deny", "approve") == int(sc["compliance_wrong_denial"]), "balance: wrong denial costs compliance_wrong_denial")
 	check(-int(sc["compliance_wrong_approval"]) > int(sc["compliance_right"]), "balance: a wrong approval costs more compliance than a right verdict earns")
 	probe.start_shift()
+	var found_deny := false
 	for c: Dictionary in probe.cases:
 		if Rules.correct_verdict(c, probe.shift["rules"]) == "deny":
+			found_deny = true
 			var before := int(probe.scores["compliance"])
 			var e := probe.decide(c, "approve")
 			check(int(probe.scores["compliance"]) == before + int(sc["compliance_wrong_approval"]) and int(e["delta"]["compliance"]) == int(sc["compliance_wrong_approval"]), "balance: decide() applies the wrong-approval cost")
 			break
+	check(found_deny, "balance: probe shift has a file that should be denied (so the wrong-approval check ran)")
+	for k: String in ["compliance_right", "compliance_wrong_approval", "compliance_wrong_denial", "planet_full_smog"]:
+		check(sc.has(k), "balance: data/shifts.json scoring has %s" % k)
 	# Sky scale: planet_full_smog in data; only approving everything ends with a fully grey sky.
 	check(float(sc["planet_full_smog"]) == 100.0, "balance: sky scale planet_full_smog is 100")
 	var runs := _golden_runs()

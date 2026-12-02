@@ -160,7 +160,7 @@ func compliance_delta(verdict: String, correct: String) -> int:
 	if verdict == correct:
 		return int(sc.get("compliance_right", 1))
 	if verdict == "approve":
-		return int(sc.get("compliance_wrong_approval", -1))
+		return int(sc.get("compliance_wrong_approval", -2))
 	return int(sc.get("compliance_wrong_denial", -1))
 
 
