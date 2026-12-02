@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Mira Calder has a face: a small drawn portrait on her file that visibly ages (greying hair, fading smile) as you spend her years, and the City View shows her after each approval.
 - Start screen: "Number Our Days" over a wordless pastel dome city, with Begin (Enter) and Quit.
 - Desk feel: big rubber-stamp buttons, a tilted APPROVED/DENIED mark slams onto the file, which slides away as the next file slides in; consistent margins.
 - Keyboard shortcuts: A approve, D deny, G look into the Glass, Enter continue, 1-3 pick a Board directive option. Buttons show their key.

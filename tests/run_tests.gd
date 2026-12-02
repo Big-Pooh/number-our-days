@@ -645,6 +645,23 @@ func _test_mira_sim() -> void:
 	for l: String in lines:
 		check(l.contains("{name}") and digit.search(l) == null, "Glass line names her and shows no number: %s" % l.left(30))
 	check(sim.named_glass_line("mira").begins_with(String(named["name"])), "Glass line fills in her name")
+	# The Glass is only called "the Glass" once calibration says so: lines use the current label.
+	var glass_labels := {}
+	for lvl: Dictionary in content["calibration"]["levels"]:
+		glass_labels[String(lvl["labels"]["glass"])] = true
+	var probe := ShiftSim.new(content, 7)
+	var label_ok := true
+	for d in SLICE_DAYS:
+		probe.start_shift()
+		var own := String(probe.labels()["glass"])
+		for w_years: float in [22.0, 15.0, 8.0, 0.0]:
+			probe.named_years["mira"] = w_years
+			var l := probe.named_glass_line("mira")
+			label_ok = label_ok and not l.contains("{") and not l.contains("the The")
+			for other: String in glass_labels:
+				if other != own and not own.contains(other):
+					label_ok = label_ok and not l.contains(other)
+	check(label_ok, "Mira's Glass lines use the current Glass label on every day (never 'the Glass' too early)")
 	var first := sim.named_glass_line("mira")
 	var last_wear := 0.0
 	var monotonic := true
@@ -661,8 +678,10 @@ func _test_mira_sim() -> void:
 		sim.end_shift()
 	check(monotonic and last_wear > 0.0 and last_wear <= 1.0, "approving Mira wears her down, within 0..1")
 	check(sim.named_glass_line("mira") != first, "the Glass line changes as she wears")
+	var heavy := play(7, "approve_all", ["comply", "comply", "comply", "comply", "comply", "comply", "comply"], false)
+	check(heavy.named_glass_line("mira") == String(lines.back()).replace("{name}", String(named["name"])).replace("{glass}", heavy.glass_noun()), "approving everything can reach her last, most worn line by day 7")
 	sim.named_years["mira"] = 0.0
-	check(is_equal_approx(sim.named_wear("mira"), 1.0) and sim.named_glass_line("mira") == String(lines.back()).replace("{name}", String(named["name"])), "all years spent: fully worn, last line")
+	check(is_equal_approx(sim.named_wear("mira"), 1.0) and sim.named_glass_line("mira") == String(lines.back()).replace("{name}", String(named["name"])).replace("{glass}", sim.glass_noun()), "all years spent: fully worn, last line")
 
 
 func _test_portrait_shapes() -> void:
@@ -701,7 +720,12 @@ func _test_portrait_shapes() -> void:
 			lines_old += old[i]["color"].a
 	check(blush_young > 0.3 and is_zero_approx(blush_old), "blush fades as she wears")
 	check(is_zero_approx(lines_young) and lines_old > 3.0, "no lines at first, lines when worn")
-	check(CitizenPortrait.portrait_shapes(0.4, sz)[4]["points"] == CitizenPortrait.portrait_shapes(0.4, sz)[4]["points"], "portrait is deterministic")
+	var a := CitizenPortrait.portrait_shapes(0.4, sz)
+	var b := CitizenPortrait.portrait_shapes(0.4, sz)
+	var same := a.size() == b.size()
+	for i in mini(a.size(), b.size()):
+		same = same and a[i]["name"] == b[i]["name"] and a[i]["points"] == b[i]["points"] and a[i]["color"] == b[i]["color"]
+	check(same, "portrait is deterministic (every shape, points and colour)")
 
 
 func _test_desk_mira() -> void:
@@ -734,7 +758,7 @@ func _test_desk_mira() -> void:
 			check(not desk._glass_portrait.get_global_rect().intersects(desk._glass_text.get_global_rect()), "Glass words sit clear of her portrait")
 		else:
 			desk._stamp(Rules.correct_verdict(c, desk.sim.shift["rules"]))
-			check(not desk._ghost_portrait.visible or seen, "a stranger's stamped file shows no portrait")
+			check(not desk._ghost_portrait.visible, "a stranger's stamped file shows no portrait")
 	check(seen and ok_files, "only Mira's file shows a portrait")
 	desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
 	desk._show_intro()

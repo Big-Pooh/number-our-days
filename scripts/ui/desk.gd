@@ -544,7 +544,9 @@ func _stamp(verdict: String) -> void:
 	# The Glass shows her right after each approval, a little more worn each time.
 	if verdict == "approve" and c["named"]:
 		var who := String(c["citizen"])
-		_refresh_glass(sim.named_glass_line(who), sim.named_wear(who))
+		var line := sim.named_glass_line(who)
+		if line != "":
+			_refresh_glass(line, sim.named_wear(who))
 	case_index += 1
 	_update_status()
 	_show_case()

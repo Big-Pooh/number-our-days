@@ -78,12 +78,12 @@ static func portrait_shapes(w: float, sz: Vector2) -> Array[Dictionary]:
 	out.append({"name": "fringe", "points": _ellipse(c - Vector2(0, face.y * 0.28), Vector2(face.x * 1.06, face.y * lerpf(0.8, 0.7, w)), PI, TAU), "color": hair})
 	# Eyes narrow as she tires.
 	var eye_r := Vector2(face.x * 0.14, face.y * lerpf(0.13, 0.05, w))
-	for s in [-1.0, 1.0]:
+	for s: float in [-1.0, 1.0]:
 		out.append({"name": "eye", "points": _ellipse(c + Vector2(s * face.x * 0.4, face.y * 0.05), eye_r, 0.0, TAU), "color": INK})
 	# Blush fades away.
 	var blush := BLUSH
 	blush.a = lerpf(0.55, 0.0, w)
-	for s in [-1.0, 1.0]:
+	for s: float in [-1.0, 1.0]:
 		out.append({"name": "blush", "points": _ellipse(c + Vector2(s * face.x * 0.55, face.y * 0.35), Vector2(face.x * 0.18, face.y * 0.1), 0.0, TAU), "color": blush})
 	# The smile flattens: a thin crescent between two lower half-ellipses.
 	var mouth_c := c + Vector2(0, face.y * 0.45)
