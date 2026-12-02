@@ -31,6 +31,8 @@ func _run() -> void:
 	await _test_desk_tutorial()
 	await _test_desk_keys()
 	await _test_desk_polish()
+	_test_title_shapes()
+	await _test_title_screen()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -542,4 +544,68 @@ func _test_desk_polish() -> void:
 	await _settle()
 	check(desk._file_card.position == Vector2.ZERO and is_equal_approx(desk._file_card.modulate.a, 1.0) and not desk._file_ghost.visible, "after Start over the first file rests in place, no ghost")
 	desk.queue_free()
+	await process_frame
+
+
+# ---------- start screen ----------
+
+func _test_title_shapes() -> void:
+	for sz: Vector2 in [Vector2(1280, 720), Vector2(1920, 1080), Vector2(1280, 1000)]:
+		var shapes := TitleScreen.dome_shapes(sz)
+		var names := {}
+		var inside := true
+		var pastel := true
+		for s: Dictionary in shapes:
+			names[s["name"]] = true
+			check(s["points"].size() >= 3, "start screen shape %s is a polygon" % s["name"])
+			for p: Vector2 in s["points"]:
+				inside = inside and p.x >= -0.01 and p.y >= -0.01 and p.x <= sz.x + 0.01 and p.y <= sz.y + 0.01
+			var col: Color = s["color"]
+			pastel = pastel and col.get_luminance() > 0.6
+		check(inside, "start screen shapes stay on a %dx%d screen" % [sz.x, sz.y])
+		check(pastel, "start screen shapes are pastel (light) at %dx%d" % [sz.x, sz.y])
+		for n in ["sky", "ground", "tower", "dome", "rim"]:
+			check(names.has(n), "start screen draws the %s at %dx%d" % [n, sz.x, sz.y])
+	var a := TitleScreen.dome_shapes(Vector2(1280, 720))
+	var b := TitleScreen.dome_shapes(Vector2(1280, 720))
+	check(a.size() == b.size() and a[3]["points"] == b[3]["points"], "start screen art is deterministic")
+
+
+func _test_title_screen() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var ts: TitleScreen = desk._title_screen
+	var txt: Dictionary = content["shifts"]["title_screen"]
+	check(ts != null and ts.is_open and ts.visible, "game opens on the start screen")
+	check(ts.get_index() == desk.get_child_count() - 1, "start screen sits over the desk and its cards")
+	check(ts.title_label.text == String(txt["name"]), "start screen shows the title from data")
+	check(String(ts.begin_button.text).begins_with(String(txt["begin"])) and ts.quit_button.text == String(txt["quit"]), "Begin and Quit labels come from data")
+	check(ts.quit_button.visible == not OS.has_feature("web"), "Quit shows on desktop, hidden on the web")
+	check(ts.mouse_filter == Control.MOUSE_FILTER_STOP, "start screen blocks clicks to the desk")
+	check(ts.art.get_child_count() == TitleScreen.dome_shapes(Vector2.ONE).size(), "one Polygon2D per dome shape")
+	check(ts.title_label.get_combined_minimum_size().x <= ts.size.x, "title fits the screen width")
+	check(not desk._overlay_text.text.is_empty() and desk._overlay.visible and int(desk.sim.day) == 1, "shift 1 intro card waits under the start screen")
+	check(not desk.handle_key(KEY_A) and not desk.handle_key(KEY_D) and not desk.handle_key(KEY_G) and not desk.handle_key(KEY_1), "desk keys do nothing on the start screen")
+	check(desk.sim.history.is_empty() and not desk.sim.peeked_this_shift, "no stamp or peek behind the start screen")
+	check(desk.handle_key(KEY_ENTER) and not ts.is_open, "Enter presses Begin")
+	check(ts.mouse_filter == Control.MOUSE_FILTER_IGNORE, "closed start screen lets clicks through at once")
+	check(desk._overlay.visible and not desk.sim.history.size(), "Begin reveals the shift 1 intro card (no shift skipped)")
+	check(desk.handle_key(KEY_ENTER) and not desk._overlay.visible, "next Enter begins the shift")
+	check(desk.handle_key(KEY_ENTER) == false, "Enter on the desk does not reopen anything")
+	await _settle()
+	check(not ts.visible, "start screen is gone after its fade")
+	desk.queue_free()
+	await process_frame
+	# Mouse path: the Begin button closes it too.
+	var desk2 := packed.instantiate()
+	root.add_child(desk2)
+	await process_frame
+	desk2._title_screen.begin_button.pressed.emit()
+	check(not desk2._title_screen.is_open and desk2._overlay.visible, "Begin button closes the start screen onto the intro card")
+	desk2._show_ending()
+	desk2._overlay_buttons.get_child(0).pressed.emit()
+	check(not desk2._title_screen.is_open and desk2._overlay.visible and int(desk2.sim.day) == 1, "Start over goes to shift 1's intro, not back to the start screen")
+	desk2.queue_free()
 	await process_frame
