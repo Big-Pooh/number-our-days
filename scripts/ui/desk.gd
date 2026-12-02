@@ -661,7 +661,7 @@ func _peek() -> void:
 ## portrait_wear >= 0 shows a named citizen's portrait beside the text (after approving her).
 ## Test hooks: _glass_text, _glass_portrait.
 func _refresh_glass(text: String, portrait_wear := -1.0) -> void:
-	var smog := clampf(float(sim.scores["planet"]) / 40.0, 0.0, 1.0) if sim else 0.0
+	var smog := sim.smog() if sim else 0.0
 	_glass_view.color = Color("#bfe3f0").lerp(C_SMOG, smog)
 	_glass_text.text = text if text != "" else "(the %s is quiet)" % (sim.glass_noun() if sim else "City View")
 	_glass_portrait.visible = portrait_wear >= 0.0
@@ -734,4 +734,4 @@ func _show_ending() -> void:
 
 func _update_status() -> void:
 	var lab := sim.labels()
-	_status.text = "Shift %d   -   Sky clarity %d%%   -   %s" % [sim.day, int(100 - clampf(float(sim.scores["planet"]) / 40.0, 0.0, 1.0) * 100), lab["pulse"]]
+	_status.text = "Shift %d   -   Sky clarity %d%%   -   %s" % [sim.day, int(100 - sim.smog() * 100), lab["pulse"]]

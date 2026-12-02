@@ -153,6 +153,23 @@ func _named_start_years(citizen_id: String) -> float:
 	return 0.0
 
 
+## Compliance for one verdict, from data/shifts.json scoring: a right verdict earns compliance_right,
+## a wrong approval costs compliance_wrong_approval (dearer), a wrong denial compliance_wrong_denial.
+func compliance_delta(verdict: String, correct: String) -> int:
+	var sc: Dictionary = content["shifts"].get("scoring", {})
+	if verdict == correct:
+		return int(sc.get("compliance_right", 1))
+	if verdict == "approve":
+		return int(sc.get("compliance_wrong_approval", -1))
+	return int(sc.get("compliance_wrong_denial", -1))
+
+
+## How grey the sky and the Glass are, 0..1: planet / scoring.planet_full_smog (data/shifts.json).
+func smog() -> float:
+	var full := float(content["shifts"].get("scoring", {}).get("planet_full_smog", 100))
+	return clampf(float(scores["planet"]) / maxf(full, 1.0), 0.0, 1.0)
+
+
 func decide(case: Dictionary, verdict: String) -> Dictionary:
 	assert(verdict == "approve" or verdict == "deny")
 	var rules: Array = shift.get("rules", [])
@@ -160,7 +177,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	var req: Dictionary = case["request"]
 	var cost := float(req["years_cost"])
 	var after := float(case["years_left"]) - cost
-	var delta := {"compliance": 1 if verdict == correct else -1}
+	var delta := {"compliance": compliance_delta(verdict, correct)}
 	if verdict == "approve":
 		delta["planet"] = int(req["pollution"])
 		if after < PROTECT_THRESHOLD_YEARS:
