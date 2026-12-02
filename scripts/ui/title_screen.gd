@@ -16,11 +16,11 @@ const FADE_OUT := 0.35
 const HORIZON := 0.8
 const DOME_CENTRE_X := 0.5
 const DOME_RADIUS := Vector2(0.3, 0.42)
-const TOWERS := [
+const TOWERS: Array[Array] = [
 	[0.30, 0.040, 0.16], [0.35, 0.045, 0.27], [0.41, 0.050, 0.21], [0.47, 0.055, 0.34],
 	[0.53, 0.045, 0.25], [0.59, 0.050, 0.30], [0.65, 0.040, 0.18], [0.70, 0.035, 0.11],
 ]
-const TOWER_COLOURS := [Color("#bfe3f0"), Color("#e7c6e8"), Color("#c9e4c5"), Color("#f1c6d3")]
+const TOWER_COLOURS: Array[Color] = [Color("#bfe3f0"), Color("#e7c6e8"), Color("#c9e4c5"), Color("#f1c6d3")]
 const SKY_TOP := Color("#f6d6df")
 const SKY_BOTTOM := Color("#f4efe6")
 const GROUND := Color("#e6d9c6")
@@ -34,6 +34,7 @@ var begin_button: Button
 var quit_button: Button
 var title_label: Label
 var art: Node2D
+var _row: HBoxContainer
 var _polys: Array[Polygon2D] = []
 var _tween: Tween
 
@@ -59,6 +60,7 @@ func setup(text: Dictionary, can_quit: bool) -> void:
 	add_child(title_label)
 
 	var row := HBoxContainer.new()
+	_row = row
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 24)
 	row.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
@@ -75,9 +77,12 @@ func setup(text: Dictionary, can_quit: bool) -> void:
 
 	_layout_art()
 	resized.connect(_layout_art)
-	modulate.a = 0.0
+	# The art covers the desk from frame 0; only the words fade in.
+	title_label.modulate.a = 0.0
+	row.modulate.a = 0.0
 	_tween = create_tween()
-	_tween.tween_property(self, "modulate:a", 1.0, FADE_IN)
+	_tween.tween_property(title_label, "modulate:a", 1.0, FADE_IN)
+	_tween.parallel().tween_property(row, "modulate:a", 1.0, FADE_IN)
 
 
 ## Fades out and stops taking input at once (the desk underneath is live immediately).
@@ -88,6 +93,8 @@ func close() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	begin_button.disabled = true
 	quit_button.disabled = true
+	for c: Control in [_row, begin_button, quit_button, title_label]:
+		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if _tween:
 		_tween.kill()
 	_tween = create_tween()
@@ -161,6 +168,6 @@ func _button(text: String, primary: bool) -> Button:
 		sb.set_corner_radius_all(8)
 		b.add_theme_stylebox_override(state, sb)
 	var fc := Color.WHITE if primary else C_INK
-	for k in ["font_color", "font_hover_color", "font_pressed_color"]:
+	for k: String in ["font_color", "font_hover_color", "font_pressed_color"]:
 		b.add_theme_color_override(k, fc)
 	return b

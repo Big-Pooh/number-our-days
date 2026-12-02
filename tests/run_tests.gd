@@ -579,6 +579,17 @@ func _test_title_screen() -> void:
 	var ts: TitleScreen = desk._title_screen
 	var txt: Dictionary = content["shifts"]["title_screen"]
 	check(ts != null and ts.is_open and ts.visible, "game opens on the start screen")
+	check(is_equal_approx(ts.modulate.a, 1.0), "start screen covers the desk from the first frame (no intro card showing through)")
+	for k in ["name", "begin", "quit"]:
+		check(String(txt.get(k, "")) != "", "data/shifts.json title_screen has %s" % k)
+	# A standalone screen: the desk's own would really quit the test run.
+	var lone := TitleScreen.new()
+	lone.setup(txt, true)
+	var quits := [0]
+	lone.quit_pressed.connect(func(): quits[0] += 1)
+	lone.quit_button.pressed.emit()
+	check(quits[0] == 1, "Quit button emits quit_pressed")
+	lone.free()
 	check(ts.get_index() == desk.get_child_count() - 1, "start screen sits over the desk and its cards")
 	check(ts.title_label.text == String(txt["name"]), "start screen shows the title from data")
 	check(String(ts.begin_button.text).begins_with(String(txt["begin"])) and ts.quit_button.text == String(txt["quit"]), "Begin and Quit labels come from data")
@@ -590,7 +601,14 @@ func _test_title_screen() -> void:
 	check(not desk.handle_key(KEY_A) and not desk.handle_key(KEY_D) and not desk.handle_key(KEY_G) and not desk.handle_key(KEY_1), "desk keys do nothing on the start screen")
 	check(desk.sim.history.is_empty() and not desk.sim.peeked_this_shift, "no stamp or peek behind the start screen")
 	check(desk.handle_key(KEY_ENTER) and not ts.is_open, "Enter presses Begin")
-	check(ts.mouse_filter == Control.MOUSE_FILTER_IGNORE, "closed start screen lets clicks through at once")
+	var all_ignore := true
+	var stack: Array[Node] = [ts]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is Control:
+			all_ignore = all_ignore and (n as Control).mouse_filter == Control.MOUSE_FILTER_IGNORE
+		stack.append_array(n.get_children())
+	check(all_ignore, "closed start screen lets clicks through at once (every control ignores the mouse)")
 	check(desk._overlay.visible and not desk.sim.history.size(), "Begin reveals the shift 1 intro card (no shift skipped)")
 	check(desk.handle_key(KEY_ENTER) and not desk._overlay.visible, "next Enter begins the shift")
 	check(desk.handle_key(KEY_ENTER) == false, "Enter on the desk does not reopen anything")

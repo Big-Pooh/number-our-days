@@ -406,6 +406,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 ## Maps a keycode to the button it presses. Returns true if a button was pressed.
 ## Test hook: tests/run_tests.gd calls this directly.
+## Note for tests: right after _ready the start screen is open, so the first Enter presses Begin
+## (it reveals shift 1's intro card); call _show_intro or _begin_cases to skip it.
 func handle_key(keycode: Key) -> bool:
 	if _title_screen and _title_screen.is_open:
 		if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
