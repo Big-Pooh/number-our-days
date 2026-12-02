@@ -36,7 +36,7 @@ var _citation_tween: Tween
 var _overlay: PanelContainer
 var _dim: ColorRect
 var _overlay_text: RichTextLabel
-var _overlay_buttons: HBoxContainer
+var _overlay_buttons: BoxContainer
 
 
 func _ready() -> void:
@@ -139,7 +139,7 @@ func _build_ui() -> void:
 	_overlay_text = _rich(20)
 	_overlay_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	ov.add_child(_overlay_text)
-	_overlay_buttons = HBoxContainer.new()
+	_overlay_buttons = BoxContainer.new()
 	_overlay_buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	_overlay_buttons.add_theme_constant_override("separation", 12)
 	ov.add_child(_overlay_buttons)
@@ -233,6 +233,7 @@ func _button(text: String, cb: Callable) -> Button:
 
 
 func _clear_overlay_buttons() -> void:
+	_overlay_buttons.vertical = false
 	# Detach now (not just queue_free) so key handling never sees a stale button this frame.
 	for c in _overlay_buttons.get_children():
 		_overlay_buttons.remove_child(c)
@@ -251,7 +252,14 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	var k := event as InputEventKey
 	if k == null or not k.pressed or k.echo:
 		return
-	if handle_key(k.keycode):
+	# Leave Ctrl/Cmd/Alt combos to the OS (Ctrl+D must not stamp a file).
+	if k.ctrl_pressed or k.meta_pressed or k.alt_pressed:
+		return
+	var code := k.keycode
+	# Digits by physical position, so the top row works on AZERTY too.
+	if k.physical_keycode >= KEY_1 and k.physical_keycode <= KEY_9:
+		code = k.physical_keycode
+	if handle_key(code):
 		get_viewport().set_input_as_handled()
 
 
@@ -263,6 +271,8 @@ func handle_key(keycode: Key) -> bool:
 		if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
 			return buttons.size() == 1 and _press(buttons[0])
 		var n := int(keycode) - int(KEY_1)
+		if keycode >= KEY_KP_1 and keycode <= KEY_KP_9:
+			n = int(keycode) - int(KEY_KP_1)
 		if n >= 0 and n < mini(buttons.size(), 9) and buttons.size() > 1:
 			return _press(buttons[n])
 		return false
@@ -374,6 +384,8 @@ func _show_directive() -> void:
 	_overlay_text.text = txt
 	_clear_overlay_buttons()
 	var opts: Array = d.get("options", [])
+	# Directive labels are long: stack them so three options fit the card's width.
+	_overlay_buttons.vertical = opts.size() > 1
 	for i in opts.size():
 		var oid: String = opts[i]["id"]
 		var key_tag := "%d  " % (i + 1) if opts.size() > 1 and i < 9 else ""

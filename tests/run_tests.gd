@@ -401,19 +401,65 @@ func _test_desk_keys() -> void:
 		keys_ok = keys_ok and not desk.handle_key(KEY_A)
 		keys_ok = keys_ok and not desk.handle_key(KEY_ENTER)
 		keys_ok = keys_ok and not desk.handle_key(KEY_4)
-		keys_ok = keys_ok and desk.handle_key(KEY_1)
+		await process_frame
+		var card_w: float = desk._overlay.size.x - 48.0
+		keys_ok = keys_ok and _check_soft(desk._overlay_buttons.get_combined_minimum_size().x <= card_w, "day %d directive buttons fit the card width" % (days + 1))
+		keys_ok = keys_ok and _check_soft(desk._overlay.get_combined_minimum_size().y <= desk._overlay.offset_bottom - desk._overlay.offset_top, "day %d directive card keeps its size (no growth off-centre)" % (days + 1))
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		keys_ok = keys_ok and _check_soft(String(d["options"][0]["id"]) == "comply", "day %d: key 1 is 'comply' (the bot below assumes it)" % (days + 1))
+		keys_ok = keys_ok and desk.handle_key(KEY_1 if days % 2 == 0 else KEY_KP_1)
 		days += 1
 		if days < SLICE_DAYS:
 			keys_ok = keys_ok and desk.handle_key(KEY_KP_ENTER)
 			keys_ok = keys_ok and int(desk.sim.day) == days + 1
 			keys_ok = keys_ok and desk.handle_key(KEY_ENTER) and not desk._overlay.visible
-	check(keys_ok, "keys alone play all 7 shifts (G once per shift, A/D stamp, 1 picks, Enter continues)")
+	check(keys_ok, "keys alone play all 7 shifts (G once per shift, A/D stamp, 1 / numpad 1 picks, Enter continues)")
 	var bot := play(4242, "correct", ["comply", "comply", "comply", "comply", "comply", "comply", "comply"], true)
 	check(desk.sim.scores == bot.scores, "keyboard run ends with the same scores as the same choices made via sim calls")
 	check(desk.sim.history.size() == bot.history.size(), "keyboard run logs the same number of decisions")
 	check(desk.sim.is_finished(), "keyboard run reaches the end of the slice")
+	_test_key_events(desk)
 	check(desk.handle_key(KEY_ENTER), "Enter clocks out")
 	check(String(desk._overlay_text.text).contains(String(desk.sim.ending()["title"])), "Enter shows the ending")
 	check(desk.handle_key(KEY_ENTER) and int(desk.sim.day) == 1 and desk.sim.history.is_empty(), "Enter starts over on the ending card")
 	desk.queue_free()
 	await process_frame
+
+
+## Prints why a soft check failed, returns the condition (the caller folds it into one check).
+func _check_soft(cond: bool, name: String) -> bool:
+	if not cond:
+		printerr("  detail: " + name)
+	return cond
+
+
+func _key_event(keycode: Key, echo := false, ctrl := false) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.keycode = keycode
+	e.physical_keycode = keycode
+	e.pressed = true
+	e.echo = echo
+	e.ctrl_pressed = ctrl
+	return e
+
+
+## The real input path (_unhandled_key_input): echo and Ctrl combos are ignored. Runs on the
+## final summary card (one button: Clock out), so a press would change the card text.
+func _test_key_events(desk: Node) -> void:
+	var before := String(desk._overlay_text.text)
+	desk._unhandled_key_input(_key_event(KEY_ENTER, true))
+	check(String(desk._overlay_text.text) == before, "a held (echo) Enter does not press")
+	desk._unhandled_key_input(_key_event(KEY_ENTER, false, true))
+	check(String(desk._overlay_text.text) == before, "Ctrl+Enter does not press")
+	var desk_sim: ShiftSim = desk.sim
+	var probe := ShiftSim.new(Content.load_all(), 7)
+	desk.sim = probe
+	desk._show_intro()
+	desk._begin_cases()
+	desk._unhandled_key_input(_key_event(KEY_D, false, true))
+	check(probe.history.is_empty(), "Ctrl+D does not stamp")
+	desk._unhandled_key_input(_key_event(KEY_D))
+	check(probe.history.size() == 1 and String(probe.history[0]["verdict"]) == "deny", "a real D key event stamps deny")
+	desk.sim = desk_sim
+	desk._show_summary()
+	desk._overlay.visible = true
