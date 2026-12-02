@@ -73,6 +73,40 @@ func stamp_mark(verdict: String) -> String:
 	return String(marks.get(verdict, verdict.to_upper()))
 
 
+## How worn a named citizen looks: 0 = all their starting years left, 1 = none left. Eased (square
+## root of the share spent) so the first approvals already show on her face. Drives portrait and Glass lines.
+func named_wear(citizen_id: String) -> float:
+	var start := _named_start_years(citizen_id)
+	if start <= 0.0:
+		return 0.0
+	return sqrt(clampf(1.0 - float(named_years.get(citizen_id, start)) / start, 0.0, 1.0))
+
+
+## What the Glass shows after approving a named citizen, by wear (data/citizens.json glass_after_approval).
+func named_glass_line(citizen_id: String) -> String:
+	for n: Dictionary in content["citizens"]["named"]:
+		if n["id"] == citizen_id:
+			var lines: Array = n.get("glass_after_approval", [])
+			if lines.is_empty():
+				return ""
+			var i := mini(int(named_wear(citizen_id) * lines.size()), lines.size() - 1)
+			return String(lines[i]).replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
+	return ""
+
+
+## The Glass's current label for use mid-sentence after "the": "City View", "Glass" (drops a leading "The ").
+func glass_noun() -> String:
+	var g := String(labels().get("glass", ""))
+	return g.substr(4) if g.begins_with("The ") else g
+
+
+func _named_start_years(citizen_id: String) -> float:
+	for n: Dictionary in content["citizens"]["named"]:
+		if n["id"] == citizen_id:
+			return float(n["years_left"])
+	return 0.0
+
+
 func decide(case: Dictionary, verdict: String) -> Dictionary:
 	assert(verdict == "approve" or verdict == "deny")
 	var rules: Array = shift.get("rules", [])
