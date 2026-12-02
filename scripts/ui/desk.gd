@@ -562,6 +562,7 @@ func _press(b: BaseButton) -> bool:
 
 func _show_intro() -> void:
 	_close_title()
+	_heartbeat.stop()
 	var shift := sim.start_shift()
 	case_index = 0
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
@@ -630,6 +631,7 @@ func _stamp(verdict: String) -> void:
 	var old_text := String(_file_text.text)
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
 	var entry := sim.decide(c, verdict)
+	_heartbeat.stop()  # the next price beats at its own pace
 	_play_stamp(verdict, old_text, old_wear)
 	_show_citation(sim.citation(entry), case_index + 1)
 	# The Glass shows her right after each approval, a little more worn each time.
@@ -672,6 +674,7 @@ func _refresh_glass(text: String, portrait_wear := -1.0) -> void:
 
 func _show_directive() -> void:
 	_set_desk_enabled(false)
+	_heartbeat.stop()
 	# No file left: the desk behind the card is empty (the ghost still slides away).
 	if _card_tween:
 		_card_tween.kill()

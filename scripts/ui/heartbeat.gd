@@ -15,7 +15,8 @@ var plays := 0  ## test hook: how many heartbeats started
 var last_bpm := 0.0  ## test hook
 var _player: AudioStreamPlayer
 var _gen: AudioStreamGenerator
-var _pending := PackedFloat32Array()
+var _frames := PackedVector2Array()  ## the current heartbeat, stereo
+var _pos := 0  ## next frame of _frames to push
 var _left := 0.0  ## seconds until the current heartbeat has finished
 
 
@@ -26,7 +27,10 @@ func _init(volume_db := -4.0) -> void:
 	_player = AudioStreamPlayer.new()
 	_player.stream = _gen
 	_player.volume_db = volume_db
+	# Web builds default to sample playback, where a generator stays silent.
+	_player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	add_child(_player)
+	set_process(false)
 
 
 func is_beating() -> bool:
@@ -37,43 +41,60 @@ func is_beating() -> bool:
 func play(bpm: float, beats: int) -> bool:
 	if bpm <= 0.0 or beats <= 0 or is_beating():
 		return false
-	_pending = beat_samples(MIX_RATE, bpm, beats)
-	_left = _pending.size() / MIX_RATE
+	var mono := beat_samples(MIX_RATE, bpm, beats)
+	_frames.resize(mono.size())
+	for i in mono.size():
+		_frames[i] = Vector2(mono[i], mono[i])
+	_pos = 0
+	_left = mono.size() / MIX_RATE
 	plays += 1
 	last_bpm = bpm
 	# One long-lived playback: between heartbeats the generator simply runs dry (silence).
 	if not _player.playing:
 		_player.play()
+	set_process(true)
 	_feed()
 	return true
 
 
+## Cuts the current heartbeat short (a new file, an overlay, a new run).
+func stop() -> void:
+	_frames = PackedVector2Array()
+	_pos = 0
+	_left = 0.0
+	set_process(false)
+	if _player.playing:
+		var pb := _player.get_stream_playback() as AudioStreamGeneratorPlayback
+		if pb:
+			pb.clear_buffer()
+
+
 ## Stop before leaving the tree so the audio server lets go of the generator playback.
 func _exit_tree() -> void:
+	stop()
 	_player.stop()
-	_pending = PackedFloat32Array()
-	_left = 0.0
+	_player.stream = null
 
 
 func _process(delta: float) -> void:
-	if _left <= 0.0:
-		return
 	_feed()
 	_left -= delta
 	if _left <= 0.0:
-		_pending = PackedFloat32Array()
+		_left = 0.0
+		_frames = PackedVector2Array()
+		set_process(false)
 
 
 func _feed() -> void:
-	if _pending.is_empty() or not _player.playing:
+	if _pos >= _frames.size() or not _player.playing:
 		return
 	var pb := _player.get_stream_playback() as AudioStreamGeneratorPlayback
 	if pb == null:
 		return
-	var n := mini(pb.get_frames_available(), _pending.size())
-	for i in n:
-		pb.push_frame(Vector2(_pending[i], _pending[i]))
-	_pending = _pending.slice(n)
+	var n := mini(pb.get_frames_available(), _frames.size() - _pos)
+	if n > 0:
+		pb.push_buffer(_frames.slice(_pos, _pos + n))
+		_pos += n
 
 
 ## Mono samples in [-1, 1] for `beats` heartbeats at `bpm`: per beat a low thump (lub) and a

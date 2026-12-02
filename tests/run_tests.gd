@@ -944,11 +944,19 @@ func _test_desk_heartbeat() -> void:
 			desk._file_text.meta_clicked.emit("price")
 			ok = ok and _check_soft(hbeat.plays == before + 2, "day %d: clicking the price plays it again" % desk.sim.day)
 			ok = ok and _check_soft(not desk._inspect_price("other"), "day %d: other links do not beat" % desk.sim.day)
+			# Stamping cuts the old file's heartbeat; the next price beats at its own pace.
+			desk._stamp(Rules.correct_verdict(c, desk.sim.shift["rules"]))
+			ok = ok and _check_soft(not hbeat.is_beating(), "day %d: stamping stops the old file's heartbeat" % desk.sim.day)
+			if desk.case_index < desk.sim.cases.size():
+				var c2: Dictionary = desk.sim.cases[desk.case_index]
+				desk._file_text.meta_hover_started.emit("price")
+				ok = ok and _check_soft(hbeat.plays == before + 3 and is_equal_approx(hbeat.last_bpm, desk.sim.heartbeat_bpm(float(c2["request"]["years_cost"]))), "day %d: the next price beats at its own bpm right away" % desk.sim.day)
 		else:
 			ok = ok and _check_soft(hbeat.plays == before and not desk._inspect_price("price"), "day %d: no heartbeat before calibration" % desk.sim.day)
 		while desk.case_index < desk.sim.cases.size():
 			desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
 		ok = ok and _check_soft(not desk._inspect_price("price"), "day %d: no heartbeat once the files are done" % desk.sim.day)
+		ok = ok and _check_soft(not hbeat.is_beating(), "day %d: the directive card silences the heartbeat" % desk.sim.day)
 		desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
 	check(ok, "desk heartbeat: price link, hover and click, no stacking, silent before calibration")
 	check(heard_days > 0, "the heartbeat was heard on at least one shift")
