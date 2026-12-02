@@ -9,6 +9,13 @@ const C_GOOD := Color("#5c9e7a")
 const C_SMOG := Color("#6f6a5e")
 const C_CITATION := Color("#b8323f")
 
+## Keyboard shortcuts. Each key presses the matching on-screen button, so a key can never do
+## anything the mouse could not do at that moment (disabled/hidden buttons ignore their key).
+## Overlay cards: Enter presses the card's only button; with several (directives) 1-9 pick one.
+const KEY_APPROVE := KEY_A
+const KEY_DENY := KEY_D
+const KEY_GLASS := KEY_G
+
 var sim: ShiftSim
 var case_index := 0
 
@@ -29,7 +36,7 @@ var _citation_tween: Tween
 var _overlay: PanelContainer
 var _dim: ColorRect
 var _overlay_text: RichTextLabel
-var _overlay_buttons: HBoxContainer
+var _overlay_buttons: BoxContainer
 
 
 func _ready() -> void:
@@ -75,8 +82,8 @@ func _build_ui() -> void:
 	var stamps := HBoxContainer.new()
 	stamps.add_theme_constant_override("separation", 12)
 	_file_box.add_child(stamps)
-	_approve = _button("APPROVE", func(): _stamp("approve"))
-	_deny = _button("DENY", func(): _stamp("deny"))
+	_approve = _button("APPROVE  (A)", func(): _stamp("approve"))
+	_deny = _button("DENY  (D)", func(): _stamp("deny"))
 	stamps.add_child(_approve)
 	stamps.add_child(_deny)
 	_build_citation_slip()
@@ -132,7 +139,7 @@ func _build_ui() -> void:
 	_overlay_text = _rich(20)
 	_overlay_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	ov.add_child(_overlay_text)
-	_overlay_buttons = HBoxContainer.new()
+	_overlay_buttons = BoxContainer.new()
 	_overlay_buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	_overlay_buttons.add_theme_constant_override("separation", 12)
 	ov.add_child(_overlay_buttons)
@@ -219,12 +226,17 @@ func _button(text: String, cb: Callable) -> Button:
 	b.text = text
 	b.custom_minimum_size = Vector2(160, 48)
 	b.add_theme_font_size_override("font_size", 18)
+	# Shortcuts drive the desk; a focused button would also eat Enter/Space and re-press itself.
+	b.focus_mode = Control.FOCUS_NONE
 	b.pressed.connect(cb)
 	return b
 
 
 func _clear_overlay_buttons() -> void:
+	_overlay_buttons.vertical = false
+	# Detach now (not just queue_free) so key handling never sees a stale button this frame.
 	for c in _overlay_buttons.get_children():
+		_overlay_buttons.remove_child(c)
 		c.queue_free()
 
 
@@ -234,6 +246,53 @@ func _set_desk_enabled(on: bool) -> void:
 	_glass_btn.disabled = not on or sim.peeked_this_shift
 
 
+# ---------- Keyboard ----------
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	var k := event as InputEventKey
+	if k == null or not k.pressed or k.echo:
+		return
+	# Leave Ctrl/Cmd/Alt combos to the OS (Ctrl+D must not stamp a file).
+	if k.ctrl_pressed or k.meta_pressed or k.alt_pressed:
+		return
+	var code := k.keycode
+	# Digits by physical position, so the top row works on AZERTY too.
+	if k.physical_keycode >= KEY_1 and k.physical_keycode <= KEY_9:
+		code = k.physical_keycode
+	if handle_key(code):
+		get_viewport().set_input_as_handled()
+
+
+## Maps a keycode to the button it presses. Returns true if a button was pressed.
+## Test hook: tests/run_tests.gd calls this directly.
+func handle_key(keycode: Key) -> bool:
+	if _overlay.visible:
+		var buttons := _overlay_buttons.get_children()
+		if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
+			return buttons.size() == 1 and _press(buttons[0])
+		var n := int(keycode) - int(KEY_1)
+		if keycode >= KEY_KP_1 and keycode <= KEY_KP_9:
+			n = int(keycode) - int(KEY_KP_1)
+		if n >= 0 and n < mini(buttons.size(), 9) and buttons.size() > 1:
+			return _press(buttons[n])
+		return false
+	match keycode:
+		KEY_APPROVE:
+			return _press(_approve)
+		KEY_DENY:
+			return _press(_deny)
+		KEY_GLASS:
+			return _press(_glass_btn)
+	return false
+
+
+func _press(b: BaseButton) -> bool:
+	if b == null or b.disabled or not b.is_visible_in_tree():
+		return false
+	b.pressed.emit()
+	return true
+
+
 # ---------- Flow ----------
 
 func _show_intro() -> void:
@@ -241,7 +300,7 @@ func _show_intro() -> void:
 	case_index = 0
 	var lab := sim.labels()
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
-	_glass_btn.text = "Look into the %s" % lab["glass"]
+	_glass_btn.text = "Look into the %s  (G)" % lab["glass"]
 	_refresh_glass("")
 	var rules_txt := "[b]Today's rules[/b]\n"
 	for r in shift.get("rules", []):
@@ -249,7 +308,7 @@ func _show_intro() -> void:
 	_rules_text.text = rules_txt
 	_overlay_text.text = "[center][b]Shift %d[/b]\n\n%s\n\n%d files are waiting.[/center]" % [sim.day, sim.intro_line(), sim.cases.size()]
 	_clear_overlay_buttons()
-	_overlay_buttons.add_child(_button("Begin shift", _begin_cases))
+	_overlay_buttons.add_child(_button("Begin shift  (Enter)", _begin_cases))
 	_overlay.visible = true
 	_dim.visible = true
 	_set_desk_enabled(false)
@@ -324,9 +383,13 @@ func _show_directive() -> void:
 			txt = "[color=#%s]%s[/color]\n\n%s" % [C_CITATION.to_html(false), _citation_bbcode(slip, sim.cases.size()), txt]
 	_overlay_text.text = txt
 	_clear_overlay_buttons()
-	for o in d.get("options", []):
-		var oid: String = o["id"]
-		_overlay_buttons.add_child(_button(o["label"], func(): _directive_chosen(oid)))
+	var opts: Array = d.get("options", [])
+	# Directive labels are long: stack them so three options fit the card's width.
+	_overlay_buttons.vertical = opts.size() > 1
+	for i in opts.size():
+		var oid: String = opts[i]["id"]
+		var key_tag := "%d  " % (i + 1) if opts.size() > 1 and i < 9 else ""
+		_overlay_buttons.add_child(_button(key_tag + String(opts[i]["label"]), func(): _directive_chosen(oid)))
 	_overlay.visible = true
 	_dim.visible = true
 
@@ -349,9 +412,9 @@ func _show_summary() -> void:
 	_overlay_text.text = "[center][b]End of shift %d[/b]\n\nApproved %d of %d files.\n%s: %d\nThe Board is %s.[/center]" % [sim.day, approved, total, String(sim.content["shifts"]["citation_slip"].get("summary_label", "Citations")), sim.citations_on_day(sim.day), "pleased" if int(sim.scores["compliance"]) > 0 else "watching"]
 	_clear_overlay_buttons()
 	if sim.is_finished():
-		_overlay_buttons.add_child(_button("Clock out", _show_ending))
+		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_ending))
 	else:
-		_overlay_buttons.add_child(_button("Next shift", _show_intro))
+		_overlay_buttons.add_child(_button("Next shift  (Enter)", _show_intro))
 	_update_status()
 
 
@@ -359,7 +422,7 @@ func _show_ending() -> void:
 	var e := sim.ending()
 	_overlay_text.text = "[center][b]%s[/b]\n\n%s[/center]" % [e["title"], e["text"]]
 	_clear_overlay_buttons()
-	_overlay_buttons.add_child(_button("Start over", func():
+	_overlay_buttons.add_child(_button("Start over  (Enter)", func():
 		sim = Game.new_run()
 		_show_intro()))
 
