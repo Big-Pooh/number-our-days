@@ -27,6 +27,14 @@ const GHOST_HOLD := 0.08
 const GHOST_TIME := 0.3
 const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves
 const SLIDE_TIME := 0.25
+## Recalibration on a shift's intro card: per changed label, a line strikes through the old word,
+## then the new word types in. Rows play one after another.
+const RECAL_START := 0.5
+const RECAL_STRIKE := 0.4
+const RECAL_TYPE_PER_CHAR := 0.06
+const RECAL_ROW_GAP := 0.35
+## The intro/directive/summary card. Tall enough for the intro plus three recalibrated labels.
+const OVERLAY_SIZE := Vector2(760, 440)
 
 ## Keyboard shortcuts. Each key presses the matching on-screen button, so a key can never do
 ## anything the mouse could not do at that moment (disabled/hidden buttons ignore their key).
@@ -66,6 +74,8 @@ var _overlay: PanelContainer
 var _dim: ColorRect
 var _overlay_text: RichTextLabel
 var _overlay_buttons: BoxContainer
+var _recal_box: VBoxContainer
+var _recal_tween: Tween
 var _title_screen: TitleScreen
 
 
@@ -159,10 +169,10 @@ func _build_ui() -> void:
 	_overlay.anchor_top = 0.5
 	_overlay.anchor_right = 0.5
 	_overlay.anchor_bottom = 0.5
-	_overlay.offset_left = -380
-	_overlay.offset_right = 380
-	_overlay.offset_top = -190
-	_overlay.offset_bottom = 190
+	_overlay.offset_left = -OVERLAY_SIZE.x / 2.0
+	_overlay.offset_right = OVERLAY_SIZE.x / 2.0
+	_overlay.offset_top = -OVERLAY_SIZE.y / 2.0
+	_overlay.offset_bottom = OVERLAY_SIZE.y / 2.0
 	var osb := StyleBoxFlat.new()
 	osb.bg_color = C_BG
 	osb.border_color = C_ACCENT
@@ -176,6 +186,10 @@ func _build_ui() -> void:
 	_overlay_text = _rich(20)
 	_overlay_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	ov.add_child(_overlay_text)
+	_recal_box = VBoxContainer.new()
+	_recal_box.add_theme_constant_override("separation", 4)
+	_recal_box.visible = false
+	ov.add_child(_recal_box)
 	_overlay_buttons = BoxContainer.new()
 	_overlay_buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	_overlay_buttons.add_theme_constant_override("separation", GAP)
@@ -412,7 +426,9 @@ func _stamp_button(text: String, col: Color, cb: Callable) -> Button:
 	return b
 
 
+## Every overlay card starts clean: no buttons, no recalibration block.
 func _clear_overlay_buttons() -> void:
+	_hide_recalibration()
 	_overlay_buttons.vertical = false
 	# Detach now (not just queue_free) so key handling never sees a stale button this frame.
 	for c in _overlay_buttons.get_children():
@@ -424,6 +440,62 @@ func _set_desk_enabled(on: bool) -> void:
 	_approve.disabled = not on
 	_deny.disabled = not on
 	_glass_btn.disabled = not on or sim.peeked_this_shift
+
+
+# ---------- Recalibration (intro card) ----------
+
+## Fills the intro card's recalibration block from sim.calibration_changes() and plays it.
+## Purely visual: Enter can begin the shift at any time (the block is hidden with the card).
+## Test hooks: _recal_box (rows are HBoxContainers: [old Label (child 0 = strike ColorRect), arrow, new Label]).
+func _show_recalibration(changes: Array[Dictionary]) -> void:
+	_hide_recalibration()
+	if changes.is_empty():
+		return
+	var head := _label(sim.calibration_notice(), 17)
+	head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	head.add_theme_color_override("font_color", C_ACCENT.darkened(0.25))
+	_recal_box.add_child(head)
+	_recal_tween = create_tween()
+	_recal_tween.tween_interval(RECAL_START)
+	for ch: Dictionary in changes:
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", GAP)
+		var old := _label(String(ch["old"]), 20)
+		old.add_theme_color_override("font_color", C_SMOG)
+		var strike := ColorRect.new()
+		strike.color = C_CITATION
+		strike.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		strike.size = Vector2(0, 3)
+		old.add_child(strike)
+		var arrow := _label(">>", 20)
+		arrow.add_theme_color_override("font_color", C_SMOG)
+		arrow.modulate.a = 0.0
+		var neu := _label(String(ch["new"]), 20)
+		neu.visible_ratio = 0.0
+		row.add_child(old)
+		row.add_child(arrow)
+		row.add_child(neu)
+		_recal_box.add_child(row)
+		# Strike width follows the laid-out label, so it is right at any font size.
+		_recal_tween.tween_method(func(t: float):
+			strike.position = Vector2(-2.0, old.size.y * 0.5 - 1.5)
+			strike.size = Vector2((old.size.x + 4.0) * t, 3.0), 0.0, 1.0, RECAL_STRIKE)
+		_recal_tween.tween_property(arrow, "modulate:a", 1.0, 0.15)
+		_recal_tween.tween_property(neu, "visible_ratio", 1.0, RECAL_TYPE_PER_CHAR * neu.text.length())
+		_recal_tween.tween_interval(RECAL_ROW_GAP)
+	_recal_box.visible = true
+
+
+func _hide_recalibration() -> void:
+	if _recal_tween:
+		_recal_tween.kill()
+		_recal_tween = null
+	_recal_box.visible = false
+	for c in _recal_box.get_children():
+		_recal_box.remove_child(c)
+		c.queue_free()
 
 
 # ---------- Keyboard ----------
@@ -485,9 +557,8 @@ func _show_intro() -> void:
 	_close_title()
 	var shift := sim.start_shift()
 	case_index = 0
-	var lab := sim.labels()
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
-	_glass_btn.text = "Look into the %s  (G)" % lab["glass"]
+	_glass_btn.text = "Look into the %s  (G)" % sim.glass_noun()
 	_refresh_glass("")
 	var rules_txt := "[b]Today's rules[/b]\n"
 	for r in shift.get("rules", []):
@@ -496,6 +567,7 @@ func _show_intro() -> void:
 	_overlay_text.text = "[center][b]Shift %d[/b]\n\n%s\n\n%d files are waiting.[/center]" % [sim.day, sim.intro_line(), sim.cases.size()]
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Begin shift  (Enter)", _begin_cases))
+	_show_recalibration(sim.calibration_changes())
 	_overlay.visible = true
 	_dim.visible = true
 	_set_desk_enabled(false)
@@ -505,6 +577,7 @@ func _show_intro() -> void:
 
 func _begin_cases() -> void:
 	_close_title()
+	_hide_recalibration()
 	_overlay.visible = false
 	_dim.visible = false
 	_show_case()

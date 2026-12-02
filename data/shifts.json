@@ -1,8 +1,9 @@
 {
-  "_doc": "One entry per shift (day). rules are DENY rules: a case matching any active rule should be denied, otherwise approved. calibration names the label layer stripped at the start of the shift. directive refers to directives.json. Optional per shift: welcome (replaces intro_line on the shift intro card), hints (one line per file, by position; missing or empty = no hint). title_screen: text on the start screen.",
+  "_doc": "One entry per shift (day). rules are DENY rules: a case matching any active rule should be denied, otherwise approved. calibration names the label layer stripped at the start of the shift. directive refers to directives.json. Optional per shift: welcome (replaces intro_line on the shift intro card), hints (one line per file, by position; missing or empty = no hint). title_screen: text on the start screen. calibration_notice: shown above the crossed-out labels on the intro card of a shift whose calibration level changes.",
   "title_screen": {"name": "Number Our Days", "begin": "Begin", "quit": "Quit"},
   "intro_line": "Every approval makes paradise brighter.",
   "hint_label": "Tip",
+  "calibration_notice": "The Board has updated some words on your desk. Nothing else has changed.",
   "stamp_marks": {"approve": "APPROVED", "deny": "DENIED"},
   "citation_slip": {
     "title": "CITATION",

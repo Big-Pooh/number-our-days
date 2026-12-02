@@ -50,6 +50,26 @@ func labels() -> Dictionary:
 	return Content.labels_for(content, calibration_id())
 
 
+## Labels that changed since the previous shift, in data/calibration.json key order:
+## [{"key", "old", "new"}]. Empty on day 1 and on shifts that keep the previous level.
+func calibration_changes() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if day <= 1:
+		return out
+	var prev_id := String(Content.shift_for_day(content, day - 1).get("calibration", "none"))
+	var old_labels := Content.labels_for(content, prev_id)
+	var new_labels := labels()
+	for k: String in new_labels:
+		if old_labels.has(k) and String(old_labels[k]) != String(new_labels[k]):
+			out.append({"key": k, "old": String(old_labels[k]), "new": String(new_labels[k])})
+	return out
+
+
+## The text above the label changes on the intro card, from data/shifts.json calibration_notice.
+func calibration_notice() -> String:
+	return String(content["shifts"].get("calibration_notice", ""))
+
+
 ## The line on the current shift's intro card: the shift's own welcome if it has one, else the shared intro_line.
 func intro_line() -> String:
 	var w := String(shift.get("welcome", ""))

@@ -36,6 +36,8 @@ func _run() -> void:
 	_test_mira_sim()
 	_test_portrait_shapes()
 	await _test_desk_mira()
+	_test_calibration_sim()
+	await _test_desk_recalibration()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -765,5 +767,87 @@ func _test_desk_mira() -> void:
 	check(not desk._glass_portrait.visible and not desk._glass_text.text.contains("Mira"), "next shift: the Glass is quiet again")
 	desk._glass_btn.pressed.emit()
 	check(not desk._glass_portrait.visible, "peeking shows the city, not her portrait")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- calibration UI (Playtest by 6 Dec) ----------
+
+func _test_calibration_sim() -> void:
+	check(String(content["shifts"].get("calibration_notice", "")) != "", "calibration_notice text is in data")
+	var sim := ShiftSim.new(Content.load_all(), 7)
+	var ok := true
+	var any_change_days := 0
+	var prev_id := "none"
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		var changes := sim.calibration_changes()
+		var old_l := Content.labels_for(content, prev_id)
+		var new_l := sim.labels()
+		var expected := 0
+		for k in new_l:
+			if String(old_l.get(k, new_l[k])) != String(new_l[k]):
+				expected += 1
+		if sim.day == 1:
+			expected = 0
+		ok = ok and _check_soft(changes.size() == expected, "day %d: one change per differing label" % sim.day)
+		ok = ok and _check_soft(changes.is_empty() == (sim.day == 1 or sim.calibration_id() == prev_id), "day %d: changes only when the level changes" % sim.day)
+		for ch: Dictionary in changes:
+			ok = ok and _check_soft(String(old_l[ch["key"]]) == ch["old"] and String(new_l[ch["key"]]) == ch["new"] and ch["old"] != ch["new"], "day %d %s: old/new match calibration.json" % [sim.day, ch["key"]])
+		if not changes.is_empty():
+			any_change_days += 1
+		prev_id = sim.calibration_id()
+	check(ok, "calibration_changes matches calibration.json on every day")
+	check(any_change_days == 3, "the slice recalibrates on exactly 3 shift starts (retired, years, truth)")
+	var s2 := ShiftSim.new(Content.load_all(), 7)
+	for d in 5:
+		s2.start_shift()
+	var has_credits := false
+	for ch: Dictionary in s2.calibration_changes():
+		has_credits = has_credits or (ch["key"] == "currency" and ch["old"] == "Comfort Credits" and ch["new"] == "Years")
+	check(has_credits, "day 5 crosses out Comfort Credits for Years")
+
+
+func _test_desk_recalibration() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 99)
+	var ok := true
+	var shown := 0
+	for d in SLICE_DAYS:
+		desk._show_intro()
+		await process_frame
+		var changes: Array[Dictionary] = desk.sim.calibration_changes()
+		var box: VBoxContainer = desk._recal_box
+		ok = ok and _check_soft(box.visible == not changes.is_empty(), "day %d: recalibration block shows only on a level change" % desk.sim.day)
+		ok = ok and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: intro text fits without scrolling" % desk.sim.day)
+		ok = ok and _check_soft(desk._overlay.get_combined_minimum_size().y <= desk.OVERLAY_SIZE.y, "day %d: intro card keeps its size" % desk.sim.day)
+		ok = ok and _check_soft(not String(desk._glass_btn.text).contains("the The"), "day %d: Glass button reads naturally" % desk.sim.day)
+		if not changes.is_empty():
+			shown += 1
+			ok = ok and _check_soft(box.get_child_count() == changes.size() + 1, "day %d: notice + one row per change" % desk.sim.day)
+			var row0: HBoxContainer = box.get_child(1)
+			var new0: Label = row0.get_child(2)
+			ok = ok and _check_soft(new0.visible_ratio == 0.0, "day %d: new word starts untyped" % desk.sim.day)
+			desk._recal_tween.custom_step(30.0)
+			for i in changes.size():
+				var row: HBoxContainer = box.get_child(i + 1)
+				var old_l: Label = row.get_child(0)
+				var strike: ColorRect = old_l.get_child(0)
+				var new_l: Label = row.get_child(2)
+				ok = ok and _check_soft(old_l.text == changes[i]["old"] and new_l.text == changes[i]["new"], "day %d row %d: old and new labels" % [desk.sim.day, i])
+				ok = ok and _check_soft(new_l.visible_ratio == 1.0 and strike.size.x >= old_l.size.x, "day %d row %d: struck through and fully typed after the animation" % [desk.sim.day, i])
+				ok = ok and _check_soft(row.get_combined_minimum_size().x <= desk.OVERLAY_SIZE.x - 2.0 * desk.MARGIN, "day %d row %d: fits the card width" % [desk.sim.day, i])
+		# Enter mid-animation still begins the shift; the block goes with the card.
+		ok = ok and _check_soft(desk.handle_key(KEY_ENTER) and not desk._overlay.visible and not desk._recal_box.visible, "day %d: Enter begins the shift and hides the block" % desk.sim.day)
+		while desk.case_index < desk.sim.cases.size():
+			desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+		ok = ok and _check_soft(not desk._recal_box.visible, "day %d: no recalibration block on the directive card" % desk.sim.day)
+		desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
+		ok = ok and _check_soft(not desk._recal_box.visible, "day %d: no recalibration block on the summary" % desk.sim.day)
+	check(ok, "intro card recalibration: shows, animates, fits and hides on every shift")
+	check(shown == 3, "recalibration block played on 3 shift starts")
 	desk.queue_free()
 	await process_frame
