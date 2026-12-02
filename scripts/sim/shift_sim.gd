@@ -62,6 +62,11 @@ func hint_for(i: int) -> String:
 	return String(hints[i]) if i >= 0 and i < hints.size() else ""
 
 
+## The label shown before a hint ("Tip"), from data/shifts.json.
+func hint_label() -> String:
+	return String(content["shifts"].get("hint_label", "Tip"))
+
+
 func decide(case: Dictionary, verdict: String) -> Dictionary:
 	assert(verdict == "approve" or verdict == "deny")
 	var rules: Array = shift.get("rules", [])

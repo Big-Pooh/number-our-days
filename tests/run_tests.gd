@@ -322,8 +322,15 @@ func _test_tutorial_data() -> void:
 	var hints: Array = s1.get("hints", [])
 	check(hints.size() == 2, "shift 1 hints the first two files")
 	var field := String(s1["rules"][0]["field"]) if s1.get("rules", []).size() > 0 else ""
+	# hints.size() == 2 mirrors the backlog item ("a hint on the first two files").
+	var rule_value := str(int(s1["rules"][0]["value"])) if s1.get("rules", []).size() > 0 else ""
 	for h in hints:
 		check(String(h).to_lower().contains(field), "shift 1 hint names the rule's field (%s)" % field)
+		var has_digit := false
+		for ch in String(h):
+			if ch >= "0" and ch <= "9":
+				has_digit = true
+		check(not has_digit or String(h).contains(rule_value), "a shift 1 hint that quotes a number quotes the rule's value (%s)" % rule_value)
 	for s in content["shifts"]["shifts"]:
 		if int(s["day"]) > 1:
 			check(s.get("hints", []).is_empty() and String(s.get("welcome", "")) == "", "only shift 1 is a tutorial (day %d)" % int(s["day"]))
@@ -345,6 +352,8 @@ func _test_desk_tutorial() -> void:
 	var s1 := Content.shift_for_day(content, 1)
 	var welcome_first := String(s1["welcome"]).split("\n")[0]
 	check(String(desk._overlay_text.text).contains(welcome_first), "shift 1 intro card shows the Board welcome")
+	await process_frame
+	check(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "shift 1 intro card fits without scrolling")
 	desk._begin_cases()
 	var hints: Array = s1["hints"]
 	check(String(desk._file_text.text).contains(String(hints[0])), "file 1 shows its tutorial hint")

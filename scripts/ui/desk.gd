@@ -278,7 +278,7 @@ func _show_case() -> void:
 	txt += "Requests: [b]%s[/b]\nPrice: %s" % [req["label"], price]
 	var hint := sim.hint_for(case_index)
 	if hint != "":
-		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), String(sim.content["shifts"].get("hint_label", "Tip")), hint]
+		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), sim.hint_label(), hint]
 	_file_text.text = txt
 	_set_desk_enabled(true)
 
