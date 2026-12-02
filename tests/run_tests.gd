@@ -474,6 +474,10 @@ func _settle() -> void:
 
 
 func _test_desk_polish() -> void:
+	var probe := ShiftSim.new(Content.load_all().duplicate(true), 1)
+	check(probe.stamp_mark("approve") != "" and probe.stamp_mark("deny") != "", "sim: both stamp marks are set")
+	probe.content["shifts"].erase("stamp_marks")
+	check(probe.stamp_mark("deny") == "DENY", "sim: stamp mark falls back to the verdict when data is missing")
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	var desk := packed.instantiate()
 	root.add_child(desk)
@@ -495,6 +499,11 @@ func _test_desk_polish() -> void:
 	desk._stamp(verdict)
 	check(desk._file_ghost.visible and String(desk._ghost_text.text).contains(String(c0["name"])), "stamped file stays on screen as a ghost")
 	check(String(desk._stamp_mark.text) == desk.sim.stamp_mark(verdict), "ghost carries the verdict's stamp mark")
+	await process_frame
+	await process_frame
+	check(not is_zero_approx(desk._stamp_mark.rotation), "stamp mark keeps its tilt after layout")
+	var mark_centre: Vector2 = desk._stamp_mark.get_global_rect().get_center()
+	check(desk._file_ghost.get_global_rect().has_point(mark_centre), "stamp mark sits on the stamped file")
 	check(String(desk._file_text.text).contains(String(desk.sim.cases[1]["name"])), "next file is ready at once (sim is not delayed)")
 	check(desk._file_card.position.x > 0.0, "next file slides in after a stamp")
 	await _settle()
@@ -514,7 +523,9 @@ func _test_desk_polish() -> void:
 		while desk.case_index < desk.sim.cases.size():
 			await process_frame
 			fits = fits and _check_soft(desk._file_text.get_content_height() <= desk._file_text.size.y, "day %d file %d text fits its card" % [desk.sim.day, desk.case_index + 1])
-			desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+			# Stamp wrongly so the citation slip shows and squeezes the next card (worst case).
+			var right := Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"])
+			desk._stamp("deny" if right == "approve" else "approve")
 		if day == 0:
 			check(is_equal_approx(desk._file_card.modulate.a, 0.0), "desk is empty behind the directive card")
 		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
@@ -522,8 +533,13 @@ func _test_desk_polish() -> void:
 		if not desk.sim.is_finished():
 			desk._show_intro()
 			desk._begin_cases()
-	check(fits, "every file's text fits its card without scrolling (1280x720)")
+	check(fits, "every file's text fits its card without scrolling, citation slip showing (1280x720)")
 	await _settle()
-	check(desk._file_card.position.x == 0.0 or desk._file_card.modulate.a == 0.0, "no card left mid-slide at the end of the run")
+	check(is_equal_approx(desk._file_card.modulate.a, 0.0) and not desk._file_ghost.visible, "desk is empty and still at the end of the run")
+	desk._show_ending()
+	desk._overlay_buttons.get_child(0).pressed.emit()
+	desk._begin_cases()
+	await _settle()
+	check(desk._file_card.position == Vector2.ZERO and is_equal_approx(desk._file_card.modulate.a, 1.0) and not desk._file_ghost.visible, "after Start over the first file rests in place, no ghost")
 	desk.queue_free()
 	await process_frame

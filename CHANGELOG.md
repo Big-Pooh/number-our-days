@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Desk feel: big rubber-stamp buttons, a tilted APPROVED/DENIED mark slams onto the file, which slides away as the next file slides in; consistent margins.
 - Keyboard shortcuts: A approve, D deny, G look into the Glass, Enter continue, 1-3 pick a Board directive option. Buttons show their key.
 - Shift 1 tutorial: a warm Board welcome on the first intro card and a short tip on the first two files.
 - Citation slip: a wrong stamp shows a small red notice naming the file and the rule it broke; the shift summary counts citations.

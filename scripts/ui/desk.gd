@@ -8,7 +8,7 @@ const C_ACCENT := Color("#d9708f")
 const C_GOOD := Color("#5c9e7a")
 const C_SMOG := Color("#6f6a5e")
 const C_CITATION := Color("#b8323f")
-const C_DENY := Color("#b8323f")
+const C_DENY := C_CITATION
 
 ## Layout: one outer margin (also the overlay card's padding), one gap between blocks, one
 ## inner padding for panels. Change these, not individual containers.
@@ -20,9 +20,9 @@ const STAMP_FONT := 26
 
 ## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
 const SLAM_TIME := 0.12
-const GHOST_HOLD := 0.18
+const GHOST_HOLD := 0.08
 const GHOST_TIME := 0.3
-const SLIDE_DELAY := 0.1
+const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves
 const SLIDE_TIME := 0.25
 
 ## Keyboard shortcuts. Each key presses the matching on-screen button, so a key can never do
@@ -186,12 +186,14 @@ func _build_file_slot() -> void:
 	_file_ghost.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_file_ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ghost_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# A plain Control holds the mark: a container child would lose its tilt and scale on layout.
+	var holder := Control.new()
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_file_ghost.add_child(holder)
 	_stamp_mark = _label("", 64)
-	_stamp_mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_stamp_mark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_stamp_mark.rotation_degrees = -12.0
 	_stamp_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_file_ghost.add_child(_stamp_mark)
+	holder.add_child(_stamp_mark)
 	_file_ghost.visible = false
 	_file_slot.add_child(_file_ghost)
 
@@ -207,6 +209,8 @@ func _play_stamp(verdict: String, old_text: String) -> void:
 	_file_ghost.visible = true
 	_file_ghost.position = Vector2.ZERO
 	_file_ghost.modulate.a = 1.0
+	_stamp_mark.reset_size()
+	_stamp_mark.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
 	_stamp_mark.pivot_offset = _stamp_mark.size / 2.0
 	_stamp_mark.scale = Vector2(1.8, 1.8)
 	_stamp_mark.modulate.a = 0.0
