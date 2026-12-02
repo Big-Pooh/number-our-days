@@ -67,6 +67,12 @@ func hint_label() -> String:
 	return String(content["shifts"].get("hint_label", "Tip"))
 
 
+## The word inked on a file by the stamp animation, from data/shifts.json stamp_marks.
+func stamp_mark(verdict: String) -> String:
+	var marks: Dictionary = content["shifts"].get("stamp_marks", {})
+	return String(marks.get(verdict, verdict.to_upper()))
+
+
 func decide(case: Dictionary, verdict: String) -> Dictionary:
 	assert(verdict == "approve" or verdict == "deny")
 	var rules: Array = shift.get("rules", [])

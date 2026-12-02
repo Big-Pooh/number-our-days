@@ -8,6 +8,22 @@ const C_ACCENT := Color("#d9708f")
 const C_GOOD := Color("#5c9e7a")
 const C_SMOG := Color("#6f6a5e")
 const C_CITATION := Color("#b8323f")
+const C_DENY := Color("#b8323f")
+
+## Layout: one outer margin (also the overlay card's padding), one gap between blocks, one
+## inner padding for panels. Change these, not individual containers.
+const MARGIN := 24
+const GAP := 16
+const PAD := 16
+const STAMP_SIZE := Vector2(240, 72)
+const STAMP_FONT := 26
+
+## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
+const SLAM_TIME := 0.12
+const GHOST_HOLD := 0.18
+const GHOST_TIME := 0.3
+const SLIDE_DELAY := 0.1
+const SLIDE_TIME := 0.25
 
 ## Keyboard shortcuts. Each key presses the matching on-screen button, so a key can never do
 ## anything the mouse could not do at that moment (disabled/hidden buttons ignore their key).
@@ -22,7 +38,14 @@ var case_index := 0
 var _bg: ColorRect
 var _title: Label
 var _file_box: VBoxContainer
+var _file_slot: Control
+var _file_card: PanelContainer
 var _file_text: RichTextLabel
+var _file_ghost: PanelContainer
+var _ghost_text: RichTextLabel
+var _stamp_mark: Label
+var _card_tween: Tween
+var _ghost_tween: Tween
 var _approve: Button
 var _deny: Button
 var _rules_text: RichTextLabel
@@ -56,11 +79,11 @@ func _build_ui() -> void:
 	var root := MarginContainer.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	for side in ["left", "right", "top", "bottom"]:
-		root.add_theme_constant_override("margin_" + side, 24)
+		root.add_theme_constant_override("margin_" + side, MARGIN)
 	add_child(root)
 
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 12)
+	col.add_theme_constant_override("separation", GAP)
 	root.add_child(col)
 
 	_title = _label("COMFORT BUREAU", 28)
@@ -68,22 +91,21 @@ func _build_ui() -> void:
 
 	var row := HBoxContainer.new()
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	row.add_theme_constant_override("separation", 16)
+	row.add_theme_constant_override("separation", GAP)
 	col.add_child(row)
 
 	# Left: the citizen file
 	_file_box = VBoxContainer.new()
 	_file_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_file_box.size_flags_stretch_ratio = 1.2
+	_file_box.add_theme_constant_override("separation", GAP)
 	row.add_child(_file_box)
-	_file_text = _rich(20)
-	_file_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_file_box.add_child(_panel(_file_text))
+	_build_file_slot()
 	var stamps := HBoxContainer.new()
-	stamps.add_theme_constant_override("separation", 12)
+	stamps.add_theme_constant_override("separation", GAP)
 	_file_box.add_child(stamps)
-	_approve = _button("APPROVE  (A)", func(): _stamp("approve"))
-	_deny = _button("DENY  (D)", func(): _stamp("deny"))
+	_approve = _stamp_button("APPROVE  (A)", C_GOOD, func(): _stamp("approve"))
+	_deny = _stamp_button("DENY  (D)", C_DENY, func(): _stamp("deny"))
 	stamps.add_child(_approve)
 	stamps.add_child(_deny)
 	_build_citation_slip()
@@ -91,7 +113,7 @@ func _build_ui() -> void:
 	# Right: rules + the Glass
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right.add_theme_constant_override("separation", 12)
+	right.add_theme_constant_override("separation", GAP)
 	row.add_child(right)
 	_rules_text = _rich(16)
 	_rules_text.custom_minimum_size = Vector2(0, 180)
@@ -131,19 +153,91 @@ func _build_ui() -> void:
 	osb.border_color = C_ACCENT
 	osb.set_border_width_all(3)
 	osb.set_corner_radius_all(8)
-	osb.set_content_margin_all(24)
+	osb.set_content_margin_all(MARGIN)
 	_overlay.add_theme_stylebox_override("panel", osb)
 	var ov := VBoxContainer.new()
-	ov.add_theme_constant_override("separation", 16)
+	ov.add_theme_constant_override("separation", GAP)
 	_overlay.add_child(ov)
 	_overlay_text = _rich(20)
 	_overlay_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	ov.add_child(_overlay_text)
 	_overlay_buttons = BoxContainer.new()
 	_overlay_buttons.alignment = BoxContainer.ALIGNMENT_CENTER
-	_overlay_buttons.add_theme_constant_override("separation", 12)
+	_overlay_buttons.add_theme_constant_override("separation", GAP)
 	ov.add_child(_overlay_buttons)
 	add_child(_overlay)
+
+
+## The file card sits in a plain Control (not a container) so it can slide. A "ghost" copy of the
+## stamped file sits on top: it takes the stamp mark, then slides away while the next file slides in.
+## Test hooks: _file_card, _file_ghost, _ghost_text, _stamp_mark.
+func _build_file_slot() -> void:
+	_file_slot = Control.new()
+	_file_slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_file_slot.clip_contents = true
+	_file_box.add_child(_file_slot)
+	_file_text = _rich(20)
+	_file_card = _panel(_file_text)
+	_file_card.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_file_slot.add_child(_file_card)
+	_ghost_text = _rich(20)
+	_ghost_text.scroll_active = false
+	_file_ghost = _panel(_ghost_text)
+	_file_ghost.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_file_ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ghost_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stamp_mark = _label("", 64)
+	_stamp_mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_stamp_mark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_stamp_mark.rotation_degrees = -12.0
+	_stamp_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_file_ghost.add_child(_stamp_mark)
+	_file_ghost.visible = false
+	_file_slot.add_child(_file_ghost)
+
+
+## Inks the stamped file (old_text) with the verdict, then slides it off. Instant in the sim.
+func _play_stamp(verdict: String, old_text: String) -> void:
+	if _ghost_tween:
+		_ghost_tween.kill()
+	var col := C_GOOD if verdict == "approve" else C_DENY
+	_ghost_text.text = old_text
+	_stamp_mark.text = sim.stamp_mark(verdict)
+	_stamp_mark.add_theme_color_override("font_color", col)
+	_file_ghost.visible = true
+	_file_ghost.position = Vector2.ZERO
+	_file_ghost.modulate.a = 1.0
+	_stamp_mark.pivot_offset = _stamp_mark.size / 2.0
+	_stamp_mark.scale = Vector2(1.8, 1.8)
+	_stamp_mark.modulate.a = 0.0
+	_ghost_tween = create_tween()
+	_ghost_tween.tween_property(_stamp_mark, "scale", Vector2.ONE, SLAM_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	_ghost_tween.parallel().tween_property(_stamp_mark, "modulate:a", 1.0, SLAM_TIME * 0.6)
+	_ghost_tween.tween_interval(GHOST_HOLD)
+	var away := Vector2(-_file_slot.size.x * 0.35, 30.0)
+	_ghost_tween.tween_property(_file_ghost, "position", away, GHOST_TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	_ghost_tween.parallel().tween_property(_file_ghost, "modulate:a", 0.0, GHOST_TIME)
+	_ghost_tween.tween_callback(func(): _file_ghost.visible = false)
+	_bump(_approve if verdict == "approve" else _deny)
+
+
+## The next file slides in from the right (under the ghost, if one is leaving).
+func _slide_in_card(delay: float) -> void:
+	if _card_tween:
+		_card_tween.kill()
+	_file_card.position = Vector2(maxf(_file_slot.size.x, 200.0) * 0.5, 0.0)
+	_file_card.modulate.a = 0.0
+	_card_tween = create_tween()
+	_card_tween.tween_interval(delay)
+	_card_tween.tween_property(_file_card, "position", Vector2.ZERO, SLIDE_TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_card_tween.parallel().tween_property(_file_card, "modulate:a", 1.0, SLIDE_TIME * 0.8)
+
+
+## A short squash on the pressed stamp button, so a key press feels like a mouse press.
+func _bump(b: Control) -> void:
+	b.pivot_offset = b.size / 2.0
+	b.scale = Vector2(0.92, 0.92)
+	create_tween().tween_property(b, "scale", Vector2.ONE, 0.15).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 ## A small red warning notice under the stamps, shown only after a wrong stamp.
@@ -155,7 +249,7 @@ func _build_citation_slip() -> void:
 	sb.border_color = C_CITATION
 	sb.set_border_width_all(2)
 	sb.set_corner_radius_all(4)
-	sb.set_content_margin_all(10)
+	sb.set_content_margin_all(PAD * 0.75)
 	_citation.add_theme_stylebox_override("panel", sb)
 	_citation_text = _rich(15)
 	_citation_text.fit_content = true
@@ -215,7 +309,7 @@ func _panel(child: Control) -> PanelContainer:
 	sb.bg_color = Color.WHITE
 	sb.border_color = C_INK
 	sb.set_border_width_all(2)
-	sb.set_content_margin_all(16)
+	sb.set_content_margin_all(PAD)
 	p.add_theme_stylebox_override("panel", sb)
 	p.add_child(child)
 	return p
@@ -229,6 +323,32 @@ func _button(text: String, cb: Callable) -> Button:
 	# Shortcuts drive the desk; a focused button would also eat Enter/Space and re-press itself.
 	b.focus_mode = Control.FOCUS_NONE
 	b.pressed.connect(cb)
+	return b
+
+
+## A big rubber-stamp button: tinted border, fills with its colour while pressed.
+func _stamp_button(text: String, col: Color, cb: Callable) -> Button:
+	var b := _button(text, cb)
+	b.custom_minimum_size = STAMP_SIZE
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.add_theme_font_size_override("font_size", STAMP_FONT)
+	var looks := {
+		"normal": [Color.WHITE, col],
+		"hover": [Color.WHITE.lerp(col, 0.15), col],
+		"pressed": [col, col.darkened(0.2)],
+		"disabled": [C_BG.darkened(0.04), C_SMOG.lightened(0.4)],
+	}
+	for state: String in looks:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = looks[state][0]
+		sb.border_color = looks[state][1]
+		sb.set_border_width_all(4)
+		sb.set_corner_radius_all(6)
+		b.add_theme_stylebox_override(state, sb)
+	b.add_theme_color_override("font_color", col.darkened(0.2))
+	b.add_theme_color_override("font_hover_color", col.darkened(0.3))
+	b.add_theme_color_override("font_pressed_color", Color.WHITE)
+	b.add_theme_color_override("font_disabled_color", C_SMOG.lightened(0.3))
 	return b
 
 
@@ -339,12 +459,15 @@ func _show_case() -> void:
 	if hint != "":
 		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), sim.hint_label(), hint]
 	_file_text.text = txt
+	_slide_in_card(SLIDE_DELAY if _file_ghost.visible else 0.0)
 	_set_desk_enabled(true)
 
 
 func _stamp(verdict: String) -> void:
 	var c: Dictionary = sim.cases[case_index]
+	var old_text := String(_file_text.text)
 	var entry := sim.decide(c, verdict)
+	_play_stamp(verdict, old_text)
 	_show_citation(sim.citation(entry), case_index + 1)
 	if verdict == "approve" and c["named"]:
 		_refresh_glass("%s smiles. She looks a little older than yesterday." % c["name"])
@@ -374,6 +497,10 @@ func _refresh_glass(text: String) -> void:
 
 func _show_directive() -> void:
 	_set_desk_enabled(false)
+	# No file left: the desk behind the card is empty (the ghost still slides away).
+	if _card_tween:
+		_card_tween.kill()
+	_file_card.modulate.a = 0.0
 	var d := Content.directive_by_id(sim.content, String(sim.shift.get("directive", "")))
 	var txt := "[center][b]Directive from the Board[/b]\n\n%s[/center]" % d.get("text", "")
 	# The slip under the stamps is hidden by this overlay, so repeat the last file's citation here.
