@@ -60,12 +60,14 @@ var _overlay: PanelContainer
 var _dim: ColorRect
 var _overlay_text: RichTextLabel
 var _overlay_buttons: BoxContainer
+var _title_screen: TitleScreen
 
 
 func _ready() -> void:
 	_build_ui()
 	sim = Game.new_run()
 	_show_intro()
+	_build_title_screen()
 
 
 # ---------- UI construction ----------
@@ -166,6 +168,21 @@ func _build_ui() -> void:
 	_overlay_buttons.add_theme_constant_override("separation", GAP)
 	ov.add_child(_overlay_buttons)
 	add_child(_overlay)
+
+
+## The start screen sits over everything; shift 1's intro card is already waiting underneath it.
+func _build_title_screen() -> void:
+	_title_screen = TitleScreen.new()
+	_title_screen.setup(sim.content["shifts"].get("title_screen", {}), not OS.has_feature("web"))
+	_title_screen.begin_pressed.connect(_close_title)
+	_title_screen.quit_pressed.connect(func(): get_tree().quit())
+	add_child(_title_screen)
+
+
+## Any shift starting means we are past the start screen (also covers Start over and test hooks).
+func _close_title() -> void:
+	if _title_screen and _title_screen.is_open:
+		_title_screen.close()
 
 
 ## The file card sits in a plain Control (not a container) so it can slide. A "ghost" copy of the
@@ -389,7 +406,13 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 ## Maps a keycode to the button it presses. Returns true if a button was pressed.
 ## Test hook: tests/run_tests.gd calls this directly.
+## Note for tests: right after _ready the start screen is open, so the first Enter presses Begin
+## (it reveals shift 1's intro card); call _show_intro or _begin_cases to skip it.
 func handle_key(keycode: Key) -> bool:
+	if _title_screen and _title_screen.is_open:
+		if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
+			return _press(_title_screen.begin_button)
+		return false
 	if _overlay.visible:
 		var buttons := _overlay_buttons.get_children()
 		if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
@@ -420,6 +443,7 @@ func _press(b: BaseButton) -> bool:
 # ---------- Flow ----------
 
 func _show_intro() -> void:
+	_close_title()
 	var shift := sim.start_shift()
 	case_index = 0
 	var lab := sim.labels()
@@ -441,6 +465,7 @@ func _show_intro() -> void:
 
 
 func _begin_cases() -> void:
+	_close_title()
 	_overlay.visible = false
 	_dim.visible = false
 	_show_case()
