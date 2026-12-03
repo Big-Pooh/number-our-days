@@ -45,6 +45,8 @@ func _run() -> void:
 	_test_smoke_trace()
 	_test_friction_fixes()
 	await _test_desk_friction()
+	_test_friction_slice2()
+	await _test_heartbeat_restart()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -1168,3 +1170,86 @@ func _test_desk_friction() -> void:
 	check(ok, "desk friction fixes: credits always readable, price tip on the first heartbeat file, Glass peek from data")
 	desk.queue_free()
 	await process_frame
+
+
+## Friction fixes slice 2 (2026-12-03): shift 1 always deals a file to deny (data min_deny), and
+## cutting a heartbeat short prints no engine ERROR.
+func _test_friction_slice2() -> void:
+	var s1 := Content.shift_for_day(content, 1)
+	check(int(s1.get("min_deny", 0)) >= 1, "shift 1 has min_deny >= 1 in data")
+	var seeds := 400
+	var short := 0
+	var mira_ok := true
+	var size_ok := true
+	for sd in range(1, seeds + 1):
+		var sim := ShiftSim.new(content, sd)
+		sim.start_shift()
+		size_ok = size_ok and sim.cases.size() == int(s1["cases"])
+		var denies := 0
+		var named := 0
+		for c: Dictionary in sim.cases:
+			if Rules.correct_verdict(c, sim.shift["rules"]) == "deny":
+				denies += 1
+			if bool(c["named"]):
+				named += 1
+		if denies < int(s1["min_deny"]):
+			short += 1
+		mira_ok = mira_ok and named == 1
+	check(short == 0, "shift 1 deals at least min_deny files to deny on all %d seeds (%d short)" % [seeds, short])
+	check(mira_ok and size_ok, "shift 1 still deals 4 files with Mira exactly once on every seed")
+	# Deterministic: same seed, same files.
+	var a := ShiftSim.new(content, 77)
+	var b := ShiftSim.new(content, 77)
+	a.start_shift()
+	b.start_shift()
+	check(JSON.stringify(a.cases) == JSON.stringify(b.cases), "min_deny dealing is deterministic per seed")
+	# Without min_deny the dealing is untouched; with it, a shift that already has a deny is unchanged.
+	var plain := content.duplicate(true)
+	for sh: Dictionary in plain["shifts"]["shifts"]:
+		sh.erase("min_deny")
+	var same_when_has_deny := true
+	var changed := 0
+	for sd in range(1, 101):
+		var p := ShiftSim.new(plain, sd)
+		var m := ShiftSim.new(content, sd)
+		p.start_shift()
+		m.start_shift()
+		var had := false
+		for c: Dictionary in p.cases:
+			had = had or Rules.correct_verdict(c, p.shift["rules"]) == "deny"
+		if had:
+			same_when_has_deny = same_when_has_deny and JSON.stringify(p.cases) == JSON.stringify(m.cases)
+		else:
+			changed += 1
+	check(same_when_has_deny, "min_deny never re-deals a shift that already has a file to deny")
+	check(changed > 0, "some seeds needed a re-deal (the check above is not vacuous)")
+	# An impossible ask terminates: more denials than unnamed files.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var many := CaseGen.make_cases(content, 1, 3, rng, {}, s1["rules"], 99)
+	check(many.size() == 3, "min_deny larger than the files available still terminates")
+	# Only shifts that set min_deny re-deal: every other shift's rng path is the plain one.
+	var other := 0
+	for sh: Dictionary in content["shifts"]["shifts"]:
+		if sh.has("min_deny"):
+			other += 1
+	check(other == 1, "only shift 1 sets min_deny")
+
+
+func _test_heartbeat_restart() -> void:
+	var hb := Heartbeat.new()
+	root.add_child(hb)
+	await process_frame
+	check(hb.play(90.0, 3) and hb._player.playing, "heartbeat: play starts the player")
+	hb.stop()
+	check(not hb._player.playing and not hb.is_beating(), "heartbeat: stop() mid-beat stops the player (never clears an active buffer)")
+	check(hb.play(80.0, 2) and hb._player.playing and hb.plays == 2, "heartbeat: plays again right after a stop")
+	hb.queue_free()
+	await process_frame
+	# A child Godot runs play/stop mid-beat and must print no engine ERROR.
+	var out := []
+	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "-s", "res://tests/heartbeat_stderr.gd"], out, true)
+	var text := "\n".join(out)
+	check(code == 0 and text.contains("HEARTBEAT_STDERR_DONE"), "heartbeat child process ran (exit %d)" % code)
+	var errs := RegEx.create_from_string("(?m)^(ERROR|SCRIPT ERROR)")
+	check(errs.search(text) == null, "heartbeat: cutting a beat short prints no engine ERROR")
