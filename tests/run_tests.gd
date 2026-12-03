@@ -48,6 +48,8 @@ func _run() -> void:
 	_test_friction_slice2()
 	_test_glass_vignettes()
 	await _test_desk_glass_vignette()
+	await _test_desk_status_bar()
+	_test_friction_slice4_text()
 	await _test_heartbeat_restart()
 	_test_ending_recap()
 	await _test_desk_ending_recap()
@@ -1456,24 +1458,35 @@ func _test_glass_vignettes() -> void:
 		for lv: Dictionary in content["calibration"]["levels"]:
 			known = known or lv["id"] == id
 		check(known, "glass.json level %s is a calibration level" % id)
-	# Behaviour, every shift: idle before any approval, the latest unnamed approval's outcome after.
+	# Behaviour, every shift: the first peek shows yesterday's latest unnamed approval (at TODAY's level),
+	# else idle; the latest unnamed approval's outcome after each stamp. The ghost denies everything: idle.
 	var sim := ShiftSim.new(content, 42)
 	var ghost := ShiftSim.new(content, 42)
 	var seen_idle := {}
+	var last_unnamed := {}
+	var prev_level := ""
+	var crossed_level := false
 	for d in SLICE_DAYS:
 		sim.start_shift()
 		ghost.start_shift()
 		var vg: Dictionary = levels.get(sim.calibration_id(), {})
-		var idle := sim.glass_peek_line()
+		var idle := ghost.glass_peek_line()
 		check(idle != "" and not idle.contains("{"), "day %d: idle Glass line is filled" % sim.day)
 		seen_idle[idle] = true
 		var expect := idle
+		if not last_unnamed.is_empty():
+			expect = String(vg["approved"][last_unnamed["request"]["id"]]).replace("{name}", String(last_unnamed["name"])).replace("{glass}", sim.glass_noun())
+		check(sim.glass_peek_line() == expect, "day %d: first peek shows yesterday's latest unnamed approval at today's level" % sim.day)
+		crossed_level = crossed_level or (not last_unnamed.is_empty() and sim.calibration_id() != prev_level)
+		prev_level = sim.calibration_id()
+		last_unnamed = {}
 		var named_only := true
 		for c: Dictionary in sim.cases:
 			sim.decide(c, "approve")
 			ghost.decide(c, "deny")
 			if not c["named"]:
 				named_only = false
+				last_unnamed = c
 				expect = String(vg["approved"][c["request"]["id"]]).replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
 			check(sim.glass_peek_line() == expect, "day %d: Glass shows the latest unnamed approval (or idle)" % sim.day)
 		check(named_only or sim.glass_peek_line() != idle, "day %d: approving changes what the Glass shows" % sim.day)
@@ -1487,19 +1500,33 @@ func _test_glass_vignettes() -> void:
 		sim.end_shift()
 		ghost.end_shift()
 	check(seen_idle.size() >= 5, "idle Glass lines vary across the week (%d different)" % seen_idle.size())
-	# Approvals from yesterday do not carry over into today's first peek.
-	var carry := ShiftSim.new(content, 7)
-	carry.start_shift()
-	for c: Dictionary in carry.cases:
-		carry.decide(c, "approve")
-	carry.end_shift()
-	carry.start_shift()
-	var carry_idle := carry.glass_peek_line()
-	var levels_lines: Array = levels[carry.calibration_id()]["idle"].duplicate()
-	for lv: Dictionary in content["calibration"]["levels"]:
-		if lv["id"] == carry.calibration_id():
-			levels_lines.push_front(lv["glass_peek"])
-	check(levels_lines.has(carry_idle), "a new shift starts with an idle Glass line, not yesterday's approval")
+	check(crossed_level, "a carried-over approval was shown across a calibration change (in the new level's words)")
+	# Carry-over is exactly one shift: yesterday's latest unnamed approval shows on today's first peek
+	# (worded at today's level, Mira skipped), idle on day 1 and after a shift with no approvals.
+	var first := ShiftSim.new(content, 7)
+	first.start_shift()
+	check(_glass_idle_lines(content, first).has(first.glass_peek_line()), "carry: day 1 starts idle")
+	var y_unnamed := {}
+	for c: Dictionary in first.cases:
+		first.decide(c, "deny" if c["named"] else "approve")
+		if not c["named"]:
+			y_unnamed = c
+	check(not y_unnamed.is_empty(), "carry: seed 7 shift 1 has an unnamed file")
+	_finish_shift(first)
+	first.start_shift()
+	var want := String(content["glass"]["levels"][first.calibration_id()]["approved"][y_unnamed["request"]["id"]]).replace("{name}", String(y_unnamed["name"])).replace("{glass}", first.glass_noun())
+	check(first.glass_peek_line() == want, "carry: yesterday's latest unnamed approval shows on the first peek")
+	# Mira as the very last approval of a shift: the latest UNNAMED one still shows.
+	var mira := {"day": first.day, "verdict": "approve", "named": true, "request": String(y_unnamed["request"]["id"]), "name": "Mira"}
+	first.history.append(mira)
+	check(first.glass_peek_line() == want, "carry: Mira as last approval still shows the latest unnamed one")
+	first.history.pop_back()
+	# A shift with no approvals ends the carry-over (no reaching back two shifts).
+	for c: Dictionary in first.cases:
+		first.decide(c, "deny")
+	_finish_shift(first)
+	first.start_shift()
+	check(_glass_idle_lines(content, first).has(first.glass_peek_line()), "carry: after a shift with no approvals the first peek is idle")
 	# Without glass.json the Glass falls back to calibration.json glass_peek.
 	var bare := content.duplicate()
 	bare.erase("glass")
@@ -1557,3 +1584,69 @@ func _test_desk_glass_vignette() -> void:
 	check(fits, "every level's longest Glass line fits the Glass panel")
 	desk.queue_free()
 	await process_frame
+
+
+## Idle Glass lines for a sim's current calibration level (calibration glass_peek + glass.json idle), filled.
+func _glass_idle_lines(content: Dictionary, sim: ShiftSim) -> Array:
+	var out: Array = []
+	for lv: Dictionary in content["calibration"]["levels"]:
+		if lv["id"] == sim.calibration_id() and String(lv.get("glass_peek", "")) != "":
+			out.append(String(lv["glass_peek"]).replace("{glass}", sim.glass_noun()))
+	for line: Variant in content["glass"]["levels"].get(sim.calibration_id(), {}).get("idle", []):
+		out.append(String(line).replace("{glass}", sim.glass_noun()))
+	return out
+
+
+## Choose the first directive option and end the shift.
+func _finish_shift(sim: ShiftSim) -> void:
+	sim.choose_directive(String(Content.directive_by_id(sim.content, String(sim.shift["directive"]))["options"][0]["id"]))
+	sim.end_shift()
+
+
+## Friction slice 4 (b): the status bar shows only the shift (no '%', no bare Heartbeat/Ambience word), on
+## every shift; the sky in the Glass panel still reads clearly grey by planet 70 and clear at 0.
+func _test_desk_status_bar() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 5)
+	var pulse_words := {}
+	for lv: Dictionary in content["calibration"]["levels"]:
+		pulse_words[String(lv["labels"]["pulse"])] = true
+	for d in SLICE_DAYS:
+		desk.sim.start_shift()
+		desk._update_status()
+		var st := String(desk._status.text)
+		check(not st.contains("%"), "status bar day %d has no '%%': %s" % [desk.sim.day, st])
+		check(st.contains(str(desk.sim.day)), "status bar day %d still shows the shift" % desk.sim.day)
+		for w: String in pulse_words:
+			check(not st.contains(w), "status bar day %d has no bare '%s'" % [desk.sim.day, w])
+		_finish_shift(desk.sim)
+	var clear: Color = Color("#bfe3f0")
+	var smog_c: Color = desk.C_SMOG
+	desk.sim.scores["planet"] = 0
+	desk._refresh_glass("")
+	check(desk._glass_view.color.is_equal_approx(clear), "sky is clear at planet 0")
+	desk.sim.scores["planet"] = 70
+	desk._refresh_glass("")
+	var c: Color = desk._glass_view.color
+	var d_smog := Vector3(c.r - smog_c.r, c.g - smog_c.g, c.b - smog_c.b).length()
+	var d_clear := Vector3(c.r - clear.r, c.g - clear.g, c.b - clear.b).length()
+	check(d_smog * 2.0 < d_clear, "sky at planet 70 reads clearly grey (%.2f to smog vs %.2f to clear)" % [d_smog, d_clear])
+	check(c.get_luminance() < clear.get_luminance() - 0.25, "sky at planet 70 is clearly darker than a clear sky")
+	desk.queue_free()
+	await process_frame
+
+
+## Friction slice 4 (c)+(d): the narrative rewrites and the renamed generated citizen are in the data.
+func _test_friction_slice4_text() -> void:
+	var truth := {}
+	for lv: Dictionary in content["calibration"]["levels"]:
+		if lv["id"] == "truth":
+			truth = lv
+	check(String(truth.get("glass_peek", "")) == "Beyond the dome: grey sky, grey rivers. Something small is still moving.", "truth glass_peek rewritten")
+	check(String(content["endings"]["recap"]["named_fate"]["gone"]) == "{name} spent every year she had at your desk. The {glass} still shows her bench.", "named_fate.gone rewritten")
+	check(String(content["glass"]["levels"]["retired"]["approved"]["youth_cream"]) == "{name} looks younger. {name}'s hands do not.", "retired youth_cream rewritten")
+	var names: Array = content["citizens"]["first_names"]
+	check(not names.has("Eva") and names.find("Elin") == 8, "first name 'Eva' renamed 'Elin' at the same index")

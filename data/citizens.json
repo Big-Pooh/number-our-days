@@ -1,6 +1,6 @@
 {
   "_doc": "Name parts and districts for generated citizens. Named citizens recur across shifts. years_left is hidden lifespan.",
-  "first_names": ["Ana", "Ilie", "Mara", "Tomas", "Lena", "Petru", "Sofi", "Radu", "Eva", "Nico", "Ioana", "Dan", "Alma", "Vlad", "Rita", "Cezar"],
+  "first_names": ["Ana", "Ilie", "Mara", "Tomas", "Lena", "Petru", "Sofi", "Radu", "Elin", "Nico", "Ioana", "Dan", "Alma", "Vlad", "Rita", "Cezar"],
   "last_names": ["Vale", "Morrow", "Quill", "Stan", "Doru", "Bright", "Calder", "Ilin", "Sorrel", "Pike"],
   "districts": [1, 2, 3, 4, 5, 6, 7],
   "named": [

@@ -741,5 +741,5 @@ func _show_ending() -> void:
 
 
 func _update_status() -> void:
-	var lab := sim.labels()
-	_status.text = "Shift %d   -   Sky clarity %d%%   -   %s" % [sim.day, int(100 - sim.smog() * 100), lab["pulse"]]
+	# Just the shift: the sky in the Glass panel shows the planet, the heartbeat is heard on the price.
+	_status.text = "Shift %d" % sim.day

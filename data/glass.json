@@ -27,7 +27,7 @@
         "garden_view": "{name} moves into a garden view. From the balcony, the Garden queue looks very long.",
         "joy_infusion": "{name} laughs and laughs, and cannot remember why.",
         "festival_pass": "{name} cheers at the festival. A Garden tram slides past behind the stage.",
-        "youth_cream": "{name} looks younger. Their hands do not.",
+        "youth_cream": "{name} looks younger. {name}'s hands do not.",
         "private_pod": "{name}'s pod drifts toward the Garden gates and slows, as if it knows the way."
       }
     },

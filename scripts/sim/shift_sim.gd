@@ -152,14 +152,16 @@ func price_text(req: Dictionary) -> String:
 
 
 ## What the Glass shows when the clerk peeks (data/glass.json). The latest unnamed citizen approved this
-## shift: their request's outcome at this calibration level. Otherwise an idle line, (day - 1) % count of
+## shift or the previous one: their request's outcome at TODAY's calibration level. Otherwise an idle line, (day - 1) % count of
 ## [calibration.json glass_peek] + glass.json idle. No rng (peeking never changes the deal).
 func glass_peek_line() -> String:
 	var vg: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {})
 	var outcomes: Dictionary = vg.get("approved", {})
+	# Today's latest unnamed approval, else yesterday's (so the first peek of a shift shows what last
+	# shift's stamp did, worded at TODAY's calibration level); older shifts never carry over.
 	for i in range(history.size() - 1, -1, -1):
 		var h: Dictionary = history[i]
-		if int(h["day"]) != day:
+		if int(h["day"]) < day - 1:
 			break
 		if h["verdict"] == "approve" and not bool(h.get("named", false)) and outcomes.has(String(h.get("request", ""))):
 			return String(outcomes[h["request"]]).replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
