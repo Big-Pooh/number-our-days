@@ -1517,9 +1517,9 @@ func _test_glass_vignettes() -> void:
 	var want := String(content["glass"]["levels"][first.calibration_id()]["approved"][y_unnamed["request"]["id"]]).replace("{name}", String(y_unnamed["name"])).replace("{glass}", first.glass_noun())
 	check(first.glass_peek_line() == want, "carry: yesterday's latest unnamed approval shows on the first peek")
 	# Mira as the very last approval of a shift: the latest UNNAMED one still shows.
-	var mira := {"day": first.day, "verdict": "approve", "named": true, "request": String(y_unnamed["request"]["id"]), "name": "Mira"}
+	var mira := {"day": first.day - 1, "verdict": "approve", "named": true, "request": String(y_unnamed["request"]["id"]), "name": "Mira"}
 	first.history.append(mira)
-	check(first.glass_peek_line() == want, "carry: Mira as last approval still shows the latest unnamed one")
+	check(first.glass_peek_line() == want, "carry: Mira as yesterday's last approval still shows the latest unnamed one")
 	first.history.pop_back()
 	# A shift with no approvals ends the carry-over (no reaching back two shifts).
 	for c: Dictionary in first.cases:
@@ -1574,9 +1574,10 @@ func _test_desk_glass_vignette() -> void:
 	for id: String in content["glass"]["levels"]:
 		var longest := ""
 		for line: Variant in content["glass"]["levels"][id]["approved"].values() + content["glass"]["levels"][id]["idle"]:
-			if String(line).length() > longest.length():
-				longest = String(line)
-		desk._refresh_glass(longest.replace("{name}", longest_name))
+			var filled := String(line).replace("{name}", longest_name)
+			if filled.length() > longest.length():
+				longest = filled
+		desk._refresh_glass(longest)
 		await process_frame
 		var lbl: Label = desk._glass_text
 		var h: float = lbl.get_line_count() * lbl.get_line_height()
@@ -1611,9 +1612,11 @@ func _test_desk_status_bar() -> void:
 	root.add_child(desk)
 	await process_frame
 	desk.sim = ShiftSim.new(Content.load_all(), 5)
-	var pulse_words := {}
+	# The old bare pulse words; the label is gone from data, so no recalibration row crosses out a word
+	# the desk never shows.
+	var pulse_words := {"Heartbeat": true, "Ambience": true}
 	for lv: Dictionary in content["calibration"]["levels"]:
-		pulse_words[String(lv["labels"]["pulse"])] = true
+		check(not lv["labels"].has("pulse"), "calibration level %s has no unused 'pulse' label" % lv["id"])
 	for d in SLICE_DAYS:
 		desk.sim.start_shift()
 		desk._update_status()
