@@ -1,5 +1,5 @@
 {
-  "_doc": "One entry per shift (day). rules are DENY rules: a case matching any active rule should be denied, otherwise approved. calibration names the label layer stripped at the start of the shift. directive refers to directives.json. Optional per shift: welcome (replaces intro_line on the shift intro card), hints (one line per file, by position; missing or empty = no hint). title_screen: text on the start screen. calibration_notice: shown above the crossed-out labels on the intro card of a shift whose calibration level changes. scoring: compliance per verdict (right, wrong_approval, wrong_denial; a wrong approval costs more than a right verdict earns) and planet_full_smog (the planet score at which the Glass and the sky read fully grey).",
+  "_doc": "One entry per shift (day). rules are DENY rules: a case matching any active rule should be denied, otherwise approved. calibration names the label layer stripped at the start of the shift. directive refers to directives.json. Optional per shift: welcome (replaces intro_line on the shift intro card), hints (one line per file, by position; missing or empty = no hint; only shift 1 and the first heartbeat shift have hints). title_screen: text on the start screen. calibration_notice: shown above the crossed-out labels on the intro card of a shift whose calibration level changes. scoring: compliance per verdict (right, wrong_approval, wrong_denial; a wrong approval costs more than a right verdict earns) and planet_full_smog (the planet score at which the Glass and the sky read fully grey).",
   "title_screen": {"name": "Number Our Days", "begin": "Begin", "quit": "Quit"},
   "intro_line": "Every approval makes paradise brighter.",
   "hint_label": "Tip",
@@ -37,7 +37,9 @@
       {"id": "r_district7", "text": "District 7 is under renovation. Deny all its requests.", "field": "district", "op": "==", "value": 7},
       {"id": "r_big_spender", "text": "Deny any request above 80 Comfort Credits.", "field": "credits", "op": ">", "value": 80}
     ]},
-    {"day": 5, "cases": 8, "calibration": "years", "directive": "d_glass_audit", "rules": [
+    {"day": 5, "cases": 8, "calibration": "years", "directive": "d_glass_audit",
+      "hints": ["Hold your cursor over the price. Listen."],
+      "rules": [
       {"id": "r_wellness_low", "text": "Deny requests from citizens with Wellness below 40.", "field": "wellness", "op": "<", "value": 40},
       {"id": "r_age_young", "text": "Citizens under 25 may not purchase Gold items.", "field": "age_gold", "op": "==", "value": 1}
     ]},

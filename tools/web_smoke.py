@@ -145,7 +145,7 @@ def _heartbeat_check(page, logs: list, problems: list, out_dir: str) -> str:
     start = len(logs)
     hit = None
     # One move per frame or so: Godot merges motion events that arrive within one frame. The price
-    # is left-aligned ("Price: 3.0 Years"), so the left 400 px of the card are enough.
+    # is left-aligned ("Price: 3.0 Years (55 Comfort Credits)"), so the left 400 px of the card are enough.
     for y in range(sy + 8, sy + sh, 10):
         for x in range(sx + 8, sx + min(sw, 400), 32):
             page.mouse.move(box["x"] + x * kx, box["y"] + y * ky)

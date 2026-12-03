@@ -597,11 +597,8 @@ func _show_case() -> void:
 		_show_directive()
 		return
 	var c: Dictionary = sim.cases[case_index]
-	var lab := sim.labels()
 	var req: Dictionary = c["request"]
-	var price := "%d %s" % [int(req["credits"]), lab["currency"]]
-	if lab["currency"] != "Comfort Credits":
-		price = "%.1f %s" % [float(req["years_cost"]), lab["currency"]]
+	var price := sim.price_text(req)
 	if sim.heartbeat_active():
 		price = "[url=price]%s[/url]" % price
 	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
@@ -656,13 +653,7 @@ func _stamp(verdict: String) -> void:
 
 func _peek() -> void:
 	if sim.peek_glass():
-		var lines := {
-			"none": "Pastel towers. Fountains. Everyone is smiling.",
-			"retired": "A queue outside the Retirement Garden. Nobody comes back out.",
-			"years": "Above every head, a faint number counting down.",
-			"truth": "Beyond the dome: grey sky, rivers of rubbish, one small robot still sweeping.",
-		}
-		_refresh_glass(lines.get(sim.calibration_id(), ""))
+		_refresh_glass(sim.glass_peek_line())
 		_glass_btn.disabled = true
 		_update_status()
 
