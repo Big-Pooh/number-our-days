@@ -47,6 +47,8 @@ func _run() -> void:
 	await _test_desk_friction()
 	_test_friction_slice2()
 	await _test_heartbeat_restart()
+	_test_ending_recap()
+	await _test_desk_ending_recap()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -1261,3 +1263,123 @@ func _test_heartbeat_restart() -> void:
 	check(code == 0 and text.contains("HEARTBEAT_STDERR_DONE"), "heartbeat child process ran (exit %d)" % code)
 	var errs := RegEx.create_from_string("(?m)^(ERROR|SCRIPT ERROR)")
 	check(errs.search(text) == null, "heartbeat: cutting a beat short prints no engine ERROR")
+
+
+# ---------- ending recap (friction fixes slice 3, 2026-12-03) ----------
+
+func _all(choice: String) -> Array:
+	var a := []
+	for i in SLICE_DAYS:
+		a.append(choice)
+	return a
+
+
+func _test_ending_recap() -> void:
+	var rc: Dictionary = content["endings"].get("recap", {})
+	check(not rc.is_empty() and String(rc.get("files", "")) != "" and String(rc.get("directives", "")) != "", "data/endings.json has a recap block with files and directives lines")
+	var fate: Dictionary = rc.get("named_fate", {})
+	check((fate.get("by_wear", []) as Array).size() >= 2 and String(fate.get("gone", "")) != "", "recap.named_fate has >= 2 wear lines and a gone line")
+	# Counts: files over the whole run, directives refused of answered.
+	var s := play(5, "rules", _all("refuse"), false)
+	var lines := s.recap()
+	check(lines.size() == 2 + (content["citizens"]["named"] as Array).size(), "recap: files line, directives line, one line per named citizen")
+	var approved := 0
+	for h: Dictionary in s.history:
+		if h["verdict"] == "approve":
+			approved += 1
+	check(lines[0] == String(rc["files"]).replace("{approved}", str(approved)).replace("{denied}", str(s.history.size() - approved)), "recap files line counts approvals and denials over all 7 shifts")
+	check(s.directive_log.size() == SLICE_DAYS, "every answered directive is logged (7)")
+	check(lines[1] == String(rc["directives"]).replace("{refused}", str(SLICE_DAYS)).replace("{total}", str(SLICE_DAYS)), "refusing every directive reads %d of %d defied" % [SLICE_DAYS, SLICE_DAYS])
+	var c := play(5, "rules", _all("comply"), false)
+	check(c.recap()[1] == String(rc["directives"]).replace("{refused}", "0").replace("{total}", str(SLICE_DAYS)), "complying with every directive reads 0 refused")
+	var f := play(5, "rules", _all("fudge"), false)
+	var vents := _all("comply")
+	vents[SLICE_DAYS - 1] = "fudge"  # d_final's fudge opens the vents: the biggest defiance of all
+	check(play(5, "rules", vents, false).recap()[1] == String(rc["directives"]).replace("{refused}", "1").replace("{total}", str(SLICE_DAYS)), "opening the vents on the last day counts as defying the Board")
+	var fudged := 0
+	for i in SLICE_DAYS:
+		var d: Dictionary = Content.directive_by_id(content, String(Content.shift_for_day(content, i + 1)["directive"]))
+		for o: Dictionary in d["options"]:
+			if o["id"] == "fudge" and int(o.get("deltas", {}).get("compliance", 0)) < 0:
+				fudged += 1
+	check(f.recap()[1] == String(rc["directives"]).replace("{refused}", str(fudged)).replace("{total}", str(SLICE_DAYS)), "only fudges that cost compliance count as defying (%d)" % fudged)
+	var plural_ok := true
+	for sim: ShiftSim in [s, c, f]:
+		for line: String in sim.recap():
+			plural_ok = plural_ok and not line.contains(" 1 times") and not line.contains(" 1 files")
+	check(plural_ok, "recap never reads '1 times' or '1 files'")
+	check((content["citizens"]["named"] as Array).size() == 1, "recap.named_fate lines are written for one named citizen (Mira); a second needs its own lines")
+	# Mira's fate: untouched -> first line; all years spent -> gone; bands never go back as wear grows.
+	var fresh := ShiftSim.new(content, 3)
+	fresh.start_shift()
+	var mira := "mira"
+	var by_wear: Array = fate["by_wear"]
+	check(fresh.named_fate_line(mira) == String(by_wear[0]).replace("{name}", "Mira Calder").replace("{glass}", fresh.glass_noun()), "an untouched Mira gets the first fate line")
+	var start := float(fresh.named_years[mira])
+	var last_i := -1
+	var monotonic := true
+	for k in 21:
+		fresh.named_years[mira] = start * (1.0 - k / 20.0)
+		var line := fresh.named_fate_line(mira)
+		var i := by_wear.size() if k == 20 else -1
+		for j in by_wear.size():
+			if line == String(by_wear[j]).replace("{name}", "Mira Calder").replace("{glass}", fresh.glass_noun()):
+				i = j
+		monotonic = monotonic and i >= last_i and i >= 0
+		last_i = i
+	check(monotonic, "Mira's fate line only gets darker as her years are spent")
+	fresh.named_years[mira] = start - 0.5
+	check(fresh.named_fate_line(mira) != String(by_wear[0]).replace("{name}", "Mira Calder").replace("{glass}", fresh.glass_noun()), "half a year spent: Mira no longer 'kept her years'")
+	fresh.named_years[mira] = 0.0
+	check(fresh.named_fate_line(mira) == String(fate["gone"]).replace("{name}", "Mira Calder").replace("{glass}", fresh.glass_noun()), "Mira with no years left gets the gone line")
+	var aa := play(5, "approve_all", _all("comply"), false)
+	var untouched := String(by_wear[0]).replace("{name}", "Mira Calder").replace("{glass}", aa.glass_noun())
+	check(float(aa.named_years[mira]) < start and aa.named_fate_line(mira) != untouched, "approving every Mira file moves her off the untouched fate line")
+	var no_braces := true
+	for sim: ShiftSim in [s, c, f, aa, fresh]:
+		for line: String in sim.recap():
+			no_braces = no_braces and line != "" and not line.contains("{") and not line.contains("}")
+	check(no_braces, "recap lines are non-empty with every {placeholder} filled")
+	check(play(5, "kind", _all("fudge"), true).recap() == play(5, "kind", _all("fudge"), true).recap(), "recap is deterministic for a seed")
+	# Missing recap block: no lines, no crash.
+	var bare := content.duplicate(true)
+	bare["endings"].erase("recap")
+	var b := ShiftSim.new(bare, 5)
+	b.start_shift()
+	check(b.recap().is_empty() and b.named_fate_line(mira) == "", "no recap block in data -> no recap lines")
+
+
+func _test_desk_ending_recap() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()  # close the start screen so keys reach the card
+	var rc: Dictionary = content["endings"]["recap"]
+	var fits := true
+	var shows := true
+	# Every ending, with the longest fate line (gone) and big counts: the card must not scroll.
+	for e: Dictionary in content["endings"]["endings"]:
+		for gone in [false, true]:
+			var sim := play(9, "approve_all", _all("refuse"), true)
+			sim.flags = {}
+			for cond: Dictionary in e["conditions"]:
+				if cond.has("flag"):
+					sim.flags[cond["flag"]] = true
+				else:
+					sim.scores[cond["score"]] = int(cond["value"]) + (1 if String(cond["op"]).begins_with(">") else -1)
+			if gone:
+				sim.named_years["mira"] = 0.0
+			desk.sim = sim
+			desk._show_ending()
+			await process_frame
+			var txt := String(desk._overlay_text.text)
+			shows = shows and _check_soft(sim.ending()["id"] == e["id"] and txt.contains(String(e["title"])) and txt.contains(String(rc["title"])), "ending %s shows its title and the recap title" % e["id"])
+			for line: String in sim.recap():
+				shows = shows and _check_soft(txt.contains(line), "ending %s shows recap line: %s" % [e["id"], line])
+			fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "ending %s (gone=%s) fits without scrolling" % [e["id"], gone])
+	check(shows, "every ending card shows its text and the 'your choices' recap")
+	check(fits, "every ending card with its recap fits the overlay without scrolling (1280x720)")
+	check(desk.handle_key(KEY_ENTER) and int(desk.sim.day) == 1 and desk.sim.directive_log.is_empty(), "Start over clears the directive log")
+	desk.queue_free()
+	await process_frame

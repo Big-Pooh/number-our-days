@@ -9,6 +9,8 @@ const C_GOOD := Color("#5c9e7a")
 const C_SMOG := Color("#6f6a5e")
 const C_CITATION := Color("#b8323f")
 const C_DENY := C_CITATION
+const C_RECAP := Color("#5a5866")  ## muted ink for the ending recap
+const RECAP_FONT := 16
 
 ## Layout: one outer margin (also the overlay card's padding), one gap between blocks, one
 ## inner padding for panels. Change these, not individual containers.
@@ -725,7 +727,13 @@ func _show_summary() -> void:
 
 func _show_ending() -> void:
 	var e := sim.ending()
-	_overlay_text.text = "[center][b]%s[/b]\n\n%s[/center]" % [e["title"], e["text"]]
+	var txt := "[center][b]%s[/b]\n\n%s[/center]" % [e["title"], e["text"]]
+	# "Your choices": what the clerk did, so the ending reads as a consequence (data/endings.json recap).
+	var lines := sim.recap()
+	if not lines.is_empty():
+		var title := String(sim.content["endings"].get("recap", {}).get("title", ""))
+		txt += "\n[center][color=#%s][font_size=%d]%s%s[/font_size][/color][/center]" % [C_RECAP.to_html(false), RECAP_FONT, ("[b]%s[/b]\n" % title) if title != "" else "", "\n".join(lines)]
+	_overlay_text.text = txt
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Start over  (Enter)", func():
 		sim = Game.new_run()

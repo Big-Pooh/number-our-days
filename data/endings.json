@@ -1,5 +1,19 @@
 {
-  "_doc": "Endings are checked in order; the first whose conditions all hold wins. The last ending must have no conditions (fallback). in_slice=false endings are planned but not yet required to be reachable. Conditions: {score, op, value} or {flag}.",
+  "_doc": "Endings are checked in order; the first whose conditions all hold wins. The last ending must have no conditions (fallback). in_slice=false endings are planned but not yet required to be reachable. Conditions: {score, op, value} or {flag}. recap: the 'your choices' lines under every ending: files ({approved}, {denied} over the whole run), directives ({refused} = options that cost compliance, i.e. every refuse and opening the vents, of {total} answered), named_fate per named citizen (shared lines, written for Mira; a second named citizen needs its own): gone once all her years are spent, by_wear[0] only while untouched, else the other by_wear lines banded by how worn she is; {name}, {glass} filled in.",
+  "recap": {
+    "title": "Your record",
+    "files": "Files approved: {approved}. Files denied: {denied}.",
+    "directives": "Board directives defied: {refused} of {total}.",
+    "named_fate": {
+      "by_wear": [
+        "{name} kept her years. She still waves at the {glass} some mornings, for no reason she can name.",
+        "{name} spent a few of her years at your desk. There is grey in her hair, and a bench she likes in the sun.",
+        "{name} spent most of her years at your desk. She is old before her time. She is still smiling, mostly.",
+        "{name} spent nearly every year she had at your desk. Her garden is very quiet."
+      ],
+      "gone": "{name} spent every year she had at your desk. Her garden is empty now. The {glass} shows it anyway."
+    }
+  },
   "endings": [
     {"id": "caretaker", "title": "Caretaker", "in_slice": true,
      "text": "The vents open. The robot rolls into the dome with a seedling in its tray. The surface begins, very slowly, to breathe. You do not live to see it.",
