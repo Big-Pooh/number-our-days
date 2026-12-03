@@ -42,6 +42,7 @@ func _run() -> void:
 	_test_heartbeat_sim()
 	await _test_desk_heartbeat()
 	_test_web_export_config()
+	_test_smoke_trace()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -1049,3 +1050,25 @@ func _test_web_export_config() -> void:
 	check(script.contains("did not give a Godot version"), "web: a broken GODOT binary FAILS instead of skipping")
 	var ignore := FileAccess.get_file_as_string("res://.gitignore")
 	check(ignore.contains("build/"), "web: build/ is git-ignored")
+
+
+## Debug web builds print "[smoke] ..." lines that tools/web_smoke.py parses; the two must agree,
+## and everywhere else (these headless tests, release builds) the trace stays silent.
+func _test_smoke_trace() -> void:
+	check(not SmokeTrace.enabled(), "smoke trace: off outside debug web builds")
+	check(SmokeTrace.say("shift 1 calibration none heartbeat false") == "", "smoke trace: say() prints nothing here")
+	var py := FileAccess.get_file_as_string("res://tools/web_smoke.py")
+	check(py.contains('SMOKE = "%s"' % SmokeTrace.PREFIX), "smoke trace: web_smoke.py uses SmokeTrace.PREFIX")
+	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	var hb_src := FileAccess.get_file_as_string("res://scripts/ui/heartbeat.gd")
+	# Each event: the GDScript format string, and the words the Python regex expects.
+	var events: Array[PackedStringArray] = [
+		PackedStringArray([desk_src, "shift %d calibration %s heartbeat %s", "shift (\\d+) calibration (\\w+) heartbeat (true|false)"]),
+		PackedStringArray([desk_src, "file %d/%d slot %d %d %d %d viewport %d %d", "file (\\d+)/(\\d+) slot (-?\\d+) (-?\\d+) (\\d+) (\\d+) viewport (\\d+) (\\d+)"]),
+		PackedStringArray([desk_src, "price bpm %d beats %d via %s", "price bpm (\\d+) beats (\\d+) via (hover|click)"]),
+		PackedStringArray([hb_src, "heartbeat done pushed %d of %d frames", "heartbeat done pushed (\\d+) of (\\d+) frames"]),
+	]
+	for e in events:
+		check(e[0].contains(e[1]), "smoke trace: game prints '%s'" % e[1])
+		check(py.contains(e[2]), "smoke trace: web_smoke.py parses '%s'" % e[2])
+	check(desk_src.contains('meta_clicked.connect(_inspect_price.bind("click"))'), "smoke trace: a click is traced as a click")

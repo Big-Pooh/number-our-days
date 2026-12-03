@@ -226,7 +226,7 @@ func _build_file_slot() -> void:
 	_file_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# From calibration "years" the price is a link: hovering or clicking it plays a heartbeat.
 	_file_text.meta_hover_started.connect(_inspect_price)
-	_file_text.meta_clicked.connect(_inspect_price)
+	_file_text.meta_clicked.connect(_inspect_price.bind("click"))
 	var hb: Dictionary = Content.load_all()["calibration"].get("heartbeat", {})
 	_heartbeat = Heartbeat.new(float(hb.get("volume_db", -4.0)))
 	add_child(_heartbeat)
@@ -581,6 +581,7 @@ func _show_intro() -> void:
 	_set_desk_enabled(false)
 	_citation.visible = false
 	_update_status()
+	SmokeTrace.say("shift %d calibration %s heartbeat %s" % [sim.day, sim.calibration_id(), sim.heartbeat_active()])
 
 
 func _begin_cases() -> void:
@@ -615,15 +616,23 @@ func _show_case() -> void:
 		_file_portrait.set_wear(sim.named_wear(String(c["citizen"])))
 	_slide_in_card(SLIDE_DELAY if _file_ghost.visible else 0.0)
 	_set_desk_enabled(true)
+	if SmokeTrace.enabled():  # where the card will settle, in canvas pixels (the slot does not move)
+		var r := _file_slot.get_global_rect()
+		SmokeTrace.say("file %d/%d slot %d %d %d %d viewport %d %d" % [case_index + 1, sim.cases.size(),
+			r.position.x, r.position.y, r.size.x, r.size.y,
+			get_viewport_rect().size.x, get_viewport_rect().size.y])
 
 
 ## Hover or click on the file's price (a [url=price] link from calibration "years" on).
-func _inspect_price(meta: Variant) -> bool:
+func _inspect_price(meta: Variant, how := "hover") -> bool:
 	if String(meta) != "price" or case_index >= sim.cases.size() or not sim.heartbeat_active():
 		return false
 	var req: Dictionary = sim.cases[case_index]["request"]
 	var beats := int(sim.content["calibration"]["heartbeat"].get("beats", 3))
-	return _heartbeat.play(sim.heartbeat_bpm(float(req["years_cost"])), beats)
+	var started := _heartbeat.play(sim.heartbeat_bpm(float(req["years_cost"])), beats)
+	if started:
+		SmokeTrace.say("price bpm %d beats %d via %s" % [roundi(_heartbeat.last_bpm), beats, how])
+	return started
 
 
 func _stamp(verdict: String) -> void:
