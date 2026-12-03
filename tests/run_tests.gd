@@ -49,6 +49,7 @@ func _run() -> void:
 	await _test_heartbeat_restart()
 	_test_ending_recap()
 	await _test_desk_ending_recap()
+	_test_test_sh_error_grep()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -1383,3 +1384,46 @@ func _test_desk_ending_recap() -> void:
 	check(desk.handle_key(KEY_ENTER) and int(desk.sim.day) == 1 and desk.sim.directive_log.is_empty(), "Start over clears the directive log")
 	desk.queue_free()
 	await process_frame
+
+
+# ---------- tools/test.sh fails on engine ERROR lines (tooling item, 2026-12-03) ----------
+
+const FAKE_MARKER := "FAKE_GODOT_RAN"
+
+# Runs tools/test.sh against a fake GODOT that prints `body` (printf %b escapes; must not contain a
+# single quote) and exits 0. Returns {code, out}; code -1 if the fake could not be written.
+# No `timeout` wrapper: stock macOS lacks it, and the fake only prints and exits.
+func _run_test_sh_with_fake(dir: String, name: String, body: String) -> Dictionary:
+	assert(not body.contains("'"), "fake body must not contain a single quote")
+	var fake := dir.path_join(name)
+	var f := FileAccess.open(fake, FileAccess.WRITE)
+	if f == null:
+		return {"code": -1, "out": ""}
+	f.store_string("#!/bin/sh\nprintf '%b' '" + FAKE_MARKER + "\\n" + body + "'\nexit 0\n")
+	f.close()
+	OS.execute("chmod", ["+x", fake])
+	var test_sh := ProjectSettings.globalize_path("res://tools/test.sh")
+	var out := []
+	var code := OS.execute("env", ["GODOT=" + fake, "bash", test_sh], out, true)
+	DirAccess.remove_absolute(fake)
+	return {"code": code, "out": "\n".join(out)}
+
+
+func _test_test_sh_error_grep() -> void:
+	var text := FileAccess.get_file_as_string("res://tools/test.sh")
+	check(text.contains("^ERROR:"), "test.sh: failure grep includes engine ^ERROR: lines")
+	check(text.contains("SCRIPT ERROR") and text.contains("Parse Error"), "test.sh: still fails on SCRIPT ERROR and Parse Error")
+	var dir := OS.get_user_data_dir().path_join("test_sh_fakes")
+	DirAccess.make_dir_recursive_absolute(dir)
+	# Exact exit codes plus the marker, so a missing tool (127) can never pass as "failed on purpose".
+	var r := _run_test_sh_with_fake(dir, "clean.sh", "1 passed, 0 failed\\n")
+	check(r.code == 0 and String(r.out).contains("1 passed, 0 failed"), "test.sh: a clean suite passes (exit %d)" % r.code)
+	r = _run_test_sh_with_fake(dir, "engine_error.sh", "Godot Engine v4.7.2\\nERROR: injected engine error\\n   at: somewhere\\n1 passed, 0 failed\\n")
+	check(r.code == 1 and String(r.out).contains(FAKE_MARKER) and String(r.out).contains("injected engine error"),
+		"test.sh: an engine ERROR: line fails the run even when every check passed (exit %d)" % r.code)
+	r = _run_test_sh_with_fake(dir, "script_error.sh", "SCRIPT ERROR: injected\\n1 passed, 0 failed\\n")
+	check(r.code == 1 and String(r.out).contains(FAKE_MARKER), "test.sh: SCRIPT ERROR still fails the run (exit %d)" % r.code)
+	r = _run_test_sh_with_fake(dir, "mid_word.sh", "Godot Engine v4.7.2\\nFAIL: not an ERROR: at line start\\n1 passed, 0 failed\\n")
+	check(r.code == 0, "test.sh: ERROR: only counts at the start of a line (exit %d)" % r.code)
+	DirAccess.remove_absolute(dir)
+	check(not DirAccess.dir_exists_absolute(dir), "test.sh self-test leaves no fake files behind")
