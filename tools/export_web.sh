@@ -40,7 +40,7 @@ fi
 for f in index.html index.js index.wasm index.pck index.audio.worklet.js; do
 	if [ ! -s "build/web/$f" ]; then echo "FAILED: build/web/$f missing or empty"; exit 1; fi
 done
-for d in calibration citizens directives endings requests shifts; do
+for d in calibration citizens directives endings glass requests shifts; do
 	if ! echo "$log" | grep -q "res://data/$d.json"; then echo "FAILED: data/$d.json not packed"; exit 1; fi
 done
 echo "WEB EXPORT OK: build/web ($(du -sh build/web | cut -f1))"

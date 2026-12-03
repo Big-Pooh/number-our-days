@@ -46,6 +46,8 @@ func _run() -> void:
 	_test_friction_fixes()
 	await _test_desk_friction()
 	_test_friction_slice2()
+	_test_glass_vignettes()
+	await _test_desk_glass_vignette()
 	await _test_heartbeat_restart()
 	_test_ending_recap()
 	await _test_desk_ending_recap()
@@ -1427,3 +1429,131 @@ func _test_test_sh_error_grep() -> void:
 	check(r.code == 0, "test.sh: ERROR: only counts at the start of a line (exit %d)" % r.code)
 	DirAccess.remove_absolute(dir)
 	check(not DirAccess.dir_exists_absolute(dir), "test.sh self-test leaves no fake files behind")
+
+
+## Glass vignettes (data/glass.json, 2026-12-03): >= 3 idle lines and an outcome for every request at every
+## level; peeking after approving an unnamed file shows that file's outcome; no rng; fallback without data.
+func _test_glass_vignettes() -> void:
+	var levels: Dictionary = content["glass"].get("levels", {})
+	var twist := RegEx.create_from_string("\\b(dead|die[sd]?|comes? back|never return|returns?|empty)\\b")
+	for lv: Dictionary in content["calibration"]["levels"]:
+		var id := String(lv["id"])
+		var vg: Dictionary = levels.get(id, {})
+		check(not vg.is_empty(), "glass.json has level %s" % id)
+		var idle: Array = vg.get("idle", [])
+		check(idle.size() + (1 if String(lv.get("glass_peek", "")) != "" else 0) >= 3, "level %s has at least 3 idle Glass lines" % id)
+		var lines: Array = idle.duplicate()
+		for r: Dictionary in content["requests"]["requests"]:
+			var line := String(vg.get("approved", {}).get(r["id"], ""))
+			check(line.contains("{name}"), "level %s has an outcome naming the citizen for %s" % [id, r["id"]])
+			lines.append(line)
+		for line: Variant in lines:
+			check(String(line).strip_edges() != "", "level %s: no empty Glass line" % id)
+			if id == "none" or id == "retired":
+				check(twist.search(String(line).to_lower()) == null, "level %s line does not state the twist: %s" % [id, line])
+	for id: String in levels:
+		var known := false
+		for lv: Dictionary in content["calibration"]["levels"]:
+			known = known or lv["id"] == id
+		check(known, "glass.json level %s is a calibration level" % id)
+	# Behaviour, every shift: idle before any approval, the latest unnamed approval's outcome after.
+	var sim := ShiftSim.new(content, 42)
+	var ghost := ShiftSim.new(content, 42)
+	var seen_idle := {}
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		ghost.start_shift()
+		var vg: Dictionary = levels.get(sim.calibration_id(), {})
+		var idle := sim.glass_peek_line()
+		check(idle != "" and not idle.contains("{"), "day %d: idle Glass line is filled" % sim.day)
+		seen_idle[idle] = true
+		var expect := idle
+		var named_only := true
+		for c: Dictionary in sim.cases:
+			sim.decide(c, "approve")
+			ghost.decide(c, "deny")
+			if not c["named"]:
+				named_only = false
+				expect = String(vg["approved"][c["request"]["id"]]).replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
+			check(sim.glass_peek_line() == expect, "day %d: Glass shows the latest unnamed approval (or idle)" % sim.day)
+		check(named_only or sim.glass_peek_line() != idle, "day %d: approving changes what the Glass shows" % sim.day)
+		check(ghost.glass_peek_line() == idle, "day %d: denying everything keeps the idle line" % sim.day)
+		var before := sim.rng.state
+		sim.peek_glass()
+		sim.glass_peek_line()
+		check(sim.rng.state == before, "day %d: peeking uses no rng" % sim.day)
+		sim.choose_directive(String(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"]))
+		ghost.choose_directive(String(Content.directive_by_id(content, String(ghost.shift["directive"]))["options"][0]["id"]))
+		sim.end_shift()
+		ghost.end_shift()
+	check(seen_idle.size() >= 5, "idle Glass lines vary across the week (%d different)" % seen_idle.size())
+	# Approvals from yesterday do not carry over into today's first peek.
+	var carry := ShiftSim.new(content, 7)
+	carry.start_shift()
+	for c: Dictionary in carry.cases:
+		carry.decide(c, "approve")
+	carry.end_shift()
+	carry.start_shift()
+	var carry_idle := carry.glass_peek_line()
+	var levels_lines: Array = levels[carry.calibration_id()]["idle"].duplicate()
+	for lv: Dictionary in content["calibration"]["levels"]:
+		if lv["id"] == carry.calibration_id():
+			levels_lines.push_front(lv["glass_peek"])
+	check(levels_lines.has(carry_idle), "a new shift starts with an idle Glass line, not yesterday's approval")
+	# Without glass.json the Glass falls back to calibration.json glass_peek.
+	var bare := content.duplicate()
+	bare.erase("glass")
+	var fb := ShiftSim.new(bare, 3)
+	fb.start_shift()
+	fb.decide(fb.cases[0], "approve")
+	check(fb.glass_peek_line() == String(content["calibration"]["levels"][0]["glass_peek"]), "no glass.json: the level's glass_peek still shows")
+
+
+## The desk shows the vignette: approve an unnamed file, press G, see that citizen's outcome; the longest
+## outcome at every level, with the longest generated name, fits the Glass panel.
+func _test_desk_glass_vignette() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 11)
+	desk._show_intro()
+	desk._begin_cases()
+	var idx := -1
+	for i in desk.sim.cases.size():
+		if not desk.sim.cases[i]["named"]:
+			idx = i
+			break
+	check(idx >= 0, "desk glass: shift 1 has an unnamed file")
+	while desk.case_index < idx:
+		desk._stamp("deny")
+	var c: Dictionary = desk.sim.cases[idx]
+	desk._stamp("approve")
+	desk.handle_key(KEY_G)
+	await process_frame
+	var want := String(content["glass"]["levels"][desk.sim.calibration_id()]["approved"][c["request"]["id"]]).replace("{name}", String(c["name"]))
+	check(String(desk._glass_text.text) == want, "desk glass: G after approving %s shows their outcome" % c["name"])
+	# Fit: longest line per level, longest name seen over many deals.
+	var longest_name := ""
+	for s in 30:
+		var g := ShiftSim.new(content, 100 + s)
+		for d in SLICE_DAYS:
+			g.start_shift()
+			for cc: Dictionary in g.cases:
+				if String(cc["name"]).length() > longest_name.length():
+					longest_name = String(cc["name"])
+	await process_frame
+	var fits := true
+	for id: String in content["glass"]["levels"]:
+		var longest := ""
+		for line: Variant in content["glass"]["levels"][id]["approved"].values() + content["glass"]["levels"][id]["idle"]:
+			if String(line).length() > longest.length():
+				longest = String(line)
+		desk._refresh_glass(longest.replace("{name}", longest_name))
+		await process_frame
+		var lbl: Label = desk._glass_text
+		var h: float = lbl.get_line_count() * lbl.get_line_height()
+		fits = fits and _check_soft(h <= desk._glass_view.size.y, "glass %s: longest line fits (%.0f <= %.0f)" % [id, h, desk._glass_view.size.y])
+	check(fits, "every level's longest Glass line fits the Glass panel")
+	desk.queue_free()
+	await process_frame
