@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Tooling: a daily web export check (tools/export_web.sh --smoke) builds the browser version headless and plays its first file in headless Chromium; it skips loudly when export templates are missing. Nothing is published.
 - Balance: shift 1 is a shorter tutorial (4 files); wrongly approving a file now costs the Board's favour twice what a right stamp earns; the sky only turns fully grey if you approve nearly everything; the Caretaker ending is reachable without a spotless conscience (conscience -3 or better with the vents open).
 - A pulse under the price: from shift 5, hovering or clicking a file's price plays a soft synthesised heartbeat, faster for dearer requests.
 - The reveal, felt: when the Board recalibrates your desk, the shift card crosses out the old words (Comfort Credits, Ambience, City View, Retired...) and types in the new ones (Years, Heartbeat, The Glass, Dead...). Fixed "Look into the The Glass".

@@ -69,8 +69,16 @@ def main() -> int:
     for name in archive.namelist():
         base = name.rsplit("/", 1)[-1]
         if base in WANTED:
-            with open(os.path.join(target, base), "wb") as out:
-                out.write(archive.read(name))
+            data = archive.read(name)  # zipfile checks the CRC of every member it reads
+            if base.endswith(".zip"):
+                bad = zipfile.ZipFile(io.BytesIO(data)).testzip()
+                if bad is not None:
+                    print("FAILED: %s is corrupt (%s)" % (base, bad))
+                    return 1
+            final = os.path.join(target, base)
+            with open(final + ".part", "wb") as out:
+                out.write(data)
+            os.replace(final + ".part", final)  # never leave a half-written template behind
             print("fetched", base)
             got += 1
     if got != len(WANTED):

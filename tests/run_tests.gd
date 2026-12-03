@@ -1042,6 +1042,10 @@ func _test_web_export_config() -> void:
 	check(test_sh != "" and not test_sh.contains("export_web"), "web: the export is not part of tools/test.sh (daily only)")
 	var script := FileAccess.get_file_as_string("res://tools/export_web.sh")
 	check(script.contains("exit 77") and script.contains("SKIP:"), "web: missing templates SKIP loudly (exit 77)")
-	check(script.contains("timeout "), "web: the export runs under a timeout (never hangs)")
+	check(script.contains("timeout 300 \"$GODOT\" --headless --path . --import"), "web: the import step runs under a timeout")
+	check(script.contains("--export-release") and script.contains("timeout 300 \"$GODOT\" --headless --path . --export-release"),
+		"web: the release export runs under a timeout (never hangs)")
+	check(script.contains("--export-debug"), "web: the smoke check uses a debug export (release hides GDScript errors)")
+	check(script.contains("did not give a Godot version"), "web: a broken GODOT binary FAILS instead of skipping")
 	var ignore := FileAccess.get_file_as_string("res://.gitignore")
 	check(ignore.contains("build/"), "web: build/ is git-ignored")

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Smoke-check a web export in headless Chromium: it boots, shows the title, Enter opens shift 1.
+"""Smoke-check a (debug) web export in headless Chromium: boots, title, Enter opens shift 1, A stamps.
 
-Usage: python3 -I tools/web_smoke.py build/web   (called by tools/export_web.sh --smoke)
+Usage: python3 -I tools/web_smoke.py build/web_debug   (called by tools/export_web.sh --smoke)
+Any console line of type error fails it. Exit 77 = Chromium would not launch (SKIP).
 Serves the folder on localhost only, never publishes. Screenshots go next to the build
 (build/web_smoke_*.png, git-ignored). Exit 0 = OK, 1 = FAILED.
 Cannot judge SOUND: headless Chromium has no ears. It only checks that no audio errors are logged.
@@ -33,11 +34,16 @@ def main() -> int:
     problems: list[str] = []
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(args=[
-                "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
-                "--autoplay-policy=no-user-gesture-required"])
+            try:
+                browser = p.chromium.launch(args=[
+                    "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+                    "--autoplay-policy=no-user-gesture-required"])
+            except Exception as e:  # Playwright present but no Chromium: a skip, not a failure
+                print("SKIP: headless Chromium did not launch: %s" % str(e).splitlines()[0])
+                return 77
             page = browser.new_page(viewport={"width": 1280, "height": 720})
             page.on("console", lambda m: logs.append("%s: %s" % (m.type, m.text)))
+            page.on("console", lambda m: problems.append("console error: %s" % m.text) if m.type == "error" else None)
             page.on("pageerror", lambda e: problems.append("pageerror: %s" % e))
             page.goto(url)
             # Godot's shell removes #status once the engine has started, or shows a notice on failure.
@@ -56,6 +62,14 @@ def main() -> int:
             intro = page.screenshot(path=os.path.join(out_dir, "web_smoke_intro.png"))
             if title == intro:
                 problems.append("screen did not change after Enter (Begin)")
+            page.keyboard.press("Enter")  # Begin shift
+            page.wait_for_timeout(1500)
+            desk = page.screenshot(path=os.path.join(out_dir, "web_smoke_desk.png"))
+            page.keyboard.press("a")  # stamp the first file
+            page.wait_for_timeout(1500)
+            stamped = page.screenshot(path=os.path.join(out_dir, "web_smoke_stamped.png"))
+            if desk == intro or stamped == desk:
+                problems.append("screen did not change after Begin shift / the first stamp")
             ctx = page.evaluate(
                 "() => (typeof AudioContext !== 'undefined') ? 'AudioContext available' : 'no AudioContext'")
             browser.close()
@@ -74,7 +88,7 @@ def _report(logs: list, problems: list, ctx: str, out_dir: str) -> int:
             print("  " + p_)
         print("FAILED: web smoke check")
         return 1
-    print("WEB SMOKE OK: boots, title shows, Enter opens shift 1 (screenshots in %s)" % out_dir)
+    print("WEB SMOKE OK: boots, title shows, Enter opens shift 1, first file stamped (screenshots in %s)" % out_dir)
     return 0
 
 
