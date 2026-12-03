@@ -1289,11 +1289,26 @@ func _test_ending_recap() -> void:
 			approved += 1
 	check(lines[0] == String(rc["files"]).replace("{approved}", str(approved)).replace("{denied}", str(s.history.size() - approved)), "recap files line counts approvals and denials over all 7 shifts")
 	check(s.directive_log.size() == SLICE_DAYS, "every answered directive is logged (7)")
-	check(lines[1] == String(rc["directives"]).replace("{refused}", str(SLICE_DAYS)).replace("{total}", str(SLICE_DAYS)), "refusing every directive reads %d of %d" % [SLICE_DAYS, SLICE_DAYS])
+	check(lines[1] == String(rc["directives"]).replace("{refused}", str(SLICE_DAYS)).replace("{total}", str(SLICE_DAYS)), "refusing every directive reads %d of %d defied" % [SLICE_DAYS, SLICE_DAYS])
 	var c := play(5, "rules", _all("comply"), false)
 	check(c.recap()[1] == String(rc["directives"]).replace("{refused}", "0").replace("{total}", str(SLICE_DAYS)), "complying with every directive reads 0 refused")
 	var f := play(5, "rules", _all("fudge"), false)
-	check(f.recap()[1].contains("0"), "fudging is not counted as refusing")
+	var vents := _all("comply")
+	vents[SLICE_DAYS - 1] = "fudge"  # d_final's fudge opens the vents: the biggest defiance of all
+	check(play(5, "rules", vents, false).recap()[1] == String(rc["directives"]).replace("{refused}", "1").replace("{total}", str(SLICE_DAYS)), "opening the vents on the last day counts as defying the Board")
+	var fudged := 0
+	for i in SLICE_DAYS:
+		var d: Dictionary = Content.directive_by_id(content, String(Content.shift_for_day(content, i + 1)["directive"]))
+		for o: Dictionary in d["options"]:
+			if o["id"] == "fudge" and int(o.get("deltas", {}).get("compliance", 0)) < 0:
+				fudged += 1
+	check(f.recap()[1] == String(rc["directives"]).replace("{refused}", str(fudged)).replace("{total}", str(SLICE_DAYS)), "only fudges that cost compliance count as defying (%d)" % fudged)
+	var plural_ok := true
+	for sim: ShiftSim in [s, c, f]:
+		for line: String in sim.recap():
+			plural_ok = plural_ok and not line.contains(" 1 times") and not line.contains(" 1 files")
+	check(plural_ok, "recap never reads '1 times' or '1 files'")
+	check((content["citizens"]["named"] as Array).size() == 1, "recap.named_fate lines are written for one named citizen (Mira); a second needs its own lines")
 	# Mira's fate: untouched -> first line; all years spent -> gone; bands never go back as wear grows.
 	var fresh := ShiftSim.new(content, 3)
 	fresh.start_shift()
@@ -1313,6 +1328,8 @@ func _test_ending_recap() -> void:
 		monotonic = monotonic and i >= last_i and i >= 0
 		last_i = i
 	check(monotonic, "Mira's fate line only gets darker as her years are spent")
+	fresh.named_years[mira] = start - 0.5
+	check(fresh.named_fate_line(mira) != String(by_wear[0]).replace("{name}", "Mira Calder").replace("{glass}", fresh.glass_noun()), "half a year spent: Mira no longer 'kept her years'")
 	fresh.named_years[mira] = 0.0
 	check(fresh.named_fate_line(mira) == String(fate["gone"]).replace("{name}", "Mira Calder").replace("{glass}", fresh.glass_noun()), "Mira with no years left gets the gone line")
 	var aa := play(5, "approve_all", _all("comply"), false)

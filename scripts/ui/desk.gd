@@ -10,6 +10,7 @@ const C_SMOG := Color("#6f6a5e")
 const C_CITATION := Color("#b8323f")
 const C_DENY := C_CITATION
 const C_RECAP := Color("#5a5866")  ## muted ink for the ending recap
+const RECAP_FONT := 16
 
 ## Layout: one outer margin (also the overlay card's padding), one gap between blocks, one
 ## inner padding for panels. Change these, not individual containers.
@@ -731,7 +732,7 @@ func _show_ending() -> void:
 	var lines := sim.recap()
 	if not lines.is_empty():
 		var title := String(sim.content["endings"].get("recap", {}).get("title", ""))
-		txt += "\n[center][color=#%s][font_size=16]%s%s[/font_size][/color][/center]" % [C_RECAP.to_html(false), ("[b]%s[/b]\n" % title) if title != "" else "", "\n".join(lines)]
+		txt += "\n[center][color=#%s][font_size=%d]%s%s[/font_size][/color][/center]" % [C_RECAP.to_html(false), RECAP_FONT, ("[b]%s[/b]\n" % title) if title != "" else "", "\n".join(lines)]
 	_overlay_text.text = txt
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Start over  (Enter)", func():

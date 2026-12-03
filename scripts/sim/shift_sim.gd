@@ -20,7 +20,7 @@ var shift: Dictionary = {}
 var peeked_this_shift := false
 var directive_done := false
 var history: Array = []  ## one entry per decision, for summaries and tests
-var directive_log: Array = []  ## one {"day", "directive", "option"} per answered directive, for the ending recap
+var directive_log: Array[Dictionary] = []  ## one {"day", "directive", "option"} per answered directive, for the ending recap
 
 
 func _init(p_content: Dictionary = {}, p_seed: int = 1) -> void:
@@ -268,7 +268,7 @@ func choose_directive(option_id: String) -> Dictionary:
 			for f in o.get("flags", []):
 				flags[f] = true
 			directive_done = true
-			directive_log.append({"day": day, "directive": String(d.get("id", "")), "option": option_id})
+			directive_log.append({"day": day, "directive": String(d.get("id", "")), "option": option_id, "defied": int(o.get("deltas", {}).get("compliance", 0)) < 0})
 			return o
 	push_error("ShiftSim: unknown directive option %s" % option_id)
 	return {}
@@ -287,8 +287,8 @@ func ending() -> Dictionary:
 
 
 ## The "your choices" recap under the ending (data/endings.json recap): one line for files approved and
-## denied, one for directives refused (options whose id is recap.refused_option), one per named citizen
-## about her fate. Empty when the recap block is missing.
+## denied, one for directives defied (any option that costs compliance: every "refuse", and opening the
+## vents), one per named citizen about her fate. Empty when the recap block is missing.
 func recap() -> Array[String]:
 	var out: Array[String] = []
 	var rc: Dictionary = content["endings"].get("recap", {})
@@ -304,7 +304,7 @@ func recap() -> Array[String]:
 	out.append(String(rc.get("files", "")).replace("{approved}", str(approved)).replace("{denied}", str(denied)))
 	var refused := 0
 	for dl: Dictionary in directive_log:
-		if dl["option"] == String(rc.get("refused_option", "refuse")):
+		if bool(dl.get("defied", false)):
 			refused += 1
 	out.append(String(rc.get("directives", "")).replace("{refused}", str(refused)).replace("{total}", str(directive_log.size())))
 	for n: Dictionary in content["citizens"]["named"]:
@@ -315,15 +315,19 @@ func recap() -> Array[String]:
 
 
 ## A named citizen's fate for the recap (data/endings.json recap.named_fate): "gone" once all her years
-## are spent, otherwise a line banded by named_wear (first line = untouched). {name}, {glass} filled in.
+## are spent, the first by_wear line only while untouched, otherwise the other lines banded by named_wear.
 func named_fate_line(citizen_id: String) -> String:
 	var fate: Dictionary = content["endings"].get("recap", {}).get("named_fate", {})
 	var lines: Array = fate.get("by_wear", [])
 	var text := ""
-	if float(named_years.get(citizen_id, 1.0)) <= 0.0 and fate.has("gone"):
+	var left := float(named_years.get(citizen_id, 1.0))
+	if left <= 0.0 and fate.has("gone"):
 		text = String(fate["gone"])
+	elif lines.size() == 1 or (not lines.is_empty() and left >= _named_start_years(citizen_id)):
+		text = String(lines[0])
 	elif not lines.is_empty():
-		text = String(lines[mini(int(named_wear(citizen_id) * lines.size()), lines.size() - 1)])
+		var rest := lines.size() - 1
+		text = String(lines[1 + mini(int(named_wear(citizen_id) * rest), rest - 1)])
 	if text == "":
 		return ""
 	var who := citizen_id

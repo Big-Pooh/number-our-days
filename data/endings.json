@@ -1,10 +1,9 @@
 {
-  "_doc": "Endings are checked in order; the first whose conditions all hold wins. The last ending must have no conditions (fallback). in_slice=false endings are planned but not yet required to be reachable. Conditions: {score, op, value} or {flag}. recap: the 'your choices' lines under every ending: files ({approved}, {denied} over the whole run), directives ({refused} = options whose id is refused_option, of {total} answered), named_fate per named citizen: gone once all her years are spent, else by_wear banded by how worn she is (first = untouched); {name}, {glass} filled in.",
+  "_doc": "Endings are checked in order; the first whose conditions all hold wins. The last ending must have no conditions (fallback). in_slice=false endings are planned but not yet required to be reachable. Conditions: {score, op, value} or {flag}. recap: the 'your choices' lines under every ending: files ({approved}, {denied} over the whole run), directives ({refused} = options that cost compliance, i.e. every refuse and opening the vents, of {total} answered), named_fate per named citizen (shared lines, written for Mira; a second named citizen needs its own): gone once all her years are spent, by_wear[0] only while untouched, else the other by_wear lines banded by how worn she is; {name}, {glass} filled in.",
   "recap": {
     "title": "Your record",
-    "files": "You approved {approved} files and denied {denied}.",
-    "directives": "You refused the Board {refused} times out of {total}.",
-    "refused_option": "refuse",
+    "files": "Files approved: {approved}. Files denied: {denied}.",
+    "directives": "Board directives defied: {refused} of {total}.",
     "named_fate": {
       "by_wear": [
         "{name} kept her years. She still waves at the {glass} some mornings, for no reason she can name.",
