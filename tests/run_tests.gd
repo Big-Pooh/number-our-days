@@ -1062,13 +1062,13 @@ func _test_smoke_trace() -> void:
 	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
 	var hb_src := FileAccess.get_file_as_string("res://scripts/ui/heartbeat.gd")
 	# Each event: the GDScript format string, and the words the Python regex expects.
-	var events := [
-		[desk_src, "shift %d calibration %s heartbeat %s", "shift (\\d+) calibration (\\w+) heartbeat (true|false)"],
-		[desk_src, "file %d/%d slot %d %d %d %d viewport %d %d", "file (\\d+)/(\\d+) slot"],
-		[desk_src, "price bpm %d beats %d via %s", "price bpm (\\d+) beats (\\d+) via (hover|click)"],
-		[hb_src, "heartbeat done pushed %d of %d frames", "heartbeat done pushed (\\d+) of (\\d+) frames"],
+	var events: Array[PackedStringArray] = [
+		PackedStringArray([desk_src, "shift %d calibration %s heartbeat %s", "shift (\\d+) calibration (\\w+) heartbeat (true|false)"]),
+		PackedStringArray([desk_src, "file %d/%d slot %d %d %d %d viewport %d %d", "file (\\d+)/(\\d+) slot (-?\\d+) (-?\\d+) (\\d+) (\\d+) viewport (\\d+) (\\d+)"]),
+		PackedStringArray([desk_src, "price bpm %d beats %d via %s", "price bpm (\\d+) beats (\\d+) via (hover|click)"]),
+		PackedStringArray([hb_src, "heartbeat done pushed %d of %d frames", "heartbeat done pushed (\\d+) of (\\d+) frames"]),
 	]
 	for e in events:
-		check(String(e[0]).contains(String(e[1])), "smoke trace: game prints '%s'" % e[1])
-		check(py.contains(String(e[2])), "smoke trace: web_smoke.py parses '%s'" % e[2])
+		check(e[0].contains(e[1]), "smoke trace: game prints '%s'" % e[1])
+		check(py.contains(e[2]), "smoke trace: web_smoke.py parses '%s'" % e[2])
 	check(desk_src.contains('meta_clicked.connect(_inspect_price.bind("click"))'), "smoke trace: a click is traced as a click")

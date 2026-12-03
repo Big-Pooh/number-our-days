@@ -10,6 +10,7 @@ const DUB_HZ := 68.0
 const LUB_DECAY := 0.11  ## seconds for the thump to fade
 const DUB_DELAY := 0.26  ## share of one beat period between lub and dub
 const DUB_GAIN := 0.7
+const MAX_LAG := 1.0  ## seconds a lagging mixer may keep a finished heartbeat feeding
 
 var plays := 0  ## test hook: how many heartbeats started
 var last_bpm := 0.0  ## test hook
@@ -79,10 +80,12 @@ func _exit_tree() -> void:
 func _process(delta: float) -> void:
 	_feed()
 	_left -= delta
-	if _left <= 0.0:
-		_left = 0.0
+	# Keep feeding past the nominal end while the mixer lags (no-thread web mixes on the main
+	# thread, so a stall would otherwise cut the last beat), up to MAX_LAG seconds.
+	if _left <= 0.0 and (_pos >= _frames.size() or _left < -MAX_LAG):
 		# pushed < total means the audio server never pulled the samples (e.g. no AudioContext).
 		SmokeTrace.say("heartbeat done pushed %d of %d frames" % [_pos, _frames.size()])
+		_left = 0.0
 		_frames = PackedVector2Array()
 		set_process(false)
 

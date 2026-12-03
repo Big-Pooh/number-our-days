@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Heartbeat no longer loses its last beat when the browser stutters; the web smoke check now plays to shift 5 and hovers and clicks a price to hear (well, count) the heartbeat.
 - Tooling: a daily web export check (tools/export_web.sh --smoke) builds the browser version headless and plays its first file in headless Chromium; it skips loudly when export templates are missing. Nothing is published.
 - Balance: shift 1 is a shorter tutorial (4 files); wrongly approving a file now costs the Board's favour twice what a right stamp earns; the sky only turns fully grey if you approve nearly everything; the Caretaker ending is reachable without a spotless conscience (conscience -3 or better with the vents open).
 - A pulse under the price: from shift 5, hovering or clicking a file's price plays a soft synthesised heartbeat, faster for dearer requests.
