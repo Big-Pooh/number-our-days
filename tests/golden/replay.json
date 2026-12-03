@@ -3,9 +3,9 @@
         "ending": "model_employee",
         "scores": {
             "clock": 1,
-            "compliance": 19,
-            "conscience": -17,
-            "planet": 93,
+            "compliance": 0,
+            "conscience": -12,
+            "planet": 108,
             "truth": -1
         }
     },
@@ -13,9 +13,9 @@
         "ending": "whistleblower",
         "scores": {
             "clock": 0,
-            "compliance": 25,
-            "conscience": 11,
-            "planet": 34,
+            "compliance": 27,
+            "conscience": 9,
+            "planet": 44,
             "truth": 11
         }
     },
@@ -23,9 +23,9 @@
         "ending": "model_employee",
         "scores": {
             "clock": 1,
-            "compliance": 59,
-            "conscience": -10,
-            "planet": 53,
+            "compliance": 57,
+            "conscience": -8,
+            "planet": 60,
             "truth": -1
         }
     }

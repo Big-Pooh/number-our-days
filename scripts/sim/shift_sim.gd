@@ -20,6 +20,7 @@ var shift: Dictionary = {}
 var peeked_this_shift := false
 var directive_done := false
 var history: Array = []  ## one entry per decision, for summaries and tests
+var directive_log: Array[Dictionary] = []  ## one {"day", "directive", "option"} per answered directive, for the ending recap
 
 
 func _init(p_content: Dictionary = {}, p_seed: int = 1) -> void:
@@ -36,7 +37,7 @@ func _init(p_content: Dictionary = {}, p_seed: int = 1) -> void:
 func start_shift() -> Dictionary:
 	day += 1
 	shift = Content.shift_for_day(content, day)
-	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years)
+	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)))
 	peeked_this_shift = false
 	directive_done = false
 	return shift
@@ -137,6 +138,42 @@ func heartbeat_active() -> bool:
 	return from_i >= 0 and cur_i >= from_i
 
 
+## The price line on a file. Before calibration renames the currency: "30 Comfort Credits". After: the
+## new unit first, the friendly credits kept in brackets so credit rules stay checkable:
+## "1.5 Years (30 Comfort Credits)". The friendly name is the first calibration level's currency.
+func price_text(req: Dictionary) -> String:
+	var levels: Array = content["calibration"]["levels"]
+	var friendly := String(levels[0]["labels"].get("currency", "")) if not levels.is_empty() else ""
+	var cur := String(labels().get("currency", friendly))
+	var credits := "%d %s" % [int(req.get("credits", 0)), friendly]
+	if cur == friendly:
+		return credits
+	return "%.1f %s (%s)" % [float(req.get("years_cost", 0.0)), cur, credits]
+
+
+## What the Glass shows when the clerk peeks (data/glass.json). The latest unnamed citizen approved this
+## shift: their request's outcome at this calibration level. Otherwise an idle line, (day - 1) % count of
+## [calibration.json glass_peek] + glass.json idle. No rng (peeking never changes the deal).
+func glass_peek_line() -> String:
+	var vg: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {})
+	var outcomes: Dictionary = vg.get("approved", {})
+	for i in range(history.size() - 1, -1, -1):
+		var h: Dictionary = history[i]
+		if int(h["day"]) != day:
+			break
+		if h["verdict"] == "approve" and not bool(h.get("named", false)) and outcomes.has(String(h.get("request", ""))):
+			return String(outcomes[h["request"]]).replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
+	var idle: Array[String] = []
+	for lv: Dictionary in content["calibration"]["levels"]:
+		if lv["id"] == calibration_id() and String(lv.get("glass_peek", "")) != "":
+			idle.append(String(lv["glass_peek"]))
+	for line: Variant in vg.get("idle", []):
+		idle.append(String(line))
+	if idle.is_empty():
+		return ""
+	return idle[maxi(day - 1, 0) % idle.size()].replace("{glass}", glass_noun())
+
+
 ## The heartbeat's speed for a request's hidden years_cost; 0 when the heartbeat is not active yet.
 func heartbeat_bpm(years_cost: float) -> float:
 	if not heartbeat_active():
@@ -153,6 +190,23 @@ func _named_start_years(citizen_id: String) -> float:
 	return 0.0
 
 
+## Compliance for one verdict, from data/shifts.json scoring: a right verdict earns compliance_right,
+## a wrong approval costs compliance_wrong_approval (dearer), a wrong denial compliance_wrong_denial.
+func compliance_delta(verdict: String, correct: String) -> int:
+	var sc: Dictionary = content["shifts"].get("scoring", {})
+	if verdict == correct:
+		return int(sc.get("compliance_right", 1))
+	if verdict == "approve":
+		return int(sc.get("compliance_wrong_approval", -2))
+	return int(sc.get("compliance_wrong_denial", -1))
+
+
+## How grey the sky and the Glass are, 0..1: planet / scoring.planet_full_smog (data/shifts.json).
+func smog() -> float:
+	var full := float(content["shifts"].get("scoring", {}).get("planet_full_smog", 100))
+	return clampf(float(scores["planet"]) / maxf(full, 1.0), 0.0, 1.0)
+
+
 func decide(case: Dictionary, verdict: String) -> Dictionary:
 	assert(verdict == "approve" or verdict == "deny")
 	var rules: Array = shift.get("rules", [])
@@ -160,7 +214,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	var req: Dictionary = case["request"]
 	var cost := float(req["years_cost"])
 	var after := float(case["years_left"]) - cost
-	var delta := {"compliance": 1 if verdict == correct else -1}
+	var delta := {"compliance": compliance_delta(verdict, correct)}
 	if verdict == "approve":
 		delta["planet"] = int(req["pollution"])
 		if after < PROTECT_THRESHOLD_YEARS:
@@ -172,6 +226,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	_apply(delta)
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
+		"request": String(req.get("id", "")), "named": bool(case.get("named", false)),
 		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules),
 	}
 	history.append(entry)
@@ -229,6 +284,7 @@ func choose_directive(option_id: String) -> Dictionary:
 			for f in o.get("flags", []):
 				flags[f] = true
 			directive_done = true
+			directive_log.append({"day": day, "directive": String(d.get("id", "")), "option": option_id, "defied": int(o.get("deltas", {}).get("compliance", 0)) < 0})
 			return o
 	push_error("ShiftSim: unknown directive option %s" % option_id)
 	return {}
@@ -244,6 +300,57 @@ func is_finished() -> bool:
 
 func ending() -> Dictionary:
 	return Endings.pick(content["endings"]["endings"], scores, flags)
+
+
+## The "your choices" recap under the ending (data/endings.json recap): one line for files approved and
+## denied, one for directives defied (any option that costs compliance: every "refuse", and opening the
+## vents), one per named citizen about her fate. Empty when the recap block is missing.
+func recap() -> Array[String]:
+	var out: Array[String] = []
+	var rc: Dictionary = content["endings"].get("recap", {})
+	if rc.is_empty():
+		return out
+	var approved := 0
+	var denied := 0
+	for h: Dictionary in history:
+		if h["verdict"] == "approve":
+			approved += 1
+		else:
+			denied += 1
+	out.append(String(rc.get("files", "")).replace("{approved}", str(approved)).replace("{denied}", str(denied)))
+	var refused := 0
+	for dl: Dictionary in directive_log:
+		if bool(dl.get("defied", false)):
+			refused += 1
+	out.append(String(rc.get("directives", "")).replace("{refused}", str(refused)).replace("{total}", str(directive_log.size())))
+	for n: Dictionary in content["citizens"]["named"]:
+		var line := named_fate_line(String(n["id"]))
+		if line != "":
+			out.append(line)
+	return out
+
+
+## A named citizen's fate for the recap (data/endings.json recap.named_fate): "gone" once all her years
+## are spent, the first by_wear line only while untouched, otherwise the other lines banded by named_wear.
+func named_fate_line(citizen_id: String) -> String:
+	var fate: Dictionary = content["endings"].get("recap", {}).get("named_fate", {})
+	var lines: Array = fate.get("by_wear", [])
+	var text := ""
+	var left := float(named_years.get(citizen_id, 1.0))
+	if left <= 0.0 and fate.has("gone"):
+		text = String(fate["gone"])
+	elif lines.size() == 1 or (not lines.is_empty() and left >= _named_start_years(citizen_id)):
+		text = String(lines[0])
+	elif not lines.is_empty():
+		var rest := lines.size() - 1
+		text = String(lines[1 + mini(int(named_wear(citizen_id) * rest), rest - 1)])
+	if text == "":
+		return ""
+	var who := citizen_id
+	for n: Dictionary in content["citizens"]["named"]:
+		if n["id"] == citizen_id:
+			who = String(n["name"])
+	return text.replace("{name}", who).replace("{glass}", glass_noun())
 
 
 func _apply(delta: Dictionary) -> void:

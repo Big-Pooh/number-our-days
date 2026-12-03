@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- The Glass shows what your stamp did: peek after approving someone and you see them enjoy (and, later, pay for) what you granted; 3 different idle scenes per stage of the reveal.
+- Tooling: the test suite now fails on any engine "ERROR:" line, not only script and parse errors (with a self-test that proves it).
+- Every ending now ends with "Your record": how many files you approved and denied, how often you defied the Board, and what became of Mira.
+- Shift 1 (the tutorial) now always has at least one file you should DENY, placed as early as possible; cutting a heartbeat short no longer prints engine errors (27 per test run before).
+- Friction fixes: once prices turn into Years, the old Comfort Credits price stays beside them, so the "above 80 Comfort Credits" rule can still be checked; "Comfort Units" typo fixed; the Retirement Garden peek no longer spells out the twist; shift 5 tips you to hover the price and listen.
+- Heartbeat no longer loses its last beat when the browser stutters; the web smoke check now plays to shift 5 and hovers and clicks a price to hear (well, count) the heartbeat.
+- Tooling: a daily web export check (tools/export_web.sh --smoke) builds the browser version headless and plays its first file in headless Chromium; it skips loudly when export templates are missing. Nothing is published.
+- Balance: shift 1 is a shorter tutorial (4 files); wrongly approving a file now costs the Board's favour twice what a right stamp earns; the sky only turns fully grey if you approve nearly everything; the Caretaker ending is reachable without a spotless conscience (conscience -3 or better with the vents open).
 - A pulse under the price: from shift 5, hovering or clicking a file's price plays a soft synthesised heartbeat, faster for dearer requests.
 - The reveal, felt: when the Board recalibrates your desk, the shift card crosses out the old words (Comfort Credits, Ambience, City View, Retired...) and types in the new ones (Years, Heartbeat, The Glass, Dead...). Fixed "Look into the The Glass".
 - Mira Calder has a face: a small drawn portrait on her file that visibly ages (greying hair, fading smile) as you spend her years, and the City View shows her after each approval.

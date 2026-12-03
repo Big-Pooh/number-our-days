@@ -9,6 +9,8 @@ const C_GOOD := Color("#5c9e7a")
 const C_SMOG := Color("#6f6a5e")
 const C_CITATION := Color("#b8323f")
 const C_DENY := C_CITATION
+const C_RECAP := Color("#5a5866")  ## muted ink for the ending recap
+const RECAP_FONT := 16
 
 ## Layout: one outer margin (also the overlay card's padding), one gap between blocks, one
 ## inner padding for panels. Change these, not individual containers.
@@ -226,7 +228,7 @@ func _build_file_slot() -> void:
 	_file_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# From calibration "years" the price is a link: hovering or clicking it plays a heartbeat.
 	_file_text.meta_hover_started.connect(_inspect_price)
-	_file_text.meta_clicked.connect(_inspect_price)
+	_file_text.meta_clicked.connect(_inspect_price.bind("click"))
 	var hb: Dictionary = Content.load_all()["calibration"].get("heartbeat", {})
 	_heartbeat = Heartbeat.new(float(hb.get("volume_db", -4.0)))
 	add_child(_heartbeat)
@@ -581,6 +583,7 @@ func _show_intro() -> void:
 	_set_desk_enabled(false)
 	_citation.visible = false
 	_update_status()
+	SmokeTrace.say("shift %d calibration %s heartbeat %s" % [sim.day, sim.calibration_id(), sim.heartbeat_active()])
 
 
 func _begin_cases() -> void:
@@ -596,11 +599,8 @@ func _show_case() -> void:
 		_show_directive()
 		return
 	var c: Dictionary = sim.cases[case_index]
-	var lab := sim.labels()
 	var req: Dictionary = c["request"]
-	var price := "%d %s" % [int(req["credits"]), lab["currency"]]
-	if lab["currency"] != "Comfort Credits":
-		price = "%.1f %s" % [float(req["years_cost"]), lab["currency"]]
+	var price := sim.price_text(req)
 	if sim.heartbeat_active():
 		price = "[url=price]%s[/url]" % price
 	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
@@ -615,15 +615,23 @@ func _show_case() -> void:
 		_file_portrait.set_wear(sim.named_wear(String(c["citizen"])))
 	_slide_in_card(SLIDE_DELAY if _file_ghost.visible else 0.0)
 	_set_desk_enabled(true)
+	if SmokeTrace.enabled():  # where the card will settle, in canvas pixels (the slot does not move)
+		var r := _file_slot.get_global_rect()
+		SmokeTrace.say("file %d/%d slot %d %d %d %d viewport %d %d" % [case_index + 1, sim.cases.size(),
+			r.position.x, r.position.y, r.size.x, r.size.y,
+			get_viewport_rect().size.x, get_viewport_rect().size.y])
 
 
 ## Hover or click on the file's price (a [url=price] link from calibration "years" on).
-func _inspect_price(meta: Variant) -> bool:
+func _inspect_price(meta: Variant, how := "hover") -> bool:
 	if String(meta) != "price" or case_index >= sim.cases.size() or not sim.heartbeat_active():
 		return false
 	var req: Dictionary = sim.cases[case_index]["request"]
 	var beats := int(sim.content["calibration"]["heartbeat"].get("beats", 3))
-	return _heartbeat.play(sim.heartbeat_bpm(float(req["years_cost"])), beats)
+	var started := _heartbeat.play(sim.heartbeat_bpm(float(req["years_cost"])), beats)
+	if started:
+		SmokeTrace.say("price bpm %d beats %d via %s" % [roundi(_heartbeat.last_bpm), beats, how])
+	return started
 
 
 func _stamp(verdict: String) -> void:
@@ -647,13 +655,7 @@ func _stamp(verdict: String) -> void:
 
 func _peek() -> void:
 	if sim.peek_glass():
-		var lines := {
-			"none": "Pastel towers. Fountains. Everyone is smiling.",
-			"retired": "A queue outside the Retirement Garden. Nobody comes back out.",
-			"years": "Above every head, a faint number counting down.",
-			"truth": "Beyond the dome: grey sky, rivers of rubbish, one small robot still sweeping.",
-		}
-		_refresh_glass(lines.get(sim.calibration_id(), ""))
+		_refresh_glass(sim.glass_peek_line())
 		_glass_btn.disabled = true
 		_update_status()
 
@@ -661,7 +663,7 @@ func _peek() -> void:
 ## portrait_wear >= 0 shows a named citizen's portrait beside the text (after approving her).
 ## Test hooks: _glass_text, _glass_portrait.
 func _refresh_glass(text: String, portrait_wear := -1.0) -> void:
-	var smog := clampf(float(sim.scores["planet"]) / 40.0, 0.0, 1.0) if sim else 0.0
+	var smog := sim.smog() if sim else 0.0
 	_glass_view.color = Color("#bfe3f0").lerp(C_SMOG, smog)
 	_glass_text.text = text if text != "" else "(the %s is quiet)" % (sim.glass_noun() if sim else "City View")
 	_glass_portrait.visible = portrait_wear >= 0.0
@@ -725,7 +727,13 @@ func _show_summary() -> void:
 
 func _show_ending() -> void:
 	var e := sim.ending()
-	_overlay_text.text = "[center][b]%s[/b]\n\n%s[/center]" % [e["title"], e["text"]]
+	var txt := "[center][b]%s[/b]\n\n%s[/center]" % [e["title"], e["text"]]
+	# "Your choices": what the clerk did, so the ending reads as a consequence (data/endings.json recap).
+	var lines := sim.recap()
+	if not lines.is_empty():
+		var title := String(sim.content["endings"].get("recap", {}).get("title", ""))
+		txt += "\n[center][color=#%s][font_size=%d]%s%s[/font_size][/color][/center]" % [C_RECAP.to_html(false), RECAP_FONT, ("[b]%s[/b]\n" % title) if title != "" else "", "\n".join(lines)]
+	_overlay_text.text = txt
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Start over  (Enter)", func():
 		sim = Game.new_run()
@@ -734,4 +742,4 @@ func _show_ending() -> void:
 
 func _update_status() -> void:
 	var lab := sim.labels()
-	_status.text = "Shift %d   -   Sky clarity %d%%   -   %s" % [sim.day, int(100 - clampf(float(sim.scores["planet"]) / 40.0, 0.0, 1.0) * 100), lab["pulse"]]
+	_status.text = "Shift %d   -   Sky clarity %d%%   -   %s" % [sim.day, int(100 - sim.smog() * 100), lab["pulse"]]

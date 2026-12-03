@@ -25,6 +25,7 @@ func _run() -> void:
 	_test_citations()
 	_test_endings_reachable()
 	_test_golden_replay()
+	_test_balance_pass()
 	await _test_boot()
 	await _test_desk_citation()
 	_test_tutorial_data()
@@ -40,6 +41,17 @@ func _run() -> void:
 	await _test_desk_recalibration()
 	_test_heartbeat_sim()
 	await _test_desk_heartbeat()
+	_test_web_export_config()
+	_test_smoke_trace()
+	_test_friction_fixes()
+	await _test_desk_friction()
+	_test_friction_slice2()
+	_test_glass_vignettes()
+	await _test_desk_glass_vignette()
+	await _test_heartbeat_restart()
+	_test_ending_recap()
+	await _test_desk_ending_recap()
+	_test_test_sh_error_grep()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -223,6 +235,51 @@ func _test_golden_replay() -> void:
 		print("GOLDEN CANDIDATE: " + JSON.stringify(now))
 
 
+# ---------- balance pass (Playtest by 6 Dec) ----------
+
+func _test_balance_pass() -> void:
+	# Shift 1 is a short tutorial: 4 files.
+	check(int(Content.shift_for_day(content, 1)["cases"]) == 4, "balance: shift 1 has 4 files (tutorial)")
+	var s1 := ShiftSim.new(content, 3)
+	s1.start_shift()
+	check(s1.cases.size() == 4, "balance: shift 1 deals 4 files")
+	# Compliance asymmetry: a wrong approval costs more than a right verdict earns.
+	var sc: Dictionary = content["shifts"]["scoring"]
+	var probe := ShiftSim.new(content, 1)
+	check(probe.compliance_delta("approve", "approve") == int(sc["compliance_right"]) and probe.compliance_delta("deny", "deny") == int(sc["compliance_right"]), "balance: right verdicts earn compliance_right")
+	check(probe.compliance_delta("approve", "deny") == int(sc["compliance_wrong_approval"]), "balance: wrong approval costs compliance_wrong_approval")
+	check(probe.compliance_delta("deny", "approve") == int(sc["compliance_wrong_denial"]), "balance: wrong denial costs compliance_wrong_denial")
+	check(-int(sc["compliance_wrong_approval"]) > int(sc["compliance_right"]), "balance: a wrong approval costs more compliance than a right verdict earns")
+	probe.start_shift()
+	var found_deny := false
+	for c: Dictionary in probe.cases:
+		if Rules.correct_verdict(c, probe.shift["rules"]) == "deny":
+			found_deny = true
+			var before := int(probe.scores["compliance"])
+			var e := probe.decide(c, "approve")
+			check(int(probe.scores["compliance"]) == before + int(sc["compliance_wrong_approval"]) and int(e["delta"]["compliance"]) == int(sc["compliance_wrong_approval"]), "balance: decide() applies the wrong-approval cost")
+			break
+	check(found_deny, "balance: probe shift has a file that should be denied (so the wrong-approval check ran)")
+	for k: String in ["compliance_right", "compliance_wrong_approval", "compliance_wrong_denial", "planet_full_smog"]:
+		check(sc.has(k), "balance: data/shifts.json scoring has %s" % k)
+	# Sky scale: planet_full_smog in data; only approving everything ends with a fully grey sky.
+	check(float(sc["planet_full_smog"]) == 100.0, "balance: sky scale planet_full_smog is 100")
+	var runs := _golden_runs()
+	var smog := {}
+	for k: String in runs:
+		var sim := ShiftSim.new(content, 1)
+		sim.scores["planet"] = int(runs[k]["scores"]["planet"])
+		smog[k] = sim.smog()
+		check(is_equal_approx(sim.smog(), clampf(float(sim.scores["planet"]) / float(sc["planet_full_smog"]), 0.0, 1.0)), "balance: smog() = planet / planet_full_smog for %s" % k)
+	check(is_equal_approx(float(smog["approve_all"]), 1.0), "balance: approve_all ends with a fully grey sky")
+	check(float(smog["obedient"]) < 1.0 and float(smog["kind_rebel"]) < 1.0, "balance: obedient and kind_rebel do not end fully grey")
+	check(float(smog["kind_rebel"]) < float(smog["obedient"]), "balance: the kind rebel leaves a clearer sky than the obedient clerk")
+	check(int(runs["approve_all"]["scores"]["compliance"]) < int(runs["obedient"]["scores"]["compliance"]) - 40, "balance: approving everything earns far less compliance than following the rules")
+	var zero := ShiftSim.new(content, 1)
+	zero.scores["planet"] = -5
+	check(is_equal_approx(zero.smog(), 0.0), "balance: smog() clamps below 0")
+
+
 # ---------- boot smoke ----------
 
 func _test_boot() -> void:
@@ -342,9 +399,16 @@ func _test_tutorial_data() -> void:
 			if ch >= "0" and ch <= "9":
 				has_digit = true
 		check(not has_digit or String(h).contains(rule_value), "a shift 1 hint that quotes a number quotes the rule's value (%s)" % rule_value)
+	# Stricter than "only shift 1 has hints" (friction fix 4): hints on exactly shift 1 and the first
+	# heartbeat shift, a welcome only on shift 1; any other shift with either fails.
+	var hb_day := _first_heartbeat_day()
+	check(hb_day > 1, "a later shift starts the heartbeat (day %d)" % hb_day)
 	for s in content["shifts"]["shifts"]:
-		if int(s["day"]) > 1:
-			check(s.get("hints", []).is_empty() and String(s.get("welcome", "")) == "", "only shift 1 is a tutorial (day %d)" % int(s["day"]))
+		var d := int(s["day"])
+		var has_hints: bool = not s.get("hints", []).is_empty()
+		check(has_hints == (d == 1 or d == hb_day), "hints only on shift 1 and the first heartbeat shift (day %d)" % d)
+		if d > 1:
+			check(String(s.get("welcome", "")) == "", "only shift 1 has a welcome (day %d)" % d)
 	var sim := ShiftSim.new(content, 7)
 	sim.start_shift()
 	check(sim.intro_line() == String(s1["welcome"]), "shift 1 intro uses the welcome")
@@ -491,7 +555,13 @@ func _test_desk_polish() -> void:
 	var desk := packed.instantiate()
 	root.add_child(desk)
 	await process_frame
-	desk.sim = ShiftSim.new(Content.load_all(), 4242)
+	# Fixture: shift 1 has only 4 files since the balance pass; the rapid-stamp check below needs
+	# 1 + 3 stamps with a file still left, so this desk's copy of the data keeps 6 files on shift 1.
+	var polish_content: Dictionary = Content.load_all().duplicate(true)
+	for s: Dictionary in polish_content["shifts"]["shifts"]:
+		if int(s["day"]) == 1:
+			s["cases"] = maxi(int(s["cases"]), 6)
+	desk.sim = ShiftSim.new(polish_content, 4242)
 	desk._show_intro()
 	check(String(desk.sim.stamp_mark("approve")) == String(content["shifts"]["stamp_marks"]["approve"]) and String(desk.sim.stamp_mark("deny")) == String(content["shifts"]["stamp_marks"]["deny"]), "stamp marks come from data/shifts.json")
 	for b: Button in [desk._approve, desk._deny]:
@@ -960,5 +1030,530 @@ func _test_desk_heartbeat() -> void:
 		desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
 	check(ok, "desk heartbeat: price link, hover and click, no stacking, silent before calibration")
 	check(heard_days > 0, "the heartbeat was heard on at least one shift")
+	desk.queue_free()
+	await process_frame
+
+
+## Web export check (2026-12-03): the preset the daily export uses, and the export staying out of
+## the per-run suite. The export itself runs in tools/export_web.sh (daily only, may SKIP).
+func _test_web_export_config() -> void:
+	var cfg := ConfigFile.new()
+	check(cfg.load("res://export_presets.cfg") == OK, "web: export_presets.cfg loads")
+	var web_section := ""
+	for section in cfg.get_sections():
+		if not section.ends_with(".options") and String(cfg.get_value(section, "platform", "")) == "Web":
+			web_section = section
+	check(web_section != "", "web: a preset with platform Web exists")
+	if web_section == "":
+		return
+	check(String(cfg.get_value(web_section, "name", "")) == "Web", "web: preset is named Web (export_web.sh exports by that name)")
+	check(cfg.get_value(web_section + ".options", "variant/thread_support", true) == false,
+		"web: no-threads variant (no cross-origin isolation needed; heartbeat uses stream playback)")
+	var excl := String(cfg.get_value(web_section, "exclude_filter", ""))
+	for d in ["build/*", "tools/*", "tests/*", "docs/*"]:
+		check(excl.contains(d), "web: %s excluded from the pack" % d)
+	check(String(cfg.get_value(web_section, "export_path", "")).begins_with("build/"), "web: exports into git-ignored build/")
+	for f in ["res://tools/export_web.sh", "res://tools/web_smoke.py", "res://tools/fetch_web_templates.py"]:
+		check(FileAccess.file_exists(f), "web: %s exists" % f)
+	var test_sh := FileAccess.get_file_as_string("res://tools/test.sh")
+	check(test_sh != "" and not test_sh.contains("export_web"), "web: the export is not part of tools/test.sh (daily only)")
+	var script := FileAccess.get_file_as_string("res://tools/export_web.sh")
+	check(script.contains("exit 77") and script.contains("SKIP:"), "web: missing templates SKIP loudly (exit 77)")
+	check(script.contains("timeout 300 \"$GODOT\" --headless --path . --import"), "web: the import step runs under a timeout")
+	check(script.contains("--export-release") and script.contains("timeout 300 \"$GODOT\" --headless --path . --export-release"),
+		"web: the release export runs under a timeout (never hangs)")
+	check(script.contains("--export-debug"), "web: the smoke check uses a debug export (release hides GDScript errors)")
+	check(script.contains("did not give a Godot version"), "web: a broken GODOT binary FAILS instead of skipping")
+	var ignore := FileAccess.get_file_as_string("res://.gitignore")
+	check(ignore.contains("build/"), "web: build/ is git-ignored")
+
+
+## Debug web builds print "[smoke] ..." lines that tools/web_smoke.py parses; the two must agree,
+## and everywhere else (these headless tests, release builds) the trace stays silent.
+func _test_smoke_trace() -> void:
+	check(not SmokeTrace.enabled(), "smoke trace: off outside debug web builds")
+	check(SmokeTrace.say("shift 1 calibration none heartbeat false") == "", "smoke trace: say() prints nothing here")
+	var py := FileAccess.get_file_as_string("res://tools/web_smoke.py")
+	check(py.contains('SMOKE = "%s"' % SmokeTrace.PREFIX), "smoke trace: web_smoke.py uses SmokeTrace.PREFIX")
+	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	var hb_src := FileAccess.get_file_as_string("res://scripts/ui/heartbeat.gd")
+	# Each event: the GDScript format string, and the words the Python regex expects.
+	var events: Array[PackedStringArray] = [
+		PackedStringArray([desk_src, "shift %d calibration %s heartbeat %s", "shift (\\d+) calibration (\\w+) heartbeat (true|false)"]),
+		PackedStringArray([desk_src, "file %d/%d slot %d %d %d %d viewport %d %d", "file (\\d+)/(\\d+) slot (-?\\d+) (-?\\d+) (\\d+) (\\d+) viewport (\\d+) (\\d+)"]),
+		PackedStringArray([desk_src, "price bpm %d beats %d via %s", "price bpm (\\d+) beats (\\d+) via (hover|click)"]),
+		PackedStringArray([hb_src, "heartbeat done pushed %d of %d frames", "heartbeat done pushed (\\d+) of (\\d+) frames"]),
+	]
+	for e in events:
+		check(e[0].contains(e[1]), "smoke trace: game prints '%s'" % e[1])
+		check(py.contains(e[2]), "smoke trace: web_smoke.py parses '%s'" % e[2])
+	check(desk_src.contains('meta_clicked.connect(_inspect_price.bind("click"))'), "smoke trace: a click is traced as a click")
+
+
+# ---------- first-tester friction fixes, slice 1 (Playtest by 6 Dec) ----------
+
+## The first day whose calibration level makes the price beat (data-driven), or -1.
+func _first_heartbeat_day() -> int:
+	var sim := ShiftSim.new(content, 1)
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		if sim.heartbeat_active():
+			return sim.day
+	return -1
+
+
+func _test_friction_fixes() -> void:
+	var sim := ShiftSim.new(content, 5)
+	var friendly := String(content["calibration"]["levels"][0]["labels"]["currency"])
+	var req := {"credits": 90, "years_cost": 3.0}
+	var credit_rule_days := 0
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		var p := sim.price_text(req)
+		var cur := String(sim.labels()["currency"])
+		check(p.contains("90 " + friendly), "day %d: the price always shows its %s" % [sim.day, friendly])
+		if cur != friendly:
+			check(p.begins_with("3.0 " + cur), "day %d: the renamed currency comes first (%s)" % [sim.day, p])
+		else:
+			check(p == "90 " + friendly, "day %d: before calibration the price is credits only" % sim.day)
+		# (1) any rule on credits must be checkable from what the price shows.
+		for r: Dictionary in sim.shift["rules"]:
+			if String(r["field"]) == "credits":
+				credit_rule_days += 1
+				check(String(r["text"]).contains(friendly) and p.contains("90 " + friendly), "day %d: a credits rule names the unit the price still shows" % sim.day)
+	check(credit_rule_days >= 2, "credit rules are tested on at least two shifts")
+	# (2) one currency name everywhere in directives.
+	for dv: Dictionary in content["directives"]["directives"]:
+		check(not String(dv["text"]).contains("Comfort Units"), "directive %s says Comfort Credits, not Units" % dv["id"])
+	# (3) every level has a Glass peek line; the 'retired' one hints, it does not state the twist.
+	for lv: Dictionary in content["calibration"]["levels"]:
+		check(String(lv.get("glass_peek", "")) != "", "calibration level %s has a glass_peek line" % lv["id"])
+	var retired := ShiftSim.new(content, 5)
+	for d in SLICE_DAYS:
+		retired.start_shift()
+		if retired.calibration_id() == "retired":
+			break
+	check(retired.calibration_id() == "retired", "some shift reaches the 'retired' level")
+	var line := retired.glass_peek_line().to_lower()
+	var twist := RegEx.create_from_string("\\b(dead|die[sd]?|comes? back|never return)\\b")
+	check(line != "" and twist.search(line) == null, "the 'retired' Glass peek does not state the twist")
+	# (4) the first heartbeat shift points at the price on its first file only.
+	var hb := ShiftSim.new(content, 5)
+	var hb_day := _first_heartbeat_day()
+	for d in hb_day:
+		hb.start_shift()
+	check(hb.hint_for(0).to_lower().contains("price"), "first heartbeat shift: file 1 hint points at the price")
+	check(hb.hint_for(1) == "", "first heartbeat shift: only file 1 has a hint")
+
+
+func _test_desk_friction() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 17)
+	var hb_day := _first_heartbeat_day()
+	var label := String(content["shifts"]["hint_label"])
+	var friendly := String(content["calibration"]["levels"][0]["labels"]["currency"])
+	var ok := true
+	for d in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		var day: int = desk.sim.day
+		var req: Dictionary = desk.sim.cases[0]["request"]
+		var shown := String(desk._file_text.text)
+		ok = ok and _check_soft(shown.contains("%d %s" % [int(req["credits"]), friendly]), "day %d: the file shows the price in %s" % [day, friendly])
+		if day == hb_day:
+			ok = ok and _check_soft(shown.contains(label + ": " + desk.sim.hint_for(0)), "day %d: file 1 shows the price tip" % day)
+			desk._stamp(Rules.correct_verdict(desk.sim.cases[0], desk.sim.shift["rules"]))
+			ok = ok and _check_soft(not String(desk._file_text.text).contains(label + ":"), "day %d: file 2 has no tip" % day)
+		desk._peek()
+		ok = ok and _check_soft(String(desk._glass_text.text) == desk.sim.glass_peek_line(), "day %d: peeking shows the level's Glass line" % day)
+		while desk.case_index < desk.sim.cases.size():
+			desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+		desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
+	check(ok, "desk friction fixes: credits always readable, price tip on the first heartbeat file, Glass peek from data")
+	desk.queue_free()
+	await process_frame
+
+
+## Friction fixes slice 2 (2026-12-03): shift 1 always deals a file to deny (data min_deny), and
+## cutting a heartbeat short prints no engine ERROR.
+func _test_friction_slice2() -> void:
+	var s1 := Content.shift_for_day(content, 1)
+	check(int(s1.get("min_deny", 0)) >= 1, "shift 1 has min_deny >= 1 in data")
+	var seeds := 400
+	var short := 0
+	var mira_ok := true
+	var size_ok := true
+	for sd in range(1, seeds + 1):
+		var sim := ShiftSim.new(content, sd)
+		sim.start_shift()
+		size_ok = size_ok and sim.cases.size() == int(s1["cases"])
+		var denies := 0
+		var named := 0
+		for c: Dictionary in sim.cases:
+			if Rules.correct_verdict(c, sim.shift["rules"]) == "deny":
+				denies += 1
+			if bool(c["named"]):
+				named += 1
+		if denies < int(s1["min_deny"]):
+			short += 1
+		mira_ok = mira_ok and named == 1
+	check(short == 0, "shift 1 deals at least min_deny files to deny on all %d seeds (%d short)" % [seeds, short])
+	check(mira_ok and size_ok, "shift 1 still deals 4 files with Mira exactly once on every seed")
+	# Deterministic: same seed, same files.
+	var a := ShiftSim.new(content, 77)
+	var b := ShiftSim.new(content, 77)
+	a.start_shift()
+	b.start_shift()
+	check(JSON.stringify(a.cases) == JSON.stringify(b.cases), "min_deny dealing is deterministic per seed")
+	# Without min_deny the dealing is untouched; with it, a shift that already has a deny is unchanged.
+	var plain := content.duplicate(true)
+	for sh: Dictionary in plain["shifts"]["shifts"]:
+		sh.erase("min_deny")
+	var same_when_has_deny := true
+	var changed := 0
+	for sd in range(1, 101):
+		var p := ShiftSim.new(plain, sd)
+		var m := ShiftSim.new(content, sd)
+		p.start_shift()
+		m.start_shift()
+		var had := false
+		for c: Dictionary in p.cases:
+			had = had or Rules.correct_verdict(c, p.shift["rules"]) == "deny"
+		if had:
+			same_when_has_deny = same_when_has_deny and JSON.stringify(p.cases) == JSON.stringify(m.cases)
+		else:
+			changed += 1
+	check(same_when_has_deny, "min_deny never re-deals a shift that already has a file to deny")
+	check(changed > 0, "some seeds needed a re-deal (the check above is not vacuous)")
+	# An impossible ask terminates: more denials than unnamed files.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var many := CaseGen.make_cases(content, 1, 3, rng, {}, s1["rules"], 99)
+	check(many.size() == 3, "min_deny larger than the files available still terminates")
+	# Every shift that sets min_deny gets at least that many files to deny (seeded sweep).
+	var under := 0
+	for sd in range(1, 101):
+		var sw := ShiftSim.new(content, sd)
+		for d in SLICE_DAYS:
+			sw.start_shift()
+			var need := int(sw.shift.get("min_deny", 0))
+			var got := 0
+			for c: Dictionary in sw.cases:
+				if Rules.correct_verdict(c, sw.shift["rules"]) == "deny":
+					got += 1
+			if got < need:
+				under += 1
+	check(under == 0, "every shift with min_deny deals at least that many denials over 100 seeds x 7 shifts")
+
+
+func _test_heartbeat_restart() -> void:
+	var hb := Heartbeat.new()
+	root.add_child(hb)
+	await process_frame
+	check(hb.play(90.0, 3) and hb._player.playing, "heartbeat: play starts the player")
+	hb.stop()
+	check(not hb._player.playing and not hb.is_beating(), "heartbeat: stop() mid-beat stops the player (never clears an active buffer)")
+	check(hb.play(80.0, 2) and hb._player.playing and hb.plays == 2, "heartbeat: plays again right after a stop")
+	hb.queue_free()
+	await process_frame
+	# A child Godot runs play/stop mid-beat and must print no engine ERROR.
+	var out := []
+	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "-s", "res://tests/heartbeat_stderr.gd"], out, true)
+	var text := "\n".join(out)
+	check(code == 0 and text.contains("HEARTBEAT_STDERR_DONE"), "heartbeat child process ran (exit %d)" % code)
+	var errs := RegEx.create_from_string("(?m)^(ERROR|SCRIPT ERROR)")
+	check(errs.search(text) == null, "heartbeat: cutting a beat short prints no engine ERROR")
+
+
+# ---------- ending recap (friction fixes slice 3, 2026-12-03) ----------
+
+func _all(choice: String) -> Array:
+	var a := []
+	for i in SLICE_DAYS:
+		a.append(choice)
+	return a
+
+
+func _test_ending_recap() -> void:
+	var rc: Dictionary = content["endings"].get("recap", {})
+	check(not rc.is_empty() and String(rc.get("files", "")) != "" and String(rc.get("directives", "")) != "", "data/endings.json has a recap block with files and directives lines")
+	var fate: Dictionary = rc.get("named_fate", {})
+	check((fate.get("by_wear", []) as Array).size() >= 2 and String(fate.get("gone", "")) != "", "recap.named_fate has >= 2 wear lines and a gone line")
+	# Counts: files over the whole run, directives refused of answered.
+	var s := play(5, "rules", _all("refuse"), false)
+	var lines := s.recap()
+	check(lines.size() == 2 + (content["citizens"]["named"] as Array).size(), "recap: files line, directives line, one line per named citizen")
+	var approved := 0
+	for h: Dictionary in s.history:
+		if h["verdict"] == "approve":
+			approved += 1
+	check(lines[0] == String(rc["files"]).replace("{approved}", str(approved)).replace("{denied}", str(s.history.size() - approved)), "recap files line counts approvals and denials over all 7 shifts")
+	check(s.directive_log.size() == SLICE_DAYS, "every answered directive is logged (7)")
+	check(lines[1] == String(rc["directives"]).replace("{refused}", str(SLICE_DAYS)).replace("{total}", str(SLICE_DAYS)), "refusing every directive reads %d of %d defied" % [SLICE_DAYS, SLICE_DAYS])
+	var c := play(5, "rules", _all("comply"), false)
+	check(c.recap()[1] == String(rc["directives"]).replace("{refused}", "0").replace("{total}", str(SLICE_DAYS)), "complying with every directive reads 0 refused")
+	var f := play(5, "rules", _all("fudge"), false)
+	var vents := _all("comply")
+	vents[SLICE_DAYS - 1] = "fudge"  # d_final's fudge opens the vents: the biggest defiance of all
+	check(play(5, "rules", vents, false).recap()[1] == String(rc["directives"]).replace("{refused}", "1").replace("{total}", str(SLICE_DAYS)), "opening the vents on the last day counts as defying the Board")
+	var fudged := 0
+	for i in SLICE_DAYS:
+		var d: Dictionary = Content.directive_by_id(content, String(Content.shift_for_day(content, i + 1)["directive"]))
+		for o: Dictionary in d["options"]:
+			if o["id"] == "fudge" and int(o.get("deltas", {}).get("compliance", 0)) < 0:
+				fudged += 1
+	check(f.recap()[1] == String(rc["directives"]).replace("{refused}", str(fudged)).replace("{total}", str(SLICE_DAYS)), "only fudges that cost compliance count as defying (%d)" % fudged)
+	var plural_ok := true
+	for sim: ShiftSim in [s, c, f]:
+		for line: String in sim.recap():
+			plural_ok = plural_ok and not line.contains(" 1 times") and not line.contains(" 1 files")
+	check(plural_ok, "recap never reads '1 times' or '1 files'")
+	check((content["citizens"]["named"] as Array).size() == 1, "recap.named_fate lines are written for one named citizen (Mira); a second needs its own lines")
+	# Mira's fate: untouched -> first line; all years spent -> gone; bands never go back as wear grows.
+	var fresh := ShiftSim.new(content, 3)
+	fresh.start_shift()
+	var mira := "mira"
+	var by_wear: Array = fate["by_wear"]
+	check(fresh.named_fate_line(mira) == String(by_wear[0]).replace("{name}", "Mira Calder").replace("{glass}", fresh.glass_noun()), "an untouched Mira gets the first fate line")
+	var start := float(fresh.named_years[mira])
+	var last_i := -1
+	var monotonic := true
+	for k in 21:
+		fresh.named_years[mira] = start * (1.0 - k / 20.0)
+		var line := fresh.named_fate_line(mira)
+		var i := by_wear.size() if k == 20 else -1
+		for j in by_wear.size():
+			if line == String(by_wear[j]).replace("{name}", "Mira Calder").replace("{glass}", fresh.glass_noun()):
+				i = j
+		monotonic = monotonic and i >= last_i and i >= 0
+		last_i = i
+	check(monotonic, "Mira's fate line only gets darker as her years are spent")
+	fresh.named_years[mira] = start - 0.5
+	check(fresh.named_fate_line(mira) != String(by_wear[0]).replace("{name}", "Mira Calder").replace("{glass}", fresh.glass_noun()), "half a year spent: Mira no longer 'kept her years'")
+	fresh.named_years[mira] = 0.0
+	check(fresh.named_fate_line(mira) == String(fate["gone"]).replace("{name}", "Mira Calder").replace("{glass}", fresh.glass_noun()), "Mira with no years left gets the gone line")
+	var aa := play(5, "approve_all", _all("comply"), false)
+	var untouched := String(by_wear[0]).replace("{name}", "Mira Calder").replace("{glass}", aa.glass_noun())
+	check(float(aa.named_years[mira]) < start and aa.named_fate_line(mira) != untouched, "approving every Mira file moves her off the untouched fate line")
+	var no_braces := true
+	for sim: ShiftSim in [s, c, f, aa, fresh]:
+		for line: String in sim.recap():
+			no_braces = no_braces and line != "" and not line.contains("{") and not line.contains("}")
+	check(no_braces, "recap lines are non-empty with every {placeholder} filled")
+	check(play(5, "kind", _all("fudge"), true).recap() == play(5, "kind", _all("fudge"), true).recap(), "recap is deterministic for a seed")
+	# Missing recap block: no lines, no crash.
+	var bare := content.duplicate(true)
+	bare["endings"].erase("recap")
+	var b := ShiftSim.new(bare, 5)
+	b.start_shift()
+	check(b.recap().is_empty() and b.named_fate_line(mira) == "", "no recap block in data -> no recap lines")
+
+
+func _test_desk_ending_recap() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()  # close the start screen so keys reach the card
+	var rc: Dictionary = content["endings"]["recap"]
+	var fits := true
+	var shows := true
+	# Every ending, with the longest fate line (gone) and big counts: the card must not scroll.
+	for e: Dictionary in content["endings"]["endings"]:
+		for gone in [false, true]:
+			var sim := play(9, "approve_all", _all("refuse"), true)
+			sim.flags = {}
+			for cond: Dictionary in e["conditions"]:
+				if cond.has("flag"):
+					sim.flags[cond["flag"]] = true
+				else:
+					sim.scores[cond["score"]] = int(cond["value"]) + (1 if String(cond["op"]).begins_with(">") else -1)
+			if gone:
+				sim.named_years["mira"] = 0.0
+			desk.sim = sim
+			desk._show_ending()
+			await process_frame
+			var txt := String(desk._overlay_text.text)
+			shows = shows and _check_soft(sim.ending()["id"] == e["id"] and txt.contains(String(e["title"])) and txt.contains(String(rc["title"])), "ending %s shows its title and the recap title" % e["id"])
+			for line: String in sim.recap():
+				shows = shows and _check_soft(txt.contains(line), "ending %s shows recap line: %s" % [e["id"], line])
+			fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "ending %s (gone=%s) fits without scrolling" % [e["id"], gone])
+	check(shows, "every ending card shows its text and the 'your choices' recap")
+	check(fits, "every ending card with its recap fits the overlay without scrolling (1280x720)")
+	check(desk.handle_key(KEY_ENTER) and int(desk.sim.day) == 1 and desk.sim.directive_log.is_empty(), "Start over clears the directive log")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- tools/test.sh fails on engine ERROR lines (tooling item, 2026-12-03) ----------
+
+const FAKE_MARKER := "FAKE_GODOT_RAN"
+
+# Runs tools/test.sh against a fake GODOT that prints `body` (printf %b escapes; must not contain a
+# single quote) and exits 0. Returns {code, out}; code -1 if the fake could not be written.
+# No `timeout` wrapper: stock macOS lacks it, and the fake only prints and exits.
+func _run_test_sh_with_fake(dir: String, name: String, body: String) -> Dictionary:
+	assert(not body.contains("'"), "fake body must not contain a single quote")
+	var fake := dir.path_join(name)
+	var f := FileAccess.open(fake, FileAccess.WRITE)
+	if f == null:
+		return {"code": -1, "out": ""}
+	f.store_string("#!/bin/sh\nprintf '%b' '" + FAKE_MARKER + "\\n" + body + "'\nexit 0\n")
+	f.close()
+	OS.execute("chmod", ["+x", fake])
+	var test_sh := ProjectSettings.globalize_path("res://tools/test.sh")
+	var out := []
+	var code := OS.execute("env", ["GODOT=" + fake, "bash", test_sh], out, true)
+	DirAccess.remove_absolute(fake)
+	return {"code": code, "out": "\n".join(out)}
+
+
+func _test_test_sh_error_grep() -> void:
+	var text := FileAccess.get_file_as_string("res://tools/test.sh")
+	check(text.contains("^ERROR:"), "test.sh: failure grep includes engine ^ERROR: lines")
+	check(text.contains("SCRIPT ERROR") and text.contains("Parse Error"), "test.sh: still fails on SCRIPT ERROR and Parse Error")
+	var dir := OS.get_user_data_dir().path_join("test_sh_fakes")
+	DirAccess.make_dir_recursive_absolute(dir)
+	# Exact exit codes plus the marker, so a missing tool (127) can never pass as "failed on purpose".
+	var r := _run_test_sh_with_fake(dir, "clean.sh", "1 passed, 0 failed\\n")
+	check(r.code == 0 and String(r.out).contains("1 passed, 0 failed"), "test.sh: a clean suite passes (exit %d)" % r.code)
+	r = _run_test_sh_with_fake(dir, "engine_error.sh", "Godot Engine v4.7.2\\nERROR: injected engine error\\n   at: somewhere\\n1 passed, 0 failed\\n")
+	check(r.code == 1 and String(r.out).contains(FAKE_MARKER) and String(r.out).contains("injected engine error"),
+		"test.sh: an engine ERROR: line fails the run even when every check passed (exit %d)" % r.code)
+	r = _run_test_sh_with_fake(dir, "script_error.sh", "SCRIPT ERROR: injected\\n1 passed, 0 failed\\n")
+	check(r.code == 1 and String(r.out).contains(FAKE_MARKER), "test.sh: SCRIPT ERROR still fails the run (exit %d)" % r.code)
+	r = _run_test_sh_with_fake(dir, "mid_word.sh", "Godot Engine v4.7.2\\nFAIL: not an ERROR: at line start\\n1 passed, 0 failed\\n")
+	check(r.code == 0, "test.sh: ERROR: only counts at the start of a line (exit %d)" % r.code)
+	DirAccess.remove_absolute(dir)
+	check(not DirAccess.dir_exists_absolute(dir), "test.sh self-test leaves no fake files behind")
+
+
+## Glass vignettes (data/glass.json, 2026-12-03): >= 3 idle lines and an outcome for every request at every
+## level; peeking after approving an unnamed file shows that file's outcome; no rng; fallback without data.
+func _test_glass_vignettes() -> void:
+	var levels: Dictionary = content["glass"].get("levels", {})
+	var twist := RegEx.create_from_string("\\b(dead|die[sd]?|comes? back|never return|returns?|empty)\\b")
+	for lv: Dictionary in content["calibration"]["levels"]:
+		var id := String(lv["id"])
+		var vg: Dictionary = levels.get(id, {})
+		check(not vg.is_empty(), "glass.json has level %s" % id)
+		var idle: Array = vg.get("idle", [])
+		check(idle.size() + (1 if String(lv.get("glass_peek", "")) != "" else 0) >= 3, "level %s has at least 3 idle Glass lines" % id)
+		var lines: Array = idle.duplicate()
+		for r: Dictionary in content["requests"]["requests"]:
+			var line := String(vg.get("approved", {}).get(r["id"], ""))
+			check(line.contains("{name}"), "level %s has an outcome naming the citizen for %s" % [id, r["id"]])
+			lines.append(line)
+		for line: Variant in lines:
+			check(String(line).strip_edges() != "", "level %s: no empty Glass line" % id)
+			if id == "none" or id == "retired":
+				check(twist.search(String(line).to_lower()) == null, "level %s line does not state the twist: %s" % [id, line])
+	for id: String in levels:
+		var known := false
+		for lv: Dictionary in content["calibration"]["levels"]:
+			known = known or lv["id"] == id
+		check(known, "glass.json level %s is a calibration level" % id)
+	# Behaviour, every shift: idle before any approval, the latest unnamed approval's outcome after.
+	var sim := ShiftSim.new(content, 42)
+	var ghost := ShiftSim.new(content, 42)
+	var seen_idle := {}
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		ghost.start_shift()
+		var vg: Dictionary = levels.get(sim.calibration_id(), {})
+		var idle := sim.glass_peek_line()
+		check(idle != "" and not idle.contains("{"), "day %d: idle Glass line is filled" % sim.day)
+		seen_idle[idle] = true
+		var expect := idle
+		var named_only := true
+		for c: Dictionary in sim.cases:
+			sim.decide(c, "approve")
+			ghost.decide(c, "deny")
+			if not c["named"]:
+				named_only = false
+				expect = String(vg["approved"][c["request"]["id"]]).replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
+			check(sim.glass_peek_line() == expect, "day %d: Glass shows the latest unnamed approval (or idle)" % sim.day)
+		check(named_only or sim.glass_peek_line() != idle, "day %d: approving changes what the Glass shows" % sim.day)
+		check(ghost.glass_peek_line() == idle, "day %d: denying everything keeps the idle line" % sim.day)
+		var before := sim.rng.state
+		sim.peek_glass()
+		sim.glass_peek_line()
+		check(sim.rng.state == before, "day %d: peeking uses no rng" % sim.day)
+		sim.choose_directive(String(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"]))
+		ghost.choose_directive(String(Content.directive_by_id(content, String(ghost.shift["directive"]))["options"][0]["id"]))
+		sim.end_shift()
+		ghost.end_shift()
+	check(seen_idle.size() >= 5, "idle Glass lines vary across the week (%d different)" % seen_idle.size())
+	# Approvals from yesterday do not carry over into today's first peek.
+	var carry := ShiftSim.new(content, 7)
+	carry.start_shift()
+	for c: Dictionary in carry.cases:
+		carry.decide(c, "approve")
+	carry.end_shift()
+	carry.start_shift()
+	var carry_idle := carry.glass_peek_line()
+	var levels_lines: Array = levels[carry.calibration_id()]["idle"].duplicate()
+	for lv: Dictionary in content["calibration"]["levels"]:
+		if lv["id"] == carry.calibration_id():
+			levels_lines.push_front(lv["glass_peek"])
+	check(levels_lines.has(carry_idle), "a new shift starts with an idle Glass line, not yesterday's approval")
+	# Without glass.json the Glass falls back to calibration.json glass_peek.
+	var bare := content.duplicate()
+	bare.erase("glass")
+	var fb := ShiftSim.new(bare, 3)
+	fb.start_shift()
+	fb.decide(fb.cases[0], "approve")
+	check(fb.glass_peek_line() == String(content["calibration"]["levels"][0]["glass_peek"]), "no glass.json: the level's glass_peek still shows")
+
+
+## The desk shows the vignette: approve an unnamed file, press G, see that citizen's outcome; the longest
+## outcome at every level, with the longest generated name, fits the Glass panel.
+func _test_desk_glass_vignette() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 11)
+	desk._show_intro()
+	desk._begin_cases()
+	var idx := -1
+	for i in desk.sim.cases.size():
+		if not desk.sim.cases[i]["named"]:
+			idx = i
+			break
+	check(idx >= 0, "desk glass: shift 1 has an unnamed file")
+	while desk.case_index < idx:
+		desk._stamp("deny")
+	var c: Dictionary = desk.sim.cases[idx]
+	desk._stamp("approve")
+	desk.handle_key(KEY_G)
+	await process_frame
+	var want := String(content["glass"]["levels"][desk.sim.calibration_id()]["approved"][c["request"]["id"]]).replace("{name}", String(c["name"]))
+	check(String(desk._glass_text.text) == want, "desk glass: G after approving %s shows their outcome" % c["name"])
+	# Fit: longest line per level, longest name seen over many deals.
+	var longest_name := ""
+	for s in 30:
+		var g := ShiftSim.new(content, 100 + s)
+		for d in SLICE_DAYS:
+			g.start_shift()
+			for cc: Dictionary in g.cases:
+				if String(cc["name"]).length() > longest_name.length():
+					longest_name = String(cc["name"])
+	await process_frame
+	var fits := true
+	for id: String in content["glass"]["levels"]:
+		var longest := ""
+		for line: Variant in content["glass"]["levels"][id]["approved"].values() + content["glass"]["levels"][id]["idle"]:
+			if String(line).length() > longest.length():
+				longest = String(line)
+		desk._refresh_glass(longest.replace("{name}", longest_name))
+		await process_frame
+		var lbl: Label = desk._glass_text
+		var h: float = lbl.get_line_count() * lbl.get_line_height()
+		fits = fits and _check_soft(h <= desk._glass_view.size.y, "glass %s: longest line fits (%.0f <= %.0f)" % [id, h, desk._glass_view.size.y])
+	check(fits, "every level's longest Glass line fits the Glass panel")
 	desk.queue_free()
 	await process_frame
