@@ -41,6 +41,7 @@ func _run() -> void:
 	await _test_desk_recalibration()
 	_test_heartbeat_sim()
 	await _test_desk_heartbeat()
+	_test_web_export_config()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -1014,3 +1015,37 @@ func _test_desk_heartbeat() -> void:
 	check(heard_days > 0, "the heartbeat was heard on at least one shift")
 	desk.queue_free()
 	await process_frame
+
+
+## Web export check (2026-12-03): the preset the daily export uses, and the export staying out of
+## the per-run suite. The export itself runs in tools/export_web.sh (daily only, may SKIP).
+func _test_web_export_config() -> void:
+	var cfg := ConfigFile.new()
+	check(cfg.load("res://export_presets.cfg") == OK, "web: export_presets.cfg loads")
+	var web_section := ""
+	for section in cfg.get_sections():
+		if not section.ends_with(".options") and String(cfg.get_value(section, "platform", "")) == "Web":
+			web_section = section
+	check(web_section != "", "web: a preset with platform Web exists")
+	if web_section == "":
+		return
+	check(String(cfg.get_value(web_section, "name", "")) == "Web", "web: preset is named Web (export_web.sh exports by that name)")
+	check(cfg.get_value(web_section + ".options", "variant/thread_support", true) == false,
+		"web: no-threads variant (no cross-origin isolation needed; heartbeat uses stream playback)")
+	var excl := String(cfg.get_value(web_section, "exclude_filter", ""))
+	for d in ["build/*", "tools/*", "tests/*", "docs/*"]:
+		check(excl.contains(d), "web: %s excluded from the pack" % d)
+	check(String(cfg.get_value(web_section, "export_path", "")).begins_with("build/"), "web: exports into git-ignored build/")
+	for f in ["res://tools/export_web.sh", "res://tools/web_smoke.py", "res://tools/fetch_web_templates.py"]:
+		check(FileAccess.file_exists(f), "web: %s exists" % f)
+	var test_sh := FileAccess.get_file_as_string("res://tools/test.sh")
+	check(test_sh != "" and not test_sh.contains("export_web"), "web: the export is not part of tools/test.sh (daily only)")
+	var script := FileAccess.get_file_as_string("res://tools/export_web.sh")
+	check(script.contains("exit 77") and script.contains("SKIP:"), "web: missing templates SKIP loudly (exit 77)")
+	check(script.contains("timeout 300 \"$GODOT\" --headless --path . --import"), "web: the import step runs under a timeout")
+	check(script.contains("--export-release") and script.contains("timeout 300 \"$GODOT\" --headless --path . --export-release"),
+		"web: the release export runs under a timeout (never hangs)")
+	check(script.contains("--export-debug"), "web: the smoke check uses a debug export (release hides GDScript errors)")
+	check(script.contains("did not give a Godot version"), "web: a broken GODOT binary FAILS instead of skipping")
+	var ignore := FileAccess.get_file_as_string("res://.gitignore")
+	check(ignore.contains("build/"), "web: build/ is git-ignored")
