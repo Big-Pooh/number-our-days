@@ -47,6 +47,7 @@ func _run() -> void:
 	await _test_desk_friction()
 	_test_friction_slice2()
 	_test_glass_vignettes()
+	await _test_desk_glass_vignette()
 	await _test_heartbeat_restart()
 	_test_ending_recap()
 	await _test_desk_ending_recap()
@@ -1434,7 +1435,7 @@ func _test_test_sh_error_grep() -> void:
 ## level; peeking after approving an unnamed file shows that file's outcome; no rng; fallback without data.
 func _test_glass_vignettes() -> void:
 	var levels: Dictionary = content["glass"].get("levels", {})
-	var twist := RegEx.create_from_string("\\b(dead|die[sd]?|comes? back|never return)\\b")
+	var twist := RegEx.create_from_string("\\b(dead|die[sd]?|comes? back|never return|returns?|empty)\\b")
 	for lv: Dictionary in content["calibration"]["levels"]:
 		var id := String(lv["id"])
 		var vg: Dictionary = levels.get(id, {})
@@ -1473,7 +1474,7 @@ func _test_glass_vignettes() -> void:
 			ghost.decide(c, "deny")
 			if not c["named"]:
 				named_only = false
-				expect = String(vg["approved"][c["request"]["id"]]).replace("{name}", String(c["name"]))
+				expect = String(vg["approved"][c["request"]["id"]]).replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
 			check(sim.glass_peek_line() == expect, "day %d: Glass shows the latest unnamed approval (or idle)" % sim.day)
 		check(named_only or sim.glass_peek_line() != idle, "day %d: approving changes what the Glass shows" % sim.day)
 		check(ghost.glass_peek_line() == idle, "day %d: denying everything keeps the idle line" % sim.day)
@@ -1506,3 +1507,53 @@ func _test_glass_vignettes() -> void:
 	fb.start_shift()
 	fb.decide(fb.cases[0], "approve")
 	check(fb.glass_peek_line() == String(content["calibration"]["levels"][0]["glass_peek"]), "no glass.json: the level's glass_peek still shows")
+
+
+## The desk shows the vignette: approve an unnamed file, press G, see that citizen's outcome; the longest
+## outcome at every level, with the longest generated name, fits the Glass panel.
+func _test_desk_glass_vignette() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 11)
+	desk._show_intro()
+	desk._begin_cases()
+	var idx := -1
+	for i in desk.sim.cases.size():
+		if not desk.sim.cases[i]["named"]:
+			idx = i
+			break
+	check(idx >= 0, "desk glass: shift 1 has an unnamed file")
+	while desk.case_index < idx:
+		desk._stamp("deny")
+	var c: Dictionary = desk.sim.cases[idx]
+	desk._stamp("approve")
+	desk.handle_key(KEY_G)
+	await process_frame
+	var want := String(content["glass"]["levels"][desk.sim.calibration_id()]["approved"][c["request"]["id"]]).replace("{name}", String(c["name"]))
+	check(String(desk._glass_text.text) == want, "desk glass: G after approving %s shows their outcome" % c["name"])
+	# Fit: longest line per level, longest name seen over many deals.
+	var longest_name := ""
+	for s in 30:
+		var g := ShiftSim.new(content, 100 + s)
+		for d in SLICE_DAYS:
+			g.start_shift()
+			for cc: Dictionary in g.cases:
+				if String(cc["name"]).length() > longest_name.length():
+					longest_name = String(cc["name"])
+	await process_frame
+	var fits := true
+	for id: String in content["glass"]["levels"]:
+		var longest := ""
+		for line: Variant in content["glass"]["levels"][id]["approved"].values() + content["glass"]["levels"][id]["idle"]:
+			if String(line).length() > longest.length():
+				longest = String(line)
+		desk._refresh_glass(longest.replace("{name}", longest_name))
+		await process_frame
+		var lbl: Label = desk._glass_text
+		var h: float = lbl.get_line_count() * lbl.get_line_height()
+		fits = fits and _check_soft(h <= desk._glass_view.size.y, "glass %s: longest line fits (%.0f <= %.0f)" % [id, h, desk._glass_view.size.y])
+	check(fits, "every level's longest Glass line fits the Glass panel")
+	desk.queue_free()
+	await process_frame

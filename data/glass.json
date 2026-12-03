@@ -1,5 +1,5 @@
 {
-  "_doc": "Glass vignettes, by calibration level id (data/calibration.json). When the clerk peeks: if they approved an unnamed citizen's file earlier this shift, the Glass shows the latest such file's outcome from approved[<request id>] ({name} = that citizen). Otherwise it shows idle line (day - 1) % count, where the idle lines are the level's calibration.json glass_peek followed by idle[] here. No randomness: the golden replay is unaffected. Lines at 'none' and 'retired' hint; they never state the twist.",
+  "_doc": "Glass vignettes, by calibration level id (data/calibration.json). When the clerk peeks: if they approved an unnamed citizen's file earlier this shift, the Glass shows the latest such file's outcome from approved[<request id>] ({name} = that citizen). Otherwise it shows idle line (day - 1) % count, where the idle lines are the level's calibration.json glass_peek followed by idle[] here. No randomness: the golden replay is unaffected. {name} and {glass} (the Glass's current label) are filled in. Lines at 'none' and 'retired' hint; they never state the twist.",
   "levels": {
     "none": {
       "idle": [
@@ -18,8 +18,8 @@
     },
     "retired": {
       "idle": [
-        "An empty bench in the Retirement Garden, still warm.",
-        "A tram to the Garden leaves full. Its return car is always empty."
+        "A bench in the Retirement Garden, still warm.",
+        "The Garden tram leaves full, bells ringing."
       ],
       "approved": {
         "sun_lamp": "{name} basks under a new Sun Lamp. It flickers once, like a blink.",

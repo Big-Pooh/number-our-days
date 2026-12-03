@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The Glass shows what your stamp did: peek after approving someone and you see them enjoy (and, later, pay for) what you granted; 3 different idle scenes per stage of the reveal.
 - Tooling: the test suite now fails on any engine "ERROR:" line, not only script and parse errors (with a self-test that proves it).
 - Every ending now ends with "Your record": how many files you approved and denied, how often you defied the Board, and what became of Mira.
 - Shift 1 (the tutorial) now always has at least one file you should DENY, placed as early as possible; cutting a heartbeat short no longer prints engine errors (27 per test run before).
