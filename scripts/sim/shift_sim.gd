@@ -151,12 +151,27 @@ func price_text(req: Dictionary) -> String:
 	return "%.1f %s (%s)" % [float(req.get("years_cost", 0.0)), cur, credits]
 
 
-## What the Glass shows when the clerk peeks, from the current calibration level's glass_peek (data/calibration.json).
+## What the Glass shows when the clerk peeks (data/glass.json). The latest unnamed citizen approved this
+## shift: their request's outcome at this calibration level. Otherwise an idle line, (day - 1) % count of
+## [calibration.json glass_peek] + glass.json idle. No rng (peeking never changes the deal).
 func glass_peek_line() -> String:
+	var vg: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {})
+	var outcomes: Dictionary = vg.get("approved", {})
+	for i in range(history.size() - 1, -1, -1):
+		var h: Dictionary = history[i]
+		if int(h["day"]) != day:
+			break
+		if h["verdict"] == "approve" and not bool(h.get("named", false)) and outcomes.has(String(h.get("request", ""))):
+			return String(outcomes[h["request"]]).replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
+	var idle: Array[String] = []
 	for lv: Dictionary in content["calibration"]["levels"]:
-		if lv["id"] == calibration_id():
-			return String(lv.get("glass_peek", ""))
-	return ""
+		if lv["id"] == calibration_id() and String(lv.get("glass_peek", "")) != "":
+			idle.append(String(lv["glass_peek"]))
+	for line: Variant in vg.get("idle", []):
+		idle.append(String(line))
+	if idle.is_empty():
+		return ""
+	return idle[maxi(day - 1, 0) % idle.size()].replace("{glass}", glass_noun())
 
 
 ## The heartbeat's speed for a request's hidden years_cost; 0 when the heartbeat is not active yet.
@@ -211,6 +226,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	_apply(delta)
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
+		"request": String(req.get("id", "")), "named": bool(case.get("named", false)),
 		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules),
 	}
 	history.append(entry)
