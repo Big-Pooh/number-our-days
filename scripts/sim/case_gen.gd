@@ -4,8 +4,9 @@ extends RefCounted
 
 
 ## `rules` + `min_deny` (from the shift's data): if fewer than `min_deny` files should be denied,
-## unnamed files are re-dealt (same seeded rng) until enough match a rule. With min_deny 0 the
-## rng is never drawn again, so shifts without it deal exactly as before.
+## unnamed files are re-dealt, earliest first (so shift 1's full tip sits near the DENY), with the
+## same seeded rng until enough match a rule. A re-deal draws extra numbers from the shared rng, so
+## on those seeds every LATER shift deals differently too (golden plans may move if seeds change).
 static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNumberGenerator, named_years: Dictionary, rules: Array = [], min_deny: int = 0) -> Array:
 	var cit: Dictionary = content["citizens"]
 	var out := []
@@ -69,7 +70,7 @@ static func _ensure_denials(content: Dictionary, day: int, cases: Array, rng: Ra
 		elif not bool(cases[i]["named"]):
 			open.append(i)
 	while denies < min_deny and not open.is_empty():
-		var i: int = open.pop_at(rng.randi_range(0, open.size() - 1))
+		var i: int = open.pop_front()
 		for t in REDEAL_TRIES:
 			var c := _random_case(content, day, i, rng)
 			if Rules.correct_verdict(c, rules) == "deny":

@@ -1228,12 +1228,20 @@ func _test_friction_slice2() -> void:
 	rng.seed = 5
 	var many := CaseGen.make_cases(content, 1, 3, rng, {}, s1["rules"], 99)
 	check(many.size() == 3, "min_deny larger than the files available still terminates")
-	# Only shifts that set min_deny re-deal: every other shift's rng path is the plain one.
-	var other := 0
-	for sh: Dictionary in content["shifts"]["shifts"]:
-		if sh.has("min_deny"):
-			other += 1
-	check(other == 1, "only shift 1 sets min_deny")
+	# Every shift that sets min_deny gets at least that many files to deny (seeded sweep).
+	var under := 0
+	for sd in range(1, 101):
+		var sw := ShiftSim.new(content, sd)
+		for d in SLICE_DAYS:
+			sw.start_shift()
+			var need := int(sw.shift.get("min_deny", 0))
+			var got := 0
+			for c: Dictionary in sw.cases:
+				if Rules.correct_verdict(c, sw.shift["rules"]) == "deny":
+					got += 1
+			if got < need:
+				under += 1
+	check(under == 0, "every shift with min_deny deals at least that many denials over 100 seeds x 7 shifts")
 
 
 func _test_heartbeat_restart() -> void:

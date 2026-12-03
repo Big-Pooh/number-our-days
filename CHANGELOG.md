@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Shift 1 (the tutorial) now always has at least one file you should DENY, placed as early as possible; cutting a heartbeat short no longer prints engine errors (27 per test run before).
 - Friction fixes: once prices turn into Years, the old Comfort Credits price stays beside them, so the "above 80 Comfort Credits" rule can still be checked; "Comfort Units" typo fixed; the Retirement Garden peek no longer spells out the twist; shift 5 tips you to hover the price and listen.
 - Heartbeat no longer loses its last beat when the browser stutters; the web smoke check now plays to shift 5 and hovers and clicks a price to hear (well, count) the heartbeat.
 - Tooling: a daily web export check (tools/export_web.sh --smoke) builds the browser version headless and plays its first file in headless Chromium; it skips loudly when export templates are missing. Nothing is published.

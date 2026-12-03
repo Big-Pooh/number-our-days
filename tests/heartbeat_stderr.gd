@@ -5,6 +5,7 @@ extends SceneTree
 
 
 func _initialize() -> void:
+	create_timer(10.0).timeout.connect(quit.bind(2))  # never hang the parent's OS.execute
 	_run()
 
 
@@ -21,6 +22,8 @@ func _run() -> void:
 	hb.play(70.0, 1)
 	hb.stop()
 	hb.queue_free()
+	await process_frame
+	await process_frame
 	await process_frame
 	print("HEARTBEAT_STDERR_DONE")
 	quit(0)
