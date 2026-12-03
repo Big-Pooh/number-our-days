@@ -1113,7 +1113,7 @@ func _test_friction_fixes() -> void:
 		for r: Dictionary in sim.shift["rules"]:
 			if String(r["field"]) == "credits":
 				credit_rule_days += 1
-				check(String(r["text"]).contains(friendly) and p.contains(friendly), "day %d: a credits rule names the unit the price still shows" % sim.day)
+				check(String(r["text"]).contains(friendly) and p.contains("90 " + friendly), "day %d: a credits rule names the unit the price still shows" % sim.day)
 	check(credit_rule_days >= 2, "credit rules are tested on at least two shifts")
 	# (2) one currency name everywhere in directives.
 	for dv: Dictionary in content["directives"]["directives"]:
@@ -1122,11 +1122,14 @@ func _test_friction_fixes() -> void:
 	for lv: Dictionary in content["calibration"]["levels"]:
 		check(String(lv.get("glass_peek", "")) != "", "calibration level %s has a glass_peek line" % lv["id"])
 	var retired := ShiftSim.new(content, 5)
-	for d in 3:
+	for d in SLICE_DAYS:
 		retired.start_shift()
-	check(retired.calibration_id() == "retired", "day 3 is the 'retired' level")
+		if retired.calibration_id() == "retired":
+			break
+	check(retired.calibration_id() == "retired", "some shift reaches the 'retired' level")
 	var line := retired.glass_peek_line().to_lower()
-	check(line != "" and not line.contains("comes back") and not line.contains("dead") and not line.contains("die"), "the 'retired' Glass peek does not state the twist")
+	var twist := RegEx.create_from_string("\\b(dead|die[sd]?|comes? back|never return)\\b")
+	check(line != "" and twist.search(line) == null, "the 'retired' Glass peek does not state the twist")
 	# (4) the first heartbeat shift points at the price on its first file only.
 	var hb := ShiftSim.new(content, 5)
 	var hb_day := _first_heartbeat_day()

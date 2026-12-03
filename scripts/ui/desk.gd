@@ -597,7 +597,6 @@ func _show_case() -> void:
 		_show_directive()
 		return
 	var c: Dictionary = sim.cases[case_index]
-	var lab := sim.labels()
 	var req: Dictionary = c["request"]
 	var price := sim.price_text(req)
 	if sim.heartbeat_active():
