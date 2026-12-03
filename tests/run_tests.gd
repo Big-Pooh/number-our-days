@@ -43,6 +43,8 @@ func _run() -> void:
 	await _test_desk_heartbeat()
 	_test_web_export_config()
 	_test_smoke_trace()
+	_test_friction_fixes()
+	await _test_desk_friction()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -390,9 +392,16 @@ func _test_tutorial_data() -> void:
 			if ch >= "0" and ch <= "9":
 				has_digit = true
 		check(not has_digit or String(h).contains(rule_value), "a shift 1 hint that quotes a number quotes the rule's value (%s)" % rule_value)
+	# Stricter than "only shift 1 has hints" (friction fix 4): hints on exactly shift 1 and the first
+	# heartbeat shift, a welcome only on shift 1; any other shift with either fails.
+	var hb_day := _first_heartbeat_day()
+	check(hb_day > 1, "a later shift starts the heartbeat (day %d)" % hb_day)
 	for s in content["shifts"]["shifts"]:
-		if int(s["day"]) > 1:
-			check(s.get("hints", []).is_empty() and String(s.get("welcome", "")) == "", "only shift 1 is a tutorial (day %d)" % int(s["day"]))
+		var d := int(s["day"])
+		var has_hints: bool = not s.get("hints", []).is_empty()
+		check(has_hints == (d == 1 or d == hb_day), "hints only on shift 1 and the first heartbeat shift (day %d)" % d)
+		if d > 1:
+			check(String(s.get("welcome", "")) == "", "only shift 1 has a welcome (day %d)" % d)
 	var sim := ShiftSim.new(content, 7)
 	sim.start_shift()
 	check(sim.intro_line() == String(s1["welcome"]), "shift 1 intro uses the welcome")
@@ -1072,3 +1081,87 @@ func _test_smoke_trace() -> void:
 		check(e[0].contains(e[1]), "smoke trace: game prints '%s'" % e[1])
 		check(py.contains(e[2]), "smoke trace: web_smoke.py parses '%s'" % e[2])
 	check(desk_src.contains('meta_clicked.connect(_inspect_price.bind("click"))'), "smoke trace: a click is traced as a click")
+
+
+# ---------- first-tester friction fixes, slice 1 (Playtest by 6 Dec) ----------
+
+## The first day whose calibration level makes the price beat (data-driven), or -1.
+func _first_heartbeat_day() -> int:
+	var sim := ShiftSim.new(content, 1)
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		if sim.heartbeat_active():
+			return sim.day
+	return -1
+
+
+func _test_friction_fixes() -> void:
+	var sim := ShiftSim.new(content, 5)
+	var friendly := String(content["calibration"]["levels"][0]["labels"]["currency"])
+	var req := {"credits": 90, "years_cost": 3.0}
+	var credit_rule_days := 0
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		var p := sim.price_text(req)
+		var cur := String(sim.labels()["currency"])
+		check(p.contains("90 " + friendly), "day %d: the price always shows its %s" % [sim.day, friendly])
+		if cur != friendly:
+			check(p.begins_with("3.0 " + cur), "day %d: the renamed currency comes first (%s)" % [sim.day, p])
+		else:
+			check(p == "90 " + friendly, "day %d: before calibration the price is credits only" % sim.day)
+		# (1) any rule on credits must be checkable from what the price shows.
+		for r: Dictionary in sim.shift["rules"]:
+			if String(r["field"]) == "credits":
+				credit_rule_days += 1
+				check(String(r["text"]).contains(friendly) and p.contains(friendly), "day %d: a credits rule names the unit the price still shows" % sim.day)
+	check(credit_rule_days >= 2, "credit rules are tested on at least two shifts")
+	# (2) one currency name everywhere in directives.
+	for dv: Dictionary in content["directives"]["directives"]:
+		check(not String(dv["text"]).contains("Comfort Units"), "directive %s says Comfort Credits, not Units" % dv["id"])
+	# (3) every level has a Glass peek line; the 'retired' one hints, it does not state the twist.
+	for lv: Dictionary in content["calibration"]["levels"]:
+		check(String(lv.get("glass_peek", "")) != "", "calibration level %s has a glass_peek line" % lv["id"])
+	var retired := ShiftSim.new(content, 5)
+	for d in 3:
+		retired.start_shift()
+	check(retired.calibration_id() == "retired", "day 3 is the 'retired' level")
+	var line := retired.glass_peek_line().to_lower()
+	check(line != "" and not line.contains("comes back") and not line.contains("dead") and not line.contains("die"), "the 'retired' Glass peek does not state the twist")
+	# (4) the first heartbeat shift points at the price on its first file only.
+	var hb := ShiftSim.new(content, 5)
+	var hb_day := _first_heartbeat_day()
+	for d in hb_day:
+		hb.start_shift()
+	check(hb.hint_for(0).to_lower().contains("price"), "first heartbeat shift: file 1 hint points at the price")
+	check(hb.hint_for(1) == "", "first heartbeat shift: only file 1 has a hint")
+
+
+func _test_desk_friction() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 17)
+	var hb_day := _first_heartbeat_day()
+	var label := String(content["shifts"]["hint_label"])
+	var friendly := String(content["calibration"]["levels"][0]["labels"]["currency"])
+	var ok := true
+	for d in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		var day: int = desk.sim.day
+		var req: Dictionary = desk.sim.cases[0]["request"]
+		var shown := String(desk._file_text.text)
+		ok = ok and _check_soft(shown.contains("%d %s" % [int(req["credits"]), friendly]), "day %d: the file shows the price in %s" % [day, friendly])
+		if day == hb_day:
+			ok = ok and _check_soft(shown.contains(label + ": " + desk.sim.hint_for(0)), "day %d: file 1 shows the price tip" % day)
+			desk._stamp(Rules.correct_verdict(desk.sim.cases[0], desk.sim.shift["rules"]))
+			ok = ok and _check_soft(not String(desk._file_text.text).contains(label + ":"), "day %d: file 2 has no tip" % day)
+		desk._peek()
+		ok = ok and _check_soft(String(desk._glass_text.text) == desk.sim.glass_peek_line(), "day %d: peeking shows the level's Glass line" % day)
+		while desk.case_index < desk.sim.cases.size():
+			desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+		desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
+	check(ok, "desk friction fixes: credits always readable, price tip on the first heartbeat file, Glass peek from data")
+	desk.queue_free()
+	await process_frame

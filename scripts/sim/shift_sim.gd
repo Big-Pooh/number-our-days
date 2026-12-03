@@ -137,6 +137,27 @@ func heartbeat_active() -> bool:
 	return from_i >= 0 and cur_i >= from_i
 
 
+## The price line on a file. Before calibration renames the currency: "30 Comfort Credits". After: the
+## new unit first, the friendly credits kept in brackets so credit rules stay checkable:
+## "1.5 Years (30 Comfort Credits)". The friendly name is the first calibration level's currency.
+func price_text(req: Dictionary) -> String:
+	var levels: Array = content["calibration"]["levels"]
+	var friendly := String(levels[0]["labels"].get("currency", "")) if not levels.is_empty() else ""
+	var cur := String(labels().get("currency", friendly))
+	var credits := "%d %s" % [int(req.get("credits", 0)), friendly]
+	if cur == friendly:
+		return credits
+	return "%.1f %s (%s)" % [float(req.get("years_cost", 0.0)), cur, credits]
+
+
+## What the Glass shows when the clerk peeks, from the current calibration level's glass_peek (data/calibration.json).
+func glass_peek_line() -> String:
+	for lv: Dictionary in content["calibration"]["levels"]:
+		if lv["id"] == calibration_id():
+			return String(lv.get("glass_peek", ""))
+	return ""
+
+
 ## The heartbeat's speed for a request's hidden years_cost; 0 when the heartbeat is not active yet.
 func heartbeat_bpm(years_cost: float) -> float:
 	if not heartbeat_active():

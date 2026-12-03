@@ -11,7 +11,7 @@
       {"id": "refuse", "label": "Decide each file on its merits", "deltas": {"compliance": -1, "conscience": 1}},
       {"id": "fudge", "label": "Log approvals you didn't make", "deltas": {"truth": 1, "clock": -1}}
     ]},
-    {"id": "d_rebalance", "text": "Citizen Ilie Stan has requested a transfer of 4 Comfort Units from his daughter's account. Authorise.", "options": [
+    {"id": "d_rebalance", "text": "Citizen Ilie Stan has requested a transfer of 4 Comfort Credits from his daughter's account. Authorise.", "options": [
       {"id": "comply", "label": "Authorise the transfer", "deltas": {"compliance": 1, "conscience": -2}},
       {"id": "refuse", "label": "Refuse to authorise", "deltas": {"compliance": -1, "conscience": 2}},
       {"id": "fudge", "label": "Lose the paperwork", "deltas": {"conscience": 1, "clock": -1}}
