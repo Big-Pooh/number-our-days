@@ -50,7 +50,7 @@ func play(bpm: float, beats: int) -> bool:
 	_left = mono.size() / MIX_RATE
 	plays += 1
 	last_bpm = bpm
-	# One long-lived playback: between heartbeats the generator simply runs dry (silence).
+	# Between heartbeats the generator runs dry (silence); stop() ends the playback, so restart it.
 	if not _player.playing:
 		_player.play()
 	set_process(true)
@@ -64,10 +64,10 @@ func stop() -> void:
 	_pos = 0
 	_left = 0.0
 	set_process(false)
+	# Stopping drops the queued samples; the next play() starts a fresh, empty playback.
+	# (clear_buffer() refuses while the playback is active and prints an engine ERROR.)
 	if _player.playing:
-		var pb := _player.get_stream_playback() as AudioStreamGeneratorPlayback
-		if pb:
-			pb.clear_buffer()
+		_player.stop()
 
 
 ## Stop before leaving the tree so the audio server lets go of the generator playback.
