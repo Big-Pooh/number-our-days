@@ -2,3 +2,4 @@
 build/
 *.tmp
 /tests/out/
+__pycache__/

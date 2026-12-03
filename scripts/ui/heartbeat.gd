@@ -81,6 +81,8 @@ func _process(delta: float) -> void:
 	_left -= delta
 	if _left <= 0.0:
 		_left = 0.0
+		# pushed < total means the audio server never pulled the samples (e.g. no AudioContext).
+		SmokeTrace.say("heartbeat done pushed %d of %d frames" % [_pos, _frames.size()])
 		_frames = PackedVector2Array()
 		set_process(false)
 
