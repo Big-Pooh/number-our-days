@@ -26,6 +26,7 @@ func _run() -> void:
 	_test_endings_reachable()
 	_test_golden_replay()
 	_test_balance_pass()
+	_test_endings_honesty()
 	await _test_boot()
 	await _test_desk_citation()
 	_test_tutorial_data()
@@ -281,6 +282,55 @@ func _test_balance_pass() -> void:
 	var zero := ShiftSim.new(content, 1)
 	zero.scores["planet"] = -5
 	check(is_equal_approx(zero.smog(), 0.0), "balance: smog() clamps below 0")
+
+
+# ---------- endings honesty (Playtest by 6 Dec) ----------
+
+## Like play(), but the stamp policy can switch from "rules" to "kind" from a given shift.
+func _play_from(seed_value: int, stamp_policy: String, kind_from: int, directive_choices: Array) -> ShiftSim:
+	var sim := ShiftSim.new(content, seed_value)
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		for c in sim.cases:
+			var verdict := Rules.correct_verdict(c, sim.shift["rules"])
+			if stamp_policy == "approve_all":
+				verdict = "approve"
+			elif stamp_policy == "kind" and d + 1 >= kind_from:
+				var after := float(c["years_left"]) - float(c["request"]["years_cost"])
+				if after < ShiftSim.PROTECT_THRESHOLD_YEARS:
+					verdict = "deny"
+			sim.decide(c, verdict)
+		sim.choose_directive(directive_choices[d])
+		sim.end_shift()
+	return sim
+
+
+func _test_endings_honesty() -> void:
+	# Caretaker says "the surface begins to breathe": it needs a sky that is not grey (planet <= 70).
+	var caretaker := {}
+	for e: Dictionary in content["endings"]["endings"]:
+		if String(e["id"]) == "caretaker":
+			caretaker = e
+	var has_planet_cap := false
+	for cond: Dictionary in caretaker.get("conditions", []):
+		if String(cond.get("score", "")) == "planet" and String(cond.get("op", "")) == "<=" and int(cond.get("value", 999)) <= 70:
+			has_planet_cap = true
+	check(has_planet_cap, "endings honesty: Caretaker requires planet <= 70")
+	var vents := ["refuse", "refuse", "refuse", "refuse", "refuse", "refuse", "fudge"]
+	check(String(content["directives"]["directives"][6]["options"][2]["id"]) == "fudge" and (content["directives"]["directives"][6]["options"][2].get("flags", []) as Array).has("vents_opened"), "endings honesty: day-7 'fudge' opens the vents (the sweep below relies on it)")
+	var leaks := 0
+	var kind_hits := 0
+	for s in 200:
+		if _play_from(s, "approve_all", 1, vents).ending()["id"] == "caretaker":
+			leaks += 1
+		if _play_from(s, "kind", 5, vents).ending()["id"] == "caretaker":
+			kind_hits += 1
+	check(leaks == 0, "endings honesty: approve-all + refuse + vents never reaches Caretaker on seeds 0-199 (got %d)" % leaks)
+	check(kind_hits >= 190, "endings honesty: kind-from-shift-5 + refuse + vents reaches Caretaker on >= 95%% of seeds 0-199 (got %d)" % kind_hits)
+	var pinned := _play_from(42, "kind", 5, vents)
+	check(pinned.ending()["id"] == "caretaker" and int(pinned.scores["planet"]) <= 70, "endings honesty: pinned seed 42 (kind from shift 5, refuse, vents) reaches Caretaker")
+	var grey := _play_from(42, "approve_all", 1, vents)
+	check(grey.ending()["id"] != "caretaker" and int(grey.scores["planet"]) > 70, "endings honesty: pinned seed 42 (approve all, refuse, vents) ends grey and not Caretaker")
 
 
 # ---------- boot smoke ----------
