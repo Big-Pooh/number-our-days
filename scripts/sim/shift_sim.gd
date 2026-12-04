@@ -167,7 +167,7 @@ func shift_summary() -> Array[String]:
 	out.append(files.replace("{approved}", str(approved)).replace("{total}", str(total)).replace("{denied}", str(total - approved)))
 	var cite_label := String(content["shifts"].get("citation_slip", {}).get("summary_label", "Citations"))
 	out.append("%s: %d" % [cite_label, citations_on_day(day)])
-	var mood := board_mood_line(int(scores["compliance"]) - shift_start_compliance)
+	var mood := board_mood_line(int(scores["compliance"]) - shift_start_compliance, citations_on_day(day))
 	if mood != "":
 		out.append(mood)
 	return out
@@ -188,10 +188,13 @@ func summary_title() -> String:
 	return String(content["shifts"].get("summary", {}).get("title", "End of shift {day}")).replace("{day}", str(day))
 
 
-## The Board's mood for a shift's compliance change: the first data/shifts.json summary.board_mood band
-## whose at_least the change reaches; a band without at_least is the floor. "" when no band matches.
-func board_mood_line(change: int) -> String:
+## The Board's mood for a shift's compliance change and citations: the first data/shifts.json
+## summary.board_mood band whose at_least the change reaches and whose max_citations (if any) the
+## citations do not exceed; a band without at_least is the floor. "" when no band matches.
+func board_mood_line(change: int, citations: int = 0) -> String:
 	for band: Dictionary in content["shifts"].get("summary", {}).get("board_mood", []):
+		if band.has("max_citations") and citations > int(band["max_citations"]):
+			continue
 		if not band.has("at_least") or change >= int(band["at_least"]):
 			return String(band.get("text", ""))
 	return ""
