@@ -726,21 +726,25 @@ func _directive_chosen(option_id: String) -> void:
 
 
 func _show_summary() -> void:
-	var approved := 0
-	var total := 0
-	for h in sim.history:
-		if int(h["day"]) == sim.day:
-			total += 1
-			if h["verdict"] == "approve":
-				approved += 1
 	_citation.visible = false
-	_overlay_text.text = "[center][b]End of shift %d[/b]\n\nApproved %d of %d files.\n%s: %d\nThe Board is %s.[/center]" % [sim.day, approved, total, String(sim.content["shifts"]["citation_slip"].get("summary_label", "Citations")), sim.citations_on_day(sim.day), "pleased" if int(sim.scores["compliance"]) > 0 else "watching"]
+	# ShiftSim.shift_summary (data/shifts.json summary): counts, citations and the Board's mood; then a
+	# blank line and Mira's visit (data/citizens.json), in italics, so she is the last thing read.
+	var txt := "[center][b]%s[/b]\n\n%s" % [_bb_escape(sim.summary_title()), _bb_escape("\n".join(sim.shift_summary()))]
+	var named := sim.named_summary_lines()
+	if not named.is_empty():
+		txt += "\n\n[i]%s[/i]" % _bb_escape("\n".join(named))
+	_overlay_text.text = txt + "[/center]"
 	_clear_overlay_buttons()
 	if sim.is_finished():
 		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_ending))
 	else:
 		_overlay_buttons.add_child(_button("Next shift  (Enter)", _show_intro))
 	_update_status()
+
+
+## Data text shown inside BBCode: a literal "[" must not open a tag.
+static func _bb_escape(t: String) -> String:
+	return t.replace("[", "[lb]")
 
 
 func _show_ending() -> void:

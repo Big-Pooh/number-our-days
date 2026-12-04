@@ -60,6 +60,8 @@ func _run() -> void:
 	_test_test_sh_error_grep()
 	_test_stamp_sound()
 	await _test_desk_stamp_sound()
+	_test_shift_summary()
+	await _test_desk_shift_summary()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -2006,5 +2008,172 @@ func _test_desk_stamp_sound() -> void:
 		check(not snd.is_sounding(), "desk stamp sound: the intro card (and Start over) stops a ringing chime")
 	# The heartbeat is a separate voice: a stamp sound never blocks the next price's heartbeat.
 	check(desk._heartbeat != null and desk._heartbeat != snd, "desk stamp sound: its own voice, apart from the heartbeat")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- shift summary (Playtest by 6 Dec) ----------
+
+## Plays the current shift of `sim`: Mira (the named file) gets `mira_verdict` ("" = by the rules),
+## every other file gets the right verdict unless `all_wrong`; then directive option `choice`.
+func _play_shift(sim: ShiftSim, mira_verdict: String, all_wrong: bool, choice: String) -> void:
+	for c: Dictionary in sim.cases:
+		var correct := Rules.correct_verdict(c, sim.shift["rules"])
+		var v := correct
+		if all_wrong:
+			v = "deny" if correct == "approve" else "approve"
+		if bool(c["named"]) and mira_verdict != "":
+			v = mira_verdict
+		sim.decide(c, v)
+	sim.choose_directive(choice)
+	sim.end_shift()
+
+
+func _test_shift_summary() -> void:
+	var sm: Dictionary = content["shifts"].get("summary", {})
+	var bands: Array = sm.get("board_mood", [])
+	check(String(sm.get("title", "")).contains("{day}") and String(sm.get("files", "")).contains("{approved}") and String(sm.get("files", "")).contains("{denied}"), "data/shifts.json summary has a title with {day} and a files line with approved and denied")
+	check(bands.size() >= 3 and not (bands.back() as Dictionary).has("at_least"), "summary.board_mood has >= 3 bands and ends with a floor band (no at_least)")
+	var desc := true
+	for i in range(1, bands.size() - 1):
+		desc = desc and int(bands[i]["at_least"]) < int(bands[i - 1]["at_least"])
+	check(desc, "board_mood bands go from the highest at_least down")
+	var mira: Dictionary = content["citizens"]["named"][0]
+	check((mira.get("summary_approved", []) as Array).size() >= 2 and String(mira.get("summary_denied", "")) != "", "Mira has >= 2 summary_approved lines and a summary_denied line")
+	var typed := mira.get("summary_approved") is Array and mira.get("summary_denied") is String and sm.get("title") is String and sm.get("files") is String
+	for l: Variant in mira.get("summary_approved", []):
+		typed = typed and l is String
+	for b: Variant in bands:
+		typed = typed and b is Dictionary and (b as Dictionary).get("text") is String
+	check(typed, "summary data types: summary_approved is an array of strings, summary_denied/title/files strings, mood bands {text}")
+	var timeless := true
+	for l: Variant in (mira.get("summary_approved", []) as Array) + [mira.get("summary_denied", "")]:
+		timeless = timeless and _check_soft(not String(l).to_lower().contains("tomorrow"), "Mira summary line shown on the last shift too: no 'tomorrow': %s" % l)
+	check(timeless, "Mira's summary lines read true on the last shift (no 'tomorrow')")
+	var probe := ShiftSim.new(content, 1)
+	var top := int(bands[0]["at_least"])
+	check(probe.board_mood_line(top) == String(bands[0]["text"]) and probe.board_mood_line(top - 1) == String(bands[1]["text"]), "board mood: the top band starts exactly at its at_least")
+	check(probe.board_mood_line(-99) == String(bands.back()["text"]), "board mood: a big loss reads as the floor band")
+	check(bands[0].has("max_citations") and probe.board_mood_line(99, int(bands[0]["max_citations"]) + 1) != String(bands[0]["text"]), "board mood: a cited shift is never 'pleased', however much compliance it earned")
+	# Day 4 (8 files): two wrong denials and comply still nets >= the top at_least, but must not please.
+	var cited := ShiftSim.new(content, 31)
+	for d in 3:
+		cited.start_shift()
+		_play_shift(cited, "", false, "comply")
+	cited.start_shift()
+	var wrong := 0
+	for c: Dictionary in cited.cases:
+		var cv := Rules.correct_verdict(c, cited.shift["rules"])
+		if cv == "approve" and wrong < 2:
+			cv = "deny"
+			wrong += 1
+		cited.decide(c, cv)
+	cited.choose_directive("comply")
+	cited.end_shift()
+	check(wrong == 2 and cited.shift_summary()[2] != String(bands[0]["text"]), "day 4 with two citations and comply: the Board is not pleased (%s)" % cited.shift_summary()[2])
+	# A clean shift: counts match the history, no citations, the Board pleased; judged on this shift only.
+	var sim := ShiftSim.new(content, 31)
+	sim.start_shift()
+	_play_shift(sim, "", false, "comply")
+	var lines := sim.shift_summary()
+	var approved := 0
+	for h: Dictionary in sim.history:
+		if h["verdict"] == "approve":
+			approved += 1
+	var want := String(sm["files"]).replace("{approved}", str(approved)).replace("{total}", str(sim.cases.size())).replace("{denied}", str(sim.cases.size() - approved))
+	check(lines.size() == 3 and lines[0] == want, "summary line 1: files approved of total and denied (%s)" % lines[0])
+	check(lines[1] == "%s: 0" % content["shifts"]["citation_slip"]["summary_label"], "summary line 2: no citations on a clean shift")
+	check(lines[2] == String(bands[0]["text"]), "summary line 3: a clean shift that complies pleases the Board")
+	check(sim.summary_title() == String(sm["title"]).replace("{day}", "1"), "summary title names the shift")
+	# Day 2, everything wrong: the mood follows this shift alone, not the run so far.
+	sim.start_shift()
+	_play_shift(sim, "", true, "refuse")
+	lines = sim.shift_summary()
+	check(lines[1] == "%s: %d" % [content["shifts"]["citation_slip"]["summary_label"], sim.cases.size()], "every file wrong: every file cited")
+	check(lines[2] == String(bands.back()["text"]), "a shift of wrong stamps and a refusal disappoints the Board")
+	sim.start_shift()
+	_play_shift(sim, "", false, "comply")
+	check(sim.shift_summary()[2] == String(bands[0]["text"]), "the next clean shift pleases it again (mood is per shift, not cumulative)")
+	# Mira: approved -> a summary_approved line, denied -> summary_denied, her name filled in.
+	var a := ShiftSim.new(content, 31)
+	a.start_shift()
+	_play_shift(a, "approve", false, "comply")
+	var named := a.named_summary_lines()
+	check(named.size() == 1 and named[0] == String(mira["summary_approved"][0]).replace("{name}", String(mira["name"])), "approving Mira on shift 1 gives the first summary_approved line")
+	var dn := ShiftSim.new(content, 31)
+	dn.start_shift()
+	_play_shift(dn, "deny", false, "comply")
+	check(dn.named_summary_lines() == [String(mira["summary_denied"]).replace("{name}", String(mira["name"]))], "denying Mira gives the summary_denied line")
+	check(not String(dn.named_summary_lines()[0]).contains("{"), "no unfilled placeholder in Mira's line")
+	# Approving her every shift: the line never goes back to a younger band and reaches a later one.
+	var w := ShiftSim.new(content, 31)
+	var src: Array = mira["summary_approved"]
+	var last_i := 0
+	var mono := true
+	for d in SLICE_DAYS:
+		w.start_shift()
+		_play_shift(w, "approve", false, "comply")
+		var i := -1
+		for k in src.size():
+			if w.named_summary_line("mira") == String(src[k]).replace("{name}", String(mira["name"])):
+				i = k
+		mono = mono and _check_soft(i >= last_i, "day %d: Mira's summary band %d not younger than %d" % [w.day, i, last_i])
+		last_i = maxi(i, last_i)
+	check(mono and last_i > 0, "approving Mira every shift: her summary line ages and never goes back (last band %d)" % last_i)
+	# Her file did not come today: no line. Missing data: defaults, no crash.
+	var none := ShiftSim.new(content, 31)
+	none.start_shift()
+	check(none.named_summary_lines().is_empty() and none.named_summary_line("nobody") == "", "no Mira line before her file is stamped, none for an unknown citizen")
+	var bare_c: Dictionary = content.duplicate(true)
+	bare_c["shifts"].erase("summary")
+	var bare := ShiftSim.new(bare_c, 31)
+	bare.start_shift()
+	_play_shift(bare, "", false, "comply")
+	check(bare.shift_summary().size() == 2 and bare.summary_title() == "End of shift 1" and bare.board_mood_line(5) == "", "summary data missing: default files line and title, no mood line")
+	# Pure: asking for the summary never touches the rng (the deal stays the same).
+	var st := sim.rng.state
+	sim.shift_summary()
+	sim.named_summary_lines()
+	check(sim.rng.state == st, "shift summary draws no random numbers")
+
+
+func _test_desk_shift_summary() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	var shows := true
+	var fits := true
+	# Every shift, Mira approved (her line ages) and once more with her most worn line and the floor mood.
+	for worn in [false, true]:
+		var sim := ShiftSim.new(Content.load_all(), 77)
+		desk.sim = sim
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			if worn:
+				sim.named_years["mira"] = 0.01
+			_play_shift(sim, "approve", worn, "refuse" if worn else "comply")
+			desk._show_summary()
+			await process_frame
+			var txt := String(desk._overlay_text.text)
+			shows = shows and _check_soft(txt.contains(sim.summary_title()), "day %d: summary title shows" % sim.day)
+			for line: String in sim.shift_summary():
+				shows = shows and _check_soft(txt.contains(line), "day %d: summary shows '%s'" % [sim.day, line])
+			var named := sim.named_summary_lines()
+			shows = shows and _check_soft(named.size() == 1 and txt.contains("[i]%s[/i]" % named[0]), "day %d: Mira's line shows, in italics" % sim.day)
+			fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d (worn=%s): summary fits without scrolling" % [sim.day, worn])
+	check(shows, "every shift summary shows its title, counts, citations, the Board's mood and Mira's line")
+	check(fits, "every shift summary, including Mira's most worn line, fits the card (1280x720)")
+	check(desk._overlay_buttons.get_child_count() == 1, "summary has one button (Clock out on the last shift)")
+	# Start over after a full run: shift 1's summary counts and judges shift 1 alone.
+	desk._show_ending()
+	desk.handle_key(KEY_ENTER)
+	var fresh: ShiftSim = desk.sim
+	check(fresh != null and fresh.day == 1 and fresh.shift_start_compliance == 0, "Start over: a fresh run, compliance baseline 0")
+	_play_shift(fresh, "", false, "comply")
+	desk._show_summary()
+	var ft := String(desk._overlay_text.text)
+	check(ft.contains(fresh.summary_title()) and ft.contains(fresh.shift_summary()[0]) and fresh.shift_summary()[0].contains(" of %d " % fresh.cases.size()) and fresh.shift_summary()[2] == String(content["shifts"]["summary"]["board_mood"][0]["text"]), "after Start over, shift 1's summary shows day-1 counts and a pleased Board")
 	desk.queue_free()
 	await process_frame

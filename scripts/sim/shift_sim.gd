@@ -21,6 +21,7 @@ var peeked_this_shift := false
 var directive_done := false
 var history: Array = []  ## one entry per decision, for summaries and tests
 var directive_log: Array[Dictionary] = []  ## one {"day", "directive", "option"} per answered directive, for the ending recap
+var shift_start_compliance := 0  ## compliance when the current shift began, so the summary can judge this shift alone
 
 
 func _init(p_content: Dictionary = {}, p_seed: int = 1) -> void:
@@ -40,6 +41,7 @@ func start_shift() -> Dictionary:
 	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)))
 	peeked_this_shift = false
 	directive_done = false
+	shift_start_compliance = int(scores["compliance"])
 	return shift
 
 
@@ -139,8 +141,84 @@ func named_glass_line(citizen_id: String) -> String:
 			var lines: Array = n.get("glass_after_approval", [])
 			if lines.is_empty():
 				return ""
-			var i := mini(int(named_wear(citizen_id) * lines.size()), lines.size() - 1)
-			return String(lines[i]).replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
+			return String(lines[_wear_band(citizen_id, lines.size())]).replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
+	return ""
+
+
+## Index 0..count-1 of a line banded by how worn a named citizen looks (named_wear), for data line lists.
+func _wear_band(citizen_id: String, count: int) -> int:
+	return clampi(int(named_wear(citizen_id) * count), 0, maxi(count - 1, 0))
+
+
+## The end-of-shift card's lines (data/shifts.json summary), for the shift just played: files approved
+## and denied, citations, the Board's mood (by the compliance this shift alone earned or lost, directive
+## included). Named citizens' lines come from named_summary_lines. Pure, no rng.
+func shift_summary() -> Array[String]:
+	var out: Array[String] = []
+	var sm: Dictionary = content["shifts"].get("summary", {})
+	var approved := 0
+	var total := 0
+	for h: Dictionary in history:
+		if int(h["day"]) == day:
+			total += 1
+			if h["verdict"] == "approve":
+				approved += 1
+	var files := String(sm.get("files", "Approved {approved} of {total} files."))
+	out.append(files.replace("{approved}", str(approved)).replace("{total}", str(total)).replace("{denied}", str(total - approved)))
+	var cite_label := String(content["shifts"].get("citation_slip", {}).get("summary_label", "Citations"))
+	out.append("%s: %d" % [cite_label, citations_on_day(day)])
+	var mood := board_mood_line(int(scores["compliance"]) - shift_start_compliance, citations_on_day(day))
+	if mood != "":
+		out.append(mood)
+	return out
+
+
+## The end-of-shift card's named-citizen lines: one per named citizen whose file came to the desk this shift.
+func named_summary_lines() -> Array[String]:
+	var out: Array[String] = []
+	for n: Dictionary in content["citizens"]["named"]:
+		var line := named_summary_line(String(n["id"]))
+		if line != "":
+			out.append(line)
+	return out
+
+
+## The end-of-shift card's title ("End of shift {day}"), from data/shifts.json summary.title.
+func summary_title() -> String:
+	return String(content["shifts"].get("summary", {}).get("title", "End of shift {day}")).replace("{day}", str(day))
+
+
+## The Board's mood for a shift's compliance change and citations: the first data/shifts.json
+## summary.board_mood band whose at_least the change reaches and whose max_citations (if any) the
+## citations do not exceed; a band without at_least is the floor. "" when no band matches.
+func board_mood_line(change: int, citations: int = 0) -> String:
+	for band: Dictionary in content["shifts"].get("summary", {}).get("board_mood", []):
+		if band.has("max_citations") and citations > int(band["max_citations"]):
+			continue
+		if not band.has("at_least") or change >= int(band["at_least"]):
+			return String(band.get("text", ""))
+	return ""
+
+
+## One line about a named citizen's visit this shift (data/citizens.json summary_approved, banded by
+## wear after today's stamp, or summary_denied). "" when her file did not come to the desk this shift.
+func named_summary_line(citizen_id: String) -> String:
+	var verdict := ""
+	for h: Dictionary in history:
+		if int(h["day"]) == day and bool(h.get("named", false)) and String(h.get("citizen", "")) == citizen_id:
+			verdict = String(h["verdict"])
+	if verdict == "":
+		return ""
+	for n: Dictionary in content["citizens"]["named"]:
+		if n["id"] == citizen_id:
+			var text := ""
+			if verdict == "approve":
+				var lines: Array = n.get("summary_approved", [])
+				if not lines.is_empty():
+					text = String(lines[_wear_band(citizen_id, lines.size())])
+			else:
+				text = String(n.get("summary_denied", ""))
+			return text.replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
 	return ""
 
 
@@ -254,7 +332,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	_apply(delta)
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
-		"request": String(req.get("id", "")), "named": bool(case.get("named", false)),
+		"request": String(req.get("id", "")), "named": bool(case.get("named", false)), "citizen": String(case.get("citizen", "")),
 		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules),
 	}
 	history.append(entry)
