@@ -6,7 +6,7 @@
   "scoring": {"compliance_right": 1, "compliance_wrong_approval": -2, "compliance_wrong_denial": -1, "planet_full_smog": 100},
   "rule_change": {"added": "New rule", "lifted": "Rule lifted"},
   "calibration_notice": "The Board has updated some words on your desk. Nothing else has changed.",
-  "status": {"shift": "Shift {n}", "sep": "  ·  ", "one": "1 file left", "many": "{n} files left", "none": "Desk clear"},
+  "status": {"shift": "Shift {n}", "sep": "  ·  ", "one": "1 file left", "many": "{n} files left", "none": "Desk clear", "waiting_one": "1 file is waiting.", "waiting_many": "{n} files are waiting."},
   "stamp_marks": {"approve": "APPROVED", "deny": "DENIED"},
   "stamp_sound": {"volume_db": -8.0, "chime_hz": 784.0},
   "citation_slip": {

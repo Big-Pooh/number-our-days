@@ -66,6 +66,7 @@ func _run() -> void:
 	await _test_desk_shift_summary()
 	_test_glass_yesterday_cue()
 	_test_status_line()
+	await _test_intro_wording()
 	await _test_desk_glass_yesterday()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -2534,3 +2535,56 @@ func _test_desk_glass_yesterday() -> void:
 	check(fits, "every level's longest cued Glass lines fit the Glass panel")
 	desk.queue_free()
 	await process_frame
+
+
+## Intro card wording comes from data (code review 2026-12-04): the card title and the files-waiting line
+## use data/shifts.json status (shift, waiting_one, waiting_many), the same "Shift N" as the status bar;
+## the plural is right for 1 file; changed data changes the card; no status in data falls back to English.
+func _test_intro_wording() -> void:
+	var st: Dictionary = content["shifts"]["status"]
+	for k in ["waiting_one", "waiting_many"]:
+		check(st.has(k) and String(st[k]) != "", "shifts.json status has %s" % k)
+	check(String(st["waiting_many"]).contains("{n}") and not String(st["waiting_one"]).contains("{n}"), "intro wording: waiting_many has {n}, waiting_one is fixed")
+	var sim := ShiftSim.new(content, 42)
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		check(sim.shift_title() == String(st["shift"]).replace("{n}", str(sim.day)), "day %d: shift title from data" % sim.day)
+		check(sim.status_line().begins_with(sim.shift_title()), "day %d: status bar starts with the same shift title" % sim.day)
+		var n := sim.cases.size()
+		var want := String(st["waiting_one"]) if n == 1 else String(st["waiting_many"]).replace("{n}", str(n))
+		check(sim.waiting_line() == want, "day %d: waiting line reads %s" % [sim.day, want])
+		_finish_shift(sim)
+	# One file: the singular line.
+	var one := ShiftSim.new(content, 42)
+	one.start_shift()
+	one.cases = [one.cases[0]]
+	check(one.waiting_line() == String(st["waiting_one"]), "intro wording: 1 file reads the singular line")
+	# Fallback: no status in data.
+	var bare := content.duplicate(true)
+	bare["shifts"].erase("status")
+	var b := ShiftSim.new(bare, 3)
+	b.start_shift()
+	check(b.shift_title() == "Shift 1", "no status in data: title 'Shift 1'")
+	check(b.waiting_line() == "%d files are waiting." % b.cases.size(), "no status in data: English waiting line")
+	# The desk card reads the data (changed words show up; the old hard-coded ones do not).
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var alt := Content.load_all().duplicate(true)  # load_all is cached: never mutate it
+	alt["shifts"]["status"]["shift"] = "Day {n}"
+	alt["shifts"]["status"]["waiting_many"] = "{n} folders on the desk."
+	desk.sim = ShiftSim.new(alt, 42)
+	desk._show_intro()
+	var txt := String(desk._overlay_text.text)
+	check(txt.contains("[b]Day 1[/b]") and txt.contains("%d folders on the desk." % desk.sim.cases.size()), "desk intro: card uses the data words: %s" % txt)
+	check(not txt.contains("files are waiting") and not txt.contains("Shift 1"), "desk intro: no hard-coded 'Shift N' / 'files are waiting'")
+	check(String(desk._status.text).begins_with("Day 1"), "desk intro: status bar shares the title")
+	# Real data: the card still reads Shift 1 and the waiting line.
+	desk.sim = ShiftSim.new(Content.load_all(), 42)
+	desk._show_intro()
+	txt = String(desk._overlay_text.text)
+	check(txt.contains("[b]Shift 1[/b]") and txt.contains(desk.sim.waiting_line()), "desk intro: real data reads Shift 1 + %s" % desk.sim.waiting_line())
+	var src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	check(not src.contains("files are waiting") and not src.contains("[b]Shift %d"), "desk.gd has no hard-coded intro wording")
+	desk.queue_free()

@@ -340,10 +340,25 @@ func status_line() -> String:
 		if int(h["day"]) == day:
 			decided += 1
 	var left := maxi(cases.size() - decided, 0)
-	var shift_txt := String(st.get("shift", "Shift {n}")).replace("{n}", str(day))
+	var shift_txt := shift_title()
 	var key := "none" if left == 0 else ("one" if left == 1 else "many")
 	var left_txt := String(st.get(key, "")).replace("{n}", str(left))
 	return shift_txt if left_txt == "" else "%s%s%s" % [shift_txt, String(st.get("sep", "  ·  ")), left_txt]
+
+
+## "Shift N" from data/shifts.json status.shift: the status bar and the intro card share it.
+func shift_title() -> String:
+	var st: Dictionary = content["shifts"].get("status", {})
+	return String(st.get("shift", "Shift {n}")).replace("{n}", str(day))
+
+
+## The intro card's count of files dealt this shift, from data/shifts.json status.waiting_one/waiting_many.
+func waiting_line() -> String:
+	var st: Dictionary = content["shifts"].get("status", {})
+	var n := cases.size()
+	if n == 1:
+		return String(st.get("waiting_one", "1 file is waiting."))
+	return String(st.get("waiting_many", "{n} files are waiting.")).replace("{n}", str(n))
 
 
 ## The heartbeat's speed for a request's hidden years_cost; 0 when the heartbeat is not active yet.
