@@ -22,6 +22,8 @@ const STAMP_FONT := 26
 ## Named citizens' portraits: on their file card, and in the Glass after an approval.
 const PORTRAIT_SIZE := Vector2(110, 132)
 const GLASS_PORTRAIT_SIZE := Vector2(120, 144)
+## Height kept at the bottom of the Glass for the denied line (two lines of 15 px text plus padding).
+const GLASS_DENIED_H := 56.0
 
 ## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
 const SLAM_TIME := 0.12
@@ -68,6 +70,7 @@ var _rules_text: RichTextLabel
 var _glass_btn: Button
 var _glass_view: ColorRect
 var _glass_text: Label
+var _glass_denied: Label  # the latest unnamed denial's line, under the peek line (data/glass.json denied)
 var _status: Label
 var _citation: PanelContainer
 var _citation_text: RichTextLabel
@@ -151,6 +154,17 @@ func _build_ui() -> void:
 	_glass_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_glass_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_glass_view.add_child(_glass_text)
+	_glass_denied = _label("", 15)
+	_glass_denied.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_glass_denied.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_glass_denied.offset_top = -GLASS_DENIED_H
+	_glass_denied.offset_left = PAD
+	_glass_denied.offset_right = -PAD
+	_glass_denied.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_glass_denied.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_glass_denied.modulate = Color(1, 1, 1, 0.8)
+	_glass_denied.visible = false
+	_glass_view.add_child(_glass_denied)
 	_glass_portrait = _portrait(GLASS_PORTRAIT_SIZE)
 	_glass_portrait.set_anchors_preset(Control.PRESET_CENTER_LEFT)
 	_glass_portrait.offset_left = PAD
@@ -673,14 +687,15 @@ func _stamp(verdict: String) -> void:
 
 func _peek() -> void:
 	if sim.peek_glass():
-		_refresh_glass(sim.glass_peek_line())
+		_refresh_glass(sim.glass_peek_line(), -1.0, sim.glass_denied_line())
 		_glass_btn.disabled = true
 		_update_status()
 
 
 ## portrait_wear >= 0 shows a named citizen's portrait beside the text (after approving her).
-## Test hooks: _glass_text, _glass_portrait.
-func _refresh_glass(text: String, portrait_wear := -1.0) -> void:
+## denied != "" shows the latest unnamed denial's line under the text (peeks only).
+## Test hooks: _glass_text, _glass_denied, _glass_portrait.
+func _refresh_glass(text: String, portrait_wear := -1.0, denied := "") -> void:
 	var smog := sim.smog() if sim else 0.0
 	_glass_view.color = Color("#bfe3f0").lerp(C_SMOG, smog)
 	_glass_text.text = text if text != "" else "(the %s is quiet)" % (sim.glass_noun() if sim else "City View")
@@ -690,6 +705,9 @@ func _refresh_glass(text: String, portrait_wear := -1.0) -> void:
 	# Keep the words clear of the portrait.
 	_glass_text.offset_left = (GLASS_PORTRAIT_SIZE.x + PAD * 2.0) if _glass_portrait.visible else 0.0
 	_glass_text.offset_right = -PAD if _glass_portrait.visible else 0.0
+	_glass_denied.text = denied
+	_glass_denied.visible = denied != ""
+	_glass_text.offset_bottom = -GLASS_DENIED_H if _glass_denied.visible else 0.0
 
 
 func _show_directive() -> void:

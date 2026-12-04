@@ -280,6 +280,25 @@ func glass_peek_line() -> String:
 	return idle[maxi(day - 1, 0) % idle.size()].replace("{glass}", glass_noun())
 
 
+## The second Glass line (data/glass.json levels.<level>.denied): when the latest unnamed citizen decided this
+## shift or the previous one was DENIED, what became of them, at TODAY's level; "" otherwise. Shown under
+## glass_peek_line, never instead of it. Named citizens are skipped (they have their own lines). No rng.
+func glass_denied_line() -> String:
+	var line := String(content.get("glass", {}).get("levels", {}).get(calibration_id(), {}).get("denied", ""))
+	if line == "":
+		return ""
+	for i in range(history.size() - 1, -1, -1):
+		var h: Dictionary = history[i]
+		if int(h["day"]) < day - 1:
+			break
+		if bool(h.get("named", false)):
+			continue
+		if h["verdict"] != "deny":
+			return ""
+		return line.replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
+	return ""
+
+
 ## The heartbeat's speed for a request's hidden years_cost; 0 when the heartbeat is not active yet.
 func heartbeat_bpm(years_cost: float) -> float:
 	if not heartbeat_active():
