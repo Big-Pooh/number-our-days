@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The Glass marks last shift's citizens with "Yesterday: " on the first peek; the status bar counts the files left ("Shift 3 · 4 files left", "Desk clear").
 - The Glass now shows what happened to people you turned away: peek after denying a citizen and a second line tells where they went ("Tomas goes home without. The number above them holds."), in the Glass's words of the day.
 - The end-of-shift card now tells you how the shift went: files approved and denied, citations, how the Board feels about this shift (never "pleased" if you were cited), and, last, one line about Mira's visit that ages with her.
 - Stamps now make a sound: a soft rubber-stamp thunk on every stamp, and an approval rings the first note of the dome's jingle. Fast stamping cuts the last sound short instead of piling up.
