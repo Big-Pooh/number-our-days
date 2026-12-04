@@ -1,5 +1,5 @@
 {
-  "_doc": "One entry per shift (day). rules are DENY rules: a case matching any active rule should be denied, otherwise approved. calibration names the label layer stripped at the start of the shift. directive refers to directives.json. Optional per shift: welcome (replaces intro_line on the shift intro card), hints (one line per file, by position; missing or empty = no hint; only shift 1 and the first heartbeat shift have hints). min_deny: at least this many files that should be denied (unnamed files are re-dealt until enough match a rule; shift 1 uses it so the tutorial always shows a DENY). title_screen: text on the start screen. rule_change: labels for the intro card lines that name rules added or lifted since the previous shift (the card covers the rules panel). calibration_notice: shown above the crossed-out labels on the intro card of a shift whose calibration level changes. scoring: compliance per verdict (right, wrong_approval, wrong_denial; a wrong approval costs more than a right verdict earns) and planet_full_smog (the planet score at which the Glass and the sky read fully grey).",
+  "_doc": "One entry per shift (day). rules are DENY rules: a case matching any active rule should be denied, otherwise approved. calibration names the label layer stripped at the start of the shift. directive refers to directives.json. Optional per shift: welcome (replaces intro_line on the shift intro card), hints (one line per file, by position; missing or empty = no hint; only shift 1 and the first heartbeat shift have hints). min_deny: at least this many files that should be denied (unnamed files are re-dealt until enough match a rule; shift 1 uses it so the tutorial always shows a DENY). title_screen: text on the start screen. rule_change: labels for the intro card lines that name rules added or lifted since the previous shift (the card covers the rules panel). calibration_notice: shown above the crossed-out labels on the intro card of a shift whose calibration level changes. scoring: compliance per verdict (right, wrong_approval, wrong_denial; a wrong approval costs more than a right verdict earns) and planet_full_smog (the planet score at which the Glass and the sky read fully grey). stamp_sound: the synthesised stamp (scripts/ui/stamp_sound.gd): a thunk on every stamp, and on an approval chime_hz rings the first note of the dome jingle (0 = no chime); volume_db for the player.",
   "title_screen": {"name": "Number Our Days", "begin": "Begin", "quit": "Quit"},
   "intro_line": "Every approval makes paradise brighter.",
   "hint_label": "Tip",
@@ -7,6 +7,7 @@
   "rule_change": {"added": "New rule", "lifted": "Rule lifted"},
   "calibration_notice": "The Board has updated some words on your desk. Nothing else has changed.",
   "stamp_marks": {"approve": "APPROVED", "deny": "DENIED"},
+  "stamp_sound": {"volume_db": -8.0, "chime_hz": 784.0},
   "citation_slip": {
     "title": "CITATION",
     "rule_prefix": "Rule:",

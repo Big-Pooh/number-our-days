@@ -58,6 +58,8 @@ func _run() -> void:
 	_test_story_flag_text()
 	await _test_desk_story_flags()
 	_test_test_sh_error_grep()
+	_test_stamp_sound()
+	await _test_desk_stamp_sound()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -1914,3 +1916,95 @@ func _test_playtest_pass_1() -> void:
 				if not bool(c.get("named", false)) and String(c.get("name", "")).ends_with(" Calder"):
 					gen_ok = false
 	check(gen_ok, "50 seeds x 7 shifts: no generated citizen named Calder")
+
+
+# ---------- the dome jingle, slice 1: stamp thunk + first chime note (2026-12-04) ----------
+
+## Zero crossings of `smp` between `from_s` and `to_s` seconds (a pitch check without an FFT).
+func _crossings(smp: PackedFloat32Array, rate: float, from_s: float, to_s: float) -> int:
+	var n := 0
+	for i in range(int(from_s * rate) + 1, mini(int(to_s * rate), smp.size())):
+		if (smp[i - 1] < 0.0) != (smp[i] < 0.0):
+			n += 1
+	return n
+
+
+func _peak(smp: PackedFloat32Array, rate: float, from_s: float, to_s: float) -> float:
+	var p := 0.0
+	for i in range(int(from_s * rate), mini(int(to_s * rate), smp.size())):
+		p = maxf(p, absf(smp[i]))
+	return p
+
+
+func _test_stamp_sound() -> void:
+	var ss: Dictionary = content["shifts"].get("stamp_sound", {})
+	var hz := float(ss.get("chime_hz", 0.0))
+	check(hz >= 200.0 and hz <= 2000.0, "stamp sound: data chime_hz is a bell-range note (got %s)" % hz)
+	check(float(ss.get("volume_db", 1.0)) <= 0.0, "stamp sound: data volume_db is not above 0 dB")
+	var rate := StampSound.MIX_RATE
+	var deny := StampSound.stamp_samples(rate, "deny", hz)
+	var appr := StampSound.stamp_samples(rate, "approve", hz)
+	check(deny.size() == int(StampSound.THUNK_DECAY * 4.0 * rate), "stamp sound: a denial is just the short thunk")
+	check(appr.size() == int((StampSound.CHIME_DELAY + StampSound.CHIME_DECAY * 4.0) * rate), "stamp sound: an approval rings on for the chime")
+	check(appr.size() < int(1.5 * rate), "stamp sound: an approval is over in under 1.5 s (fast stamping)")
+	check(_peak(deny, rate, 0.0, 0.03) > 0.3, "stamp sound: the thunk hits at once")
+	var bounded := true
+	for v in appr + deny:
+		bounded = bounded and absf(v) <= 1.0
+	check(bounded, "stamp sound: samples stay within [-1, 1]")
+	# Same thunk either way: the approval's first frames before the chime match the denial's.
+	var cut := int(StampSound.CHIME_DELAY * rate)
+	check(appr.slice(0, cut) == deny.slice(0, cut), "stamp sound: approve and deny share the same thunk")
+	# After the thunk has died away, the approval still rings at the chime's pitch.
+	var from_s := StampSound.THUNK_DECAY * 4.0 + 0.05
+	var to_s := from_s + 0.3
+	check(_peak(appr, rate, from_s, to_s) > 0.05, "stamp sound: the chime is audible after the thunk")
+	var want := 2.0 * hz * (to_s - from_s)
+	var got := _crossings(appr, rate, from_s, to_s)
+	check(absf(got - want) <= want * 0.05, "stamp sound: the chime rings at chime_hz (%d crossings, want ~%d)" % [got, roundi(want)])
+	check(StampSound.stamp_samples(rate, "approve", 0.0) == deny, "stamp sound: chime_hz 0 = just the thunk")
+	check(StampSound.stamp_samples(rate, "maybe", hz).is_empty(), "stamp sound: an unknown verdict is silent")
+	check(appr == StampSound.stamp_samples(rate, "approve", hz), "stamp sound: samples are deterministic")
+	# One helper, no copy: both sounds sit on ToneVoice and build tones with its add_tone.
+	for path in ["res://scripts/ui/heartbeat.gd", "res://scripts/ui/stamp_sound.gd"]:
+		var src := FileAccess.get_file_as_string(path)
+		check(src.contains("extends ToneVoice") and src.contains("add_tone("), "sound helper: %s extends ToneVoice and uses add_tone" % path.get_file())
+		check(not src.contains("AudioStreamGenerator.new") and not src.contains("exp(-t"), "sound helper: %s copies no generator or envelope code" % path.get_file())
+	check(Heartbeat.MIX_RATE == ToneVoice.MIX_RATE and StampSound.MIX_RATE == ToneVoice.MIX_RATE, "sound helper: one mix rate")
+
+
+func _test_desk_stamp_sound() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 7)
+	var snd: StampSound = desk._stamp_sound
+	var hz := float(desk.sim.content["shifts"]["stamp_sound"]["chime_hz"])
+	check(is_equal_approx(desk._chime_hz, hz), "desk stamp sound: chime_hz comes from data")
+	desk._show_intro()
+	desk._begin_cases()
+	var ok := true
+	var n := 0
+	for verdict in ["approve", "deny", "approve"]:
+		if desk.case_index >= desk.sim.cases.size():
+			break
+		desk._stamp(verdict)
+		await process_frame  # like real key presses: one stamp per frame (no leaked playbacks)
+		n += 1
+		var want := StampSound.stamp_samples(StampSound.MIX_RATE, verdict, hz).size()
+		ok = ok and _check_soft(snd.plays == n and snd.last_verdict == verdict, "stamp %d: the desk plays the %s sound" % [n, verdict])
+		# A new stamp cuts the last sound: one sound's worth of frames, never stacked.
+		ok = ok and _check_soft(snd.is_sounding() and snd._frames.size() == want, "stamp %d: one sound at a time" % n)
+	check(n == 3 and ok, "desk stamp sound: every stamp thunks, approvals chime, fast stamps cut rather than stack")
+	snd._process(60.0)
+	check(not snd.is_sounding(), "desk stamp sound: the sound ends by itself")
+	if desk.case_index < desk.sim.cases.size():
+		desk._stamp("approve")
+		await process_frame
+		desk._show_intro()
+		check(not snd.is_sounding(), "desk stamp sound: the intro card (and Start over) stops a ringing chime")
+	# The heartbeat is a separate voice: a stamp sound never blocks the next price's heartbeat.
+	check(desk._heartbeat != null and desk._heartbeat != snd, "desk stamp sound: its own voice, apart from the heartbeat")
+	desk.queue_free()
+	await process_frame
