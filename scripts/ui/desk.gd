@@ -164,6 +164,7 @@ func _build_ui() -> void:
 	_glass_denied.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_glass_denied.modulate = Color(1, 1, 1, 0.8)
 	_glass_denied.visible = false
+	_glass_denied.grow_vertical = Control.GROW_DIRECTION_BEGIN  # any overflow pushes up, never over the button
 	_glass_view.add_child(_glass_denied)
 	_glass_portrait = _portrait(GLASS_PORTRAIT_SIZE)
 	_glass_portrait.set_anchors_preset(Control.PRESET_CENTER_LEFT)

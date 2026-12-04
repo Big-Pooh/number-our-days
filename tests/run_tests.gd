@@ -1741,7 +1741,7 @@ func _test_glass_denials() -> void:
 		var id := String(lv["id"])
 		var line := String(levels.get(id, {}).get("denied", ""))
 		check(line.contains("{name}"), "level %s has a denied line naming the citizen" % id)
-		check(not line.replace("{name}", "").contains("{") or line.contains("{glass}"), "level %s denied line has only known placeholders" % id)
+		check(not line.replace("{name}", "").replace("{glass}", "").contains("{"), "level %s denied line has only known placeholders" % id)
 		if id == "none" or id == "retired":
 			check(twist.search(line.to_lower()) == null, "level %s denied line does not state the twist: %s" % [id, line])
 	# Every shift, seed 42: deny-then-approve per file. After each unnamed deny the denied line names that
@@ -1759,6 +1759,7 @@ func _test_glass_denials() -> void:
 			var verdict := "deny" if i % 2 == 0 else "approve"
 			sim.decide(c, verdict)
 			twin.decide(twin.cases[i], verdict)
+			check(twin.glass_denied_line() == sim.glass_denied_line(), "day %d: the denied line is deterministic" % sim.day)
 			if c["named"]:
 				check(sim.glass_denied_line() == before, "day %d: Mira's verdict leaves the denied line as it was" % sim.day)
 			elif verdict == "deny":
@@ -1786,12 +1787,18 @@ func _test_glass_denials() -> void:
 	c1.start_shift()
 	var carry := String(levels[c1.calibration_id()]["denied"]).replace("{name}", String(last["name"])).replace("{glass}", c1.glass_noun())
 	check(c1.glass_denied_line() == carry, "denied carry: yesterday's last unnamed denial shows on the first peek")
+	var c2 := ShiftSim.new(content, 7)
+	c2.start_shift()
+	for c: Dictionary in c2.cases:
+		c2.decide(c, "deny")
+	_finish_shift(c2)
+	c2.start_shift()
+	_finish_shift(c2)  # a shift with no decisions at all
+	c2.start_shift()
+	check(c2.glass_denied_line() == "", "denied carry: never reaches back two shifts")
 	for c: Dictionary in c1.cases:
 		c1.decide(c, "approve")
 	check(c1.glass_denied_line() == "", "denied carry: an approval today clears it")
-	_finish_shift(c1)
-	c1.start_shift()
-	check(c1.glass_denied_line() == "", "denied carry: never reaches back two shifts")
 	# Missing data: no denied line, no crash.
 	var bare := content.duplicate(true)
 	for id: String in bare["glass"]["levels"]:
@@ -1825,15 +1832,35 @@ func _test_desk_glass_denial() -> void:
 	var c: Dictionary = desk.sim.cases[idx]
 	desk.handle_key(KEY_G)
 	await process_frame
-	var denied := String(content["glass"]["levels"][desk.sim.calibration_id()]["denied"]).replace("{name}", String(c["name"]))
+	var denied := String(content["glass"]["levels"][desk.sim.calibration_id()]["denied"]).replace("{name}", String(c["name"])).replace("{glass}", desk.sim.glass_noun())
+	check(denied == desk.sim.glass_denied_line(), "desk glass denial: the desk and the sim agree")
 	check(String(desk._glass_text.text) == desk.sim.glass_peek_line(), "desk glass denial: the peek line is unchanged")
 	check(desk._glass_denied.visible and String(desk._glass_denied.text) == denied, "desk glass denial: G after denying %s shows their denied line" % c["name"])
 	var t_rect: Rect2 = desk._glass_text.get_rect()
 	var d_rect: Rect2 = desk._glass_denied.get_rect()
 	check(t_rect.end.y <= d_rect.position.y + 0.5, "desk glass denial: peek text area ends above the denied line")
-	desk._refresh_glass("")
-	check(not desk._glass_denied.visible and desk._glass_text.offset_bottom == 0.0, "desk glass denial: any other Glass refresh hides it and gives the text its room back")
-	var long_name := "Bartholomew Featherstonehaugh"
+	desk._show_intro()
+	check(not desk._glass_denied.visible and desk._glass_text.offset_bottom == 0.0, "desk glass denial: the next intro card hides it and gives the text its room back")
+	desk.sim = ShiftSim.new(Content.load_all(), 11)
+	desk._show_intro()
+	desk._begin_cases()
+	while desk.case_index <= idx:  # same seed, same deal: idx is the first unnamed file
+		desk._stamp("deny")
+	desk._peek()
+	check(desk._glass_denied.visible, "desk glass denial: shows after denying the first file and peeking")
+	desk.sim = ShiftSim.new(Content.load_all(), 5)  # what the ending card's Start over does (a fresh sim, then the intro)
+	desk._show_intro()
+	check(not desk._glass_denied.visible, "desk glass denial: Start over hides it")
+	# Longest generated name over many deals (like the vignette fit test), plus a margin of 3 letters.
+	var long_name := ""
+	for sd in 30:
+		var g := ShiftSim.new(content, 100 + sd)
+		for d in SLICE_DAYS:
+			g.start_shift()
+			for cc: Dictionary in g.cases:
+				if String(cc["name"]).length() > long_name.length():
+					long_name = String(cc["name"])
+	long_name += "abc"
 	var fits := true
 	for id: String in content["glass"]["levels"]:
 		var lv: Dictionary = content["glass"]["levels"][id]
@@ -1847,7 +1874,8 @@ func _test_desk_glass_denial() -> void:
 		var dl: Label = desk._glass_denied
 		var h: float = lbl.get_line_count() * lbl.get_line_height()
 		var dh: float = dl.get_line_count() * dl.get_line_height()
-		fits = fits and _check_soft(h <= lbl.size.y and dh <= dl.size.y, "glass %s: longest line (%.0f <= %.0f) and denied line (%.0f <= %.0f) fit" % [id, h, lbl.size.y, dh, dl.size.y])
+		var room: float = desk._glass_view.size.y - desk.GLASS_DENIED_H
+		fits = fits and _check_soft(h <= room and dh <= desk.GLASS_DENIED_H and dl.get_rect().end.y <= desk._glass_view.size.y + 0.5 and dl.get_rect().position.y >= room - 0.5, "glass %s: longest line (%.0f <= %.0f) and denied line (%.0f <= %.0f) fit" % [id, h, room, dh, desk.GLASS_DENIED_H])
 	check(fits, "every level's longest Glass line plus its denied line fits the Glass panel")
 	desk.queue_free()
 	await process_frame
