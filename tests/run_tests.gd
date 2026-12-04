@@ -2364,11 +2364,36 @@ func _test_glass_yesterday_cue() -> void:
 	check(sim.glass_yesterday_cue("approved") == "", "cue: gone once today has its own unnamed approval")
 	for i in range(first_unnamed + 1, sim.cases.size()):
 		sim.decide(sim.cases[i], "deny")
-	check(sim.glass_denied_line() == "" or sim.glass_yesterday_cue("denied") == "", "cue: today's denial carries no cue")
 	_finish_shift(sim)
-	sim.start_shift()
-	if sim.glass_denied_line() != "":
-		check(sim.glass_yesterday_cue("denied") == cue, "cue: yesterday's denial on the first peek carries the cue")
+	# Pinned: seed 7, shift 1 all denied -> shift 2's first peek: idle top line, yesterday's denial cued;
+	# then today's own unnamed denial: no cue.
+	var dn := ShiftSim.new(content, 7)
+	dn.start_shift()
+	for c: Dictionary in dn.cases:
+		dn.decide(c, "deny")
+	_finish_shift(dn)
+	dn.start_shift()
+	check(dn.glass_denied_line() != "" and dn.glass_yesterday_cue("approved") == "", "cue: seed 7 day 2 starts with a denied line under an idle peek")
+	check(dn.glass_yesterday_cue("denied") == cue, "cue: yesterday's denial on the first peek carries the cue")
+	for c: Dictionary in dn.cases:
+		dn.decide(c, "deny")
+	check(dn.glass_denied_line() != "" and dn.glass_yesterday_cue("denied") == "", "cue: today's denial carries no cue")
+	# Pinned: approve the unnamed files of shift 1 except the last, deny the last -> both lines are yesterday's;
+	# only the top one gets the cue.
+	var both := ShiftSim.new(content, 7)
+	both.start_shift()
+	var last_unnamed := -1
+	for i in both.cases.size():
+		if not both.cases[i]["named"]:
+			last_unnamed = i
+	for i in both.cases.size():
+		both.decide(both.cases[i], "deny" if i == last_unnamed else "approve")
+	_finish_shift(both)
+	both.start_shift()
+	if _check_soft(both.glass_denied_line() != "" and both.glass_yesterday_cue("approved") == cue, "cue: seed 7 shift 1 has an approval before the last unnamed file"):
+		check(both.glass_yesterday_cue("denied") == "", "cue: one cue per peek (the denied line under a cued line has none)")
+	else:
+		check(false, "cue: one cue per peek could not be set up on seed 7")
 	# Every shift, seed 42, alternating verdicts: before today's first stamp a non-idle peek line (and any
 	# denied line) is yesterday's, so it has the cue; the line about a stamp just made today never does.
 	var s2 := ShiftSim.new(content, 42)
@@ -2378,7 +2403,7 @@ func _test_glass_yesterday_cue() -> void:
 		var idle := _glass_idle_lines(content, s2)
 		var carried := not idle.has(s2.glass_peek_line())
 		check((s2.glass_yesterday_cue("approved") == cue) == carried, "day %d: approved cue iff the first peek is not idle" % s2.day)
-		check((s2.glass_yesterday_cue("denied") == cue) == (s2.glass_denied_line() != ""), "day %d: denied cue iff a denied line shows before today's stamps" % s2.day)
+		check((s2.glass_yesterday_cue("denied") == cue) == (s2.glass_denied_line() != "" and not carried), "day %d: denied cue iff a denied line shows before today's stamps under an uncued peek" % s2.day)
 		if carried:
 			cued += 1
 		for i in s2.cases.size():
@@ -2463,6 +2488,23 @@ func _test_desk_glass_yesterday() -> void:
 		desk._stamp("approve")
 	check(desk._glass_cued("approved", desk.sim.glass_peek_line()) == desk.sim.glass_peek_line(), "desk glass: today's approval has no cue")
 	check(desk._glass_cued("denied", "") == "", "desk glass: an empty line stays empty (no lone cue)")
+	# Denied cue on the desk: shift 1 all denied, shift 2's first G shows "Yesterday: " + the denied line.
+	desk.sim = ShiftSim.new(Content.load_all(), 11)
+	desk._show_intro()
+	desk._begin_cases()
+	while desk.case_index < desk.sim.cases.size():
+		desk._stamp("deny")
+	desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
+	desk._show_intro()
+	desk._begin_cases()
+	desk.handle_key(KEY_G)
+	await process_frame
+	check(desk._glass_denied.visible and String(desk._glass_denied.text) == cue + desk.sim.glass_denied_line(), "desk glass: shift 2's first G shows the cued denied line: %s" % desk._glass_denied.text)
+	check(not String(desk._glass_text.text).begins_with(cue), "desk glass: the idle peek line above it has no cue")
+	# Start over (a fresh sim, then the intro): the status bar counts shift 1's files again.
+	desk.sim = ShiftSim.new(Content.load_all(), 5)
+	desk._show_intro()
+	check(String(desk._status.text) == desk.sim.status_line() and String(desk._status.text).contains("Shift 1") and not String(desk._status.text).ends_with(String(content["shifts"]["status"]["none"])), "desk status: Start over shows Shift 1 with its files left")
 	# Fit with the cue: longest name over many deals + 3 letters, cue on both lines.
 	var long_name := ""
 	for sd in 30:

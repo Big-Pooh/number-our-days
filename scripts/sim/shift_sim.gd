@@ -296,7 +296,9 @@ func glass_yesterday_cue(kind: String) -> String:
 	if kind == "approved":
 		h = _glass_approved_entry()
 	elif kind == "denied":
-		if glass_denied_line() != "":
+		# One cue per peek: when the line above already says "Yesterday: ", the denied line under it does not.
+		var has_line := String(content.get("glass", {}).get("levels", {}).get(calibration_id(), {}).get("denied", "")) != ""
+		if has_line and glass_yesterday_cue("approved") == "":
 			h = _glass_denied_entry()
 	if h.is_empty() or int(h["day"]) == day:
 		return ""
