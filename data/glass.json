@@ -64,7 +64,7 @@
         "youth_cream": "{name} looks twenty. The Garden has already sent for them.",
         "private_pod": "{name}'s pod leaves a long grey ribbon across the sky."
       },
-      "denied": "{name} goes home without, grumbling. Under the grey dome, {name} is still breathing."
+      "denied": "{name} goes home without, grumbling. The sky is grey. They are still breathing."
     }
   }
 }
