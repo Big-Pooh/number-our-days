@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Words pass: warmer truth-level denied Glass line, new robot-code recap line, shift-5 tip "Listen to its heartbeat", and the Board is pleased only when a perfect shift was not paired with a refused directive (threshold = the shift's file count).
 - The shift intro card takes its words from the same data as the status bar ("Shift 3", "8 files are waiting."), and says "1 file is waiting." for a single file.
 - The Glass marks last shift's citizens with "Yesterday: " on the first peek; the status bar counts the files left ("Shift 3 · 4 files left", "Desk clear").
 - The Glass now shows what happened to people you turned away: peek after denying a citizen and a second line tells where they went ("Tomas goes home without. The number above them holds."), in the Glass's words of the day.

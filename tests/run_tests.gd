@@ -2294,7 +2294,6 @@ func _test_shift_summary() -> void:
 	check(sim.rng.state == st, "shift summary draws no random numbers")
 
 
-
 # Words pass (2026-12-04 panel, streamliner P1): exact strings from the narrative-writer, and the
 # Board is pleased only at the shift's file count (a perfect shift with a refused directive is not).
 func _test_words_pass() -> void:
@@ -2332,6 +2331,34 @@ func _test_words_pass() -> void:
 		check(r.size() == 3 and r[2] == String(bands[1]["text"]), "words pass (d): day %d perfect + refuse: the Board is watching (%s)" % [defy.day, r[2] if r.size() > 2 else ""])
 		seen += 1
 	check(seen == SLICE_DAYS, "words pass (d): checked all %d shifts" % SLICE_DAYS)
+	# Guards for the checks above: every shift has at least the top band's fixed at_least files (else
+	# count-1 is vacuous), and every shift's directive has a refuse that costs compliance.
+	var refuse_costs := true
+	var dirs := {}
+	for dd: Dictionary in content["directives"]["directives"]:
+		dirs[String(dd["id"])] = dd
+	for s: Dictionary in content["shifts"]["shifts"]:
+		check(int(s["cases"]) >= int(bands[0]["at_least"]), "words pass (d): day %d has >= %d files" % [int(s["day"]), int(bands[0]["at_least"])])
+		var cost := 0
+		for op: Dictionary in (dirs.get(String(s.get("directive", "")), {}) as Dictionary).get("options", []):
+			if String(op["id"]) == "refuse":
+				cost = int((op.get("deltas", {}) as Dictionary).get("compliance", 0))
+		refuse_costs = refuse_costs and cost < 0
+	check(refuse_costs, "words pass (d): every shift's directive has a refuse that costs compliance")
+	# A fudge that costs no compliance still pleases after a perfect shift (not refused = pleased).
+	var fudge := ShiftSim.new(content, 42)
+	var fudged := 0
+	for d in SLICE_DAYS:
+		fudge.start_shift()
+		var delta := -1
+		for op: Dictionary in (dirs.get(String(fudge.shift.get("directive", "")), {}) as Dictionary).get("options", []):
+			if String(op["id"]) == "fudge":
+				delta = int((op.get("deltas", {}) as Dictionary).get("compliance", 0))
+		_play_shift(fudge, "", false, "fudge" if delta >= 0 else "comply")
+		if delta >= 0:
+			fudged += 1
+			check(fudge.shift_summary()[2] == top, "words pass (d): day %d perfect + fudge (no compliance cost): the Board is pleased" % fudge.day)
+	check(fudged >= 3, "words pass (d): fudge checked on %d shifts" % fudged)
 
 func _test_desk_shift_summary() -> void:
 	var packed: PackedScene = load("res://scenes/main.tscn")

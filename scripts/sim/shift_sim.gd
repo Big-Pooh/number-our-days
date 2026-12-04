@@ -192,7 +192,7 @@ func summary_title() -> String:
 ## summary.board_mood band whose at_least the change reaches and whose max_citations (if any) the
 ## citations do not exceed; a band without at_least is the floor. "" when no band matches.
 ## A band with at_least_files true needs max(at_least, files): files = the shift's file count, so a
-## perfect shift (+1 per file) pleases only when the directive was obeyed too.
+## perfect shift (+1 per file) pleases only if the directive was not refused.
 func board_mood_line(change: int, citations: int = 0, files: int = 0) -> String:
 	for band: Dictionary in content["shifts"].get("summary", {}).get("board_mood", []):
 		if band.has("max_citations") and citations > int(band["max_citations"]):
