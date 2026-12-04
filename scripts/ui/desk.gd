@@ -606,7 +606,7 @@ func _show_intro() -> void:
 	var has_welcome := String(sim.shift.get("welcome", "")) != ""
 	var intro := sim.intro_line() if changes_txt == "" or recal.is_empty() or has_welcome else ""
 	var body := intro + changes_txt if intro != "" else changes_txt.trim_prefix("\n\n")
-	_overlay_text.text = "[center][b]Shift %d[/b]\n\n%s\n\n%d files are waiting.[/center]" % [sim.day, body, sim.cases.size()]
+	_overlay_text.text = "[center][b]%s[/b]\n\n%s\n\n%s[/center]" % [_bb_escape(sim.shift_title()), body, _bb_escape(sim.waiting_line())]
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Begin shift  (Enter)", _begin_cases))
 	_show_recalibration(recal)
