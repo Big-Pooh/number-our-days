@@ -63,6 +63,7 @@ func _run() -> void:
 	_test_stamp_sound()
 	await _test_desk_stamp_sound()
 	_test_shift_summary()
+	_test_words_pass()
 	await _test_desk_shift_summary()
 	_test_glass_yesterday_cue()
 	_test_status_line()
@@ -2292,6 +2293,45 @@ func _test_shift_summary() -> void:
 	sim.named_summary_lines()
 	check(sim.rng.state == st, "shift summary draws no random numbers")
 
+
+
+# Words pass (2026-12-04 panel, streamliner P1): exact strings from the narrative-writer, and the
+# Board is pleased only at the shift's file count (a perfect shift with a refused directive is not).
+func _test_words_pass() -> void:
+	var truth_denied := String(content["glass"]["levels"]["truth"].get("denied", ""))
+	check(truth_denied == "{name} goes home without, grumbling. The sky is grey. They are still breathing.", "words pass (a): truth denied Glass line (%s)" % truth_denied)
+	var code_line := String(content["endings"]["recap"]["flag_lines"].get("robot_has_code", ""))
+	check(code_line == "You sent the robot its code. For one night, the dome had a door that opened.", "words pass (b): robot_has_code recap line (%s)" % code_line)
+	var hb_day := _first_heartbeat_day()
+	var tip := ""
+	for s: Dictionary in content["shifts"]["shifts"]:
+		if int(s["day"]) == hb_day:
+			tip = String((s.get("hints", [""]) as Array)[0])
+	var tip_shown := "%s: %s" % [String(content["shifts"]["hint_label"]), tip]
+	check(tip_shown == "Tip: Hold your cursor over the price. Listen to its heartbeat.", "words pass (c): first heartbeat shift tip (%s)" % tip_shown)
+	# (d) at count-1 / count / count+1 for every shift's file count, no citations.
+	var bands: Array = content["shifts"]["summary"]["board_mood"]
+	var top := String(bands[0]["text"])
+	var probe := ShiftSim.new(content, 1)
+	for s: Dictionary in content["shifts"]["shifts"]:
+		var n := int(s["cases"])
+		var ok := probe.board_mood_line(n, 0, n) == top and probe.board_mood_line(n + 1, 0, n) == top and probe.board_mood_line(n - 1, 0, n) != top
+		check(ok, "words pass (d): day %d (%d files): pleased at %d and %d, not at %d" % [int(s["day"]), n, n, n + 1, n - 1])
+	# Played: a perfect shift pleases with comply, reads the next band down with refuse, on every shift.
+	var obey := ShiftSim.new(content, 42)
+	var defy := ShiftSim.new(content, 42)
+	var seen := 0
+	for d in SLICE_DAYS:
+		obey.start_shift()
+		defy.start_shift()
+		_play_shift(obey, "", false, "comply")
+		_play_shift(defy, "", false, "refuse")
+		var o := obey.shift_summary()
+		var r := defy.shift_summary()
+		check(o.size() == 3 and o[2] == top, "words pass (d): day %d perfect + comply: the Board is pleased (%s)" % [obey.day, o[2] if o.size() > 2 else ""])
+		check(r.size() == 3 and r[2] == String(bands[1]["text"]), "words pass (d): day %d perfect + refuse: the Board is watching (%s)" % [defy.day, r[2] if r.size() > 2 else ""])
+		seen += 1
+	check(seen == SLICE_DAYS, "words pass (d): checked all %d shifts" % SLICE_DAYS)
 
 func _test_desk_shift_summary() -> void:
 	var packed: PackedScene = load("res://scenes/main.tscn")
