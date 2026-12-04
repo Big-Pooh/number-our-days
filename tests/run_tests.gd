@@ -26,6 +26,7 @@ func _run() -> void:
 	_test_endings_reachable()
 	_test_golden_replay()
 	_test_balance_pass()
+	_test_endings_honesty()
 	await _test_boot()
 	await _test_desk_citation()
 	_test_tutorial_data()
@@ -54,6 +55,8 @@ func _run() -> void:
 	await _test_heartbeat_restart()
 	_test_ending_recap()
 	await _test_desk_ending_recap()
+	_test_story_flag_text()
+	await _test_desk_story_flags()
 	_test_test_sh_error_grep()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -114,6 +117,18 @@ func _test_content() -> void:
 				check(set_flags.has(cond["flag"]), "ending %s flag %s is set somewhere" % [e["id"], cond["flag"]])
 			else:
 				check(cond["score"] in ShiftSim.SCORE_KEYS, "ending %s uses valid score" % e["id"])
+	# label_if_flag keys must be set by an option on an EARLIER day; recap.flag_lines keys by some option.
+	for day_n in range(1, 8):
+		var dd := Content.directive_by_id(content, String(Content.shift_for_day(content, day_n).get("directive", "")))
+		for o: Dictionary in dd.get("options", []):
+			for fk: String in o.get("label_if_flag", {}):
+				var earlier := false
+				for prev in range(1, day_n):
+					for po: Dictionary in Content.directive_by_id(content, String(Content.shift_for_day(content, prev).get("directive", ""))).get("options", []):
+						earlier = earlier or (po.get("flags", []) as Array).has(fk)
+				check(earlier, "day %d option %s: label_if_flag %s is set on an earlier day" % [day_n, o["id"], fk])
+	for fk: String in content["endings"].get("recap", {}).get("flag_lines", {}):
+		check(set_flags.has(fk), "recap.flag_lines %s is set by some directive option" % fk)
 
 
 # ---------- rules ----------
@@ -281,6 +296,55 @@ func _test_balance_pass() -> void:
 	var zero := ShiftSim.new(content, 1)
 	zero.scores["planet"] = -5
 	check(is_equal_approx(zero.smog(), 0.0), "balance: smog() clamps below 0")
+
+
+# ---------- endings honesty (Playtest by 6 Dec) ----------
+
+## Like play(), but the stamp policy can switch from "rules" to "kind" from a given shift.
+func _play_from(seed_value: int, stamp_policy: String, kind_from: int, directive_choices: Array) -> ShiftSim:
+	var sim := ShiftSim.new(content, seed_value)
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		for c in sim.cases:
+			var verdict := Rules.correct_verdict(c, sim.shift["rules"])
+			if stamp_policy == "approve_all":
+				verdict = "approve"
+			elif stamp_policy == "kind" and d + 1 >= kind_from:
+				var after := float(c["years_left"]) - float(c["request"]["years_cost"])
+				if after < ShiftSim.PROTECT_THRESHOLD_YEARS:
+					verdict = "deny"
+			sim.decide(c, verdict)
+		sim.choose_directive(directive_choices[d])
+		sim.end_shift()
+	return sim
+
+
+func _test_endings_honesty() -> void:
+	# Caretaker says "the surface begins to breathe": it needs a sky that is not grey (planet <= 70).
+	var caretaker := {}
+	for e: Dictionary in content["endings"]["endings"]:
+		if String(e["id"]) == "caretaker":
+			caretaker = e
+	var has_planet_cap := false
+	for cond: Dictionary in caretaker.get("conditions", []):
+		if String(cond.get("score", "")) == "planet" and String(cond.get("op", "")) == "<=" and int(cond.get("value", 999)) <= 70:
+			has_planet_cap = true
+	check(has_planet_cap, "endings honesty: Caretaker requires planet <= 70")
+	var vents := ["refuse", "refuse", "refuse", "refuse", "refuse", "refuse", "fudge"]
+	check(String(content["directives"]["directives"][6]["options"][2]["id"]) == "fudge" and (content["directives"]["directives"][6]["options"][2].get("flags", []) as Array).has("vents_opened"), "endings honesty: day-7 'fudge' opens the vents (the sweep below relies on it)")
+	var leaks := 0
+	var kind_hits := 0
+	for s in 200:
+		if _play_from(s, "approve_all", 1, vents).ending()["id"] == "caretaker":
+			leaks += 1
+		if _play_from(s, "kind", 5, vents).ending()["id"] == "caretaker":
+			kind_hits += 1
+	check(leaks == 0, "endings honesty: approve-all + refuse + vents never reaches Caretaker on seeds 0-199 (got %d)" % leaks)
+	check(kind_hits >= 190, "endings honesty: kind-from-shift-5 + refuse + vents reaches Caretaker on >= 95%% of seeds 0-199 (got %d)" % kind_hits)
+	var pinned := _play_from(42, "kind", 5, vents)
+	check(pinned.ending()["id"] == "caretaker" and int(pinned.scores["planet"]) <= 70, "endings honesty: pinned seed 42 (kind from shift 5, refuse, vents) reaches Caretaker")
+	var grey := _play_from(42, "approve_all", 1, vents)
+	check(grey.ending()["id"] != "caretaker" and int(grey.scores["planet"]) > 70, "endings honesty: pinned seed 42 (approve all, refuse, vents) ends grey and not Caretaker")
 
 
 # ---------- boot smoke ----------
@@ -1387,6 +1451,131 @@ func _test_desk_ending_recap() -> void:
 	check(shows, "every ending card shows its text and the 'your choices' recap")
 	check(fits, "every ending card with its recap fits the overlay without scrolling (1280x720)")
 	check(desk.handle_key(KEY_ENTER) and int(desk.sim.day) == 1 and desk.sim.directive_log.is_empty(), "Start over clears the directive log")
+	check(desk.sim.flags.is_empty() and desk.sim.flag_recap().is_empty(), "Start over clears story flags (no code label or flag recap line carries over)")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- endings honesty (b): code_copied / robot_has_code are read (text only) ----------
+
+func _day6(choice: String) -> Array:
+	var ch: Array = _all("refuse")
+	ch[5] = choice
+	ch[6] = "fudge"  # open the vents on day 7
+	return ch
+
+
+func _test_story_flag_text() -> void:
+	var fl: Dictionary = content["endings"]["recap"].get("flag_lines", {})
+	check(fl.has("robot_has_code") and fl.has("code_copied"), "recap.flag_lines has robot_has_code and code_copied")
+	var short_ok := true
+	var digit := RegEx.create_from_string("[0-9]")
+	for f: String in fl:
+		var line := String(fl[f])
+		short_ok = short_ok and line.split(" ", false).size() < 20 and digit.search(line) == null and not line.contains("{name}")
+	check(short_ok, "flag recap lines are under 20 words and never print a code (no digits)")
+	# Text only: no ending condition reads these flags.
+	var reads_flag := false
+	for e: Dictionary in content["endings"]["endings"]:
+		for cond: Dictionary in e["conditions"]:
+			if String(cond.get("flag", "")) in ["robot_has_code", "code_copied"]:
+				reads_flag = true
+	check(not reads_flag, "robot_has_code / code_copied are never ending conditions")
+	var d7: Dictionary = Content.directive_by_id(content, String(Content.shift_for_day(content, SLICE_DAYS)["directive"]))
+	var vents_opt: Dictionary = {}
+	for o: Dictionary in d7["options"]:
+		if (o.get("flags", []) as Array).has("vents_opened"):
+			vents_opt = o
+	var alt := String(vents_opt.get("label_if_flag", {}).get("code_copied", ""))
+	check(alt != "" and alt != String(vents_opt.get("label", "")), "day-7 vents option has a different label once the code was copied")
+	# Branch: copied on day 6 -> the day-7 label changes, recap shows the copied line only.
+	var copied := _play_from(42, "kind", 5, _day6("fudge"))
+	check(bool(copied.flags.get("code_copied", false)) and copied.option_label(vents_opt) == alt, "after copying the code, day 7 shows the vents option as: %s" % alt)
+	check(copied.flag_recap() == [String(fl["code_copied"])], "copying the code adds exactly its recap line")
+	# Branch: sent on day 6 -> default label, recap shows the robot line only.
+	var sent := _play_from(42, "kind", 5, _day6("refuse"))
+	check(sent.option_label(vents_opt) == String(vents_opt["label"]), "after sending the code, the vents option keeps its default label")
+	check(sent.flag_recap() == [String(fl["robot_has_code"])], "sending the code adds exactly the robot recap line")
+	# Branch: left denied -> nothing.
+	var kept := _play_from(42, "kind", 5, _day6("comply"))
+	check(kept.flag_recap().is_empty() and kept.option_label(vents_opt) == String(vents_opt["label"]), "leaving the request denied adds no flag line and keeps the default label")
+	# Text only: setting or clearing the flags never changes the ending.
+	var same := true
+	for sim: ShiftSim in [copied, sent, kept, _play_from(7, "approve_all", 1, _day6("fudge")), _play_from(9, "rules", 1, _day6("refuse"))]:
+		for combo in [{}, {"code_copied": true}, {"robot_has_code": true}, {"code_copied": true, "robot_has_code": true}]:
+			var f2 := sim.flags.duplicate()
+			f2.erase("code_copied")
+			f2.erase("robot_has_code")
+			f2.merge(combo, true)
+			var base := sim.flags.duplicate()
+			base.erase("code_copied")
+			base.erase("robot_has_code")
+			same = same and String(Endings.pick(content["endings"]["endings"], sim.scores, f2)["id"]) == String(Endings.pick(content["endings"]["endings"], sim.scores, base)["id"])
+	check(same, "code_copied / robot_has_code never change which ending is picked")
+	var bare := content.duplicate(true)
+	bare["endings"]["recap"].erase("flag_lines")
+	var b := ShiftSim.new(bare, 5)
+	b.flags = {"code_copied": true, "robot_has_code": true}
+	check(b.flag_recap().is_empty(), "no flag_lines in data -> no flag recap lines")
+
+
+func _test_desk_story_flags() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	# Day 7 directive card after copying the code: the button reads the payoff label.
+	var sim := ShiftSim.new(content, 42)
+	var ch := _day6("fudge")
+	for d in SLICE_DAYS - 1:
+		sim.start_shift()
+		for c in sim.cases:
+			sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
+		sim.choose_directive(ch[d])
+		sim.end_shift()
+	sim.start_shift()
+	for c in sim.cases:
+		sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
+	desk.sim = sim
+	desk._show_directive()
+	await process_frame
+	var labels: Array[String] = []
+	for b: Button in desk._overlay_buttons.get_children():
+		labels.append(b.text)
+	var alt := ""
+	for o: Dictionary in Content.directive_by_id(content, String(sim.shift["directive"]))["options"]:
+		alt = String(o.get("label_if_flag", {}).get("code_copied", alt))
+	check(alt != "", "day 7's directive has a code_copied label")
+	var shown := false
+	for l: String in labels:
+		shown = shown or l.ends_with(alt)
+	check(shown, "day-7 directive card shows the copied-code vents label (%s)" % ", ".join(labels))
+	check(desk._overlay_buttons.get_combined_minimum_size().x <= desk._overlay.size.x - 48.0, "day-7 directive buttons with the copied-code label fit the card width")
+	check(desk._overlay.get_combined_minimum_size().y <= desk._overlay.offset_bottom - desk._overlay.offset_top, "day-7 directive card with the copied-code label keeps its size")
+	# Ending card: the flag line shows, and the longest case still fits (every ending, Mira gone, the longer flag line).
+	var fl: Dictionary = content["endings"]["recap"]["flag_lines"]
+	var fits := true
+	var shows := true
+	for e: Dictionary in content["endings"]["endings"]:
+		for f: String in fl:
+			var s2 := play(9, "approve_all", _all("refuse"), true)
+			s2.flags = {f: true}
+			for cond: Dictionary in e["conditions"]:
+				if cond.has("flag"):
+					s2.flags[cond["flag"]] = true
+				else:
+					s2.scores[cond["score"]] = int(cond["value"]) + (1 if String(cond["op"]).begins_with(">") else -1)
+			s2.named_years["mira"] = 0.0
+			desk.sim = s2
+			desk._show_ending()
+			await process_frame
+			var txt := String(desk._overlay_text.text)
+			shows = shows and _check_soft(s2.ending()["id"] == e["id"] and txt.contains(String(fl[f])), "ending %s shows the %s line" % [e["id"], f])
+			fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "ending %s with Mira gone and %s fits without scrolling" % [e["id"], f])
+	check(shows, "every ending card shows the story-flag recap line")
+	check(fits, "every ending card with the recap and a story-flag line fits (1280x720)")
 	desk.queue_free()
 	await process_frame
 

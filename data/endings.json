@@ -1,7 +1,11 @@
 {
-  "_doc": "Endings are checked in order; the first whose conditions all hold wins. The last ending must have no conditions (fallback). in_slice=false endings are planned but not yet required to be reachable. Conditions: {score, op, value} or {flag}. recap: the 'your choices' lines under every ending: files ({approved}, {denied} over the whole run), directives ({refused} = options that cost compliance, i.e. every refuse and opening the vents, of {total} answered), named_fate per named citizen (shared lines, written for Mira; a second named citizen needs its own): gone once all her years are spent, by_wear[0] only while untouched, else the other by_wear lines banded by how worn she is; {name}, {glass} filled in.",
+  "_doc": "Endings are checked in order; the first whose conditions all hold wins. The last ending must have no conditions (fallback). in_slice=false endings are planned but not yet required to be reachable. Conditions: {score, op, value} or {flag}. recap: the 'your choices' lines under every ending: files ({approved}, {denied} over the whole run), directives ({refused} = options that cost compliance, i.e. every refuse and opening the vents, of {total} answered), named_fate per named citizen (shared lines, written for Mira; a second named citizen needs its own): gone once all her years are spent, by_wear[0] only while untouched, else the other by_wear lines banded by how worn she is; {name}, {glass} filled in. flag_lines {flag: line}: shown under the recap for each story flag set (text only, never an ending condition), in this order.",
   "recap": {
     "title": "Your record",
+    "flag_lines": {
+      "robot_has_code": "You sent the robot its code. For one night, something outside the dome had a way in.",
+      "code_copied": "You kept a copy of the code, folded small, where the Board never looked."
+    },
     "files": "Files approved: {approved}. Files denied: {denied}.",
     "directives": "Board directives defied: {refused} of {total}.",
     "named_fate": {
@@ -17,7 +21,7 @@
   "endings": [
     {"id": "caretaker", "title": "Caretaker", "in_slice": true,
      "text": "The vents open. The robot rolls into the dome with a seedling in its tray. The surface begins, very slowly, to breathe. You do not live to see it.",
-     "conditions": [{"flag": "vents_opened"}, {"score": "conscience", "op": ">=", "value": -3}]},
+     "conditions": [{"flag": "vents_opened"}, {"score": "conscience", "op": ">=", "value": -3}, {"score": "planet", "op": "<=", "value": 70}]},
     {"id": "whistleblower", "title": "Whistleblower", "in_slice": true,
      "text": "Every screen in the dome shows what the Glass shows. The music stops. Somewhere, a citizen counts her years for the first time.",
      "conditions": [{"flag": "broadcast"}, {"score": "truth", "op": ">=", "value": 3}]},

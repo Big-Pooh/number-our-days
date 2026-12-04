@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Endings are more honest: the Caretaker ending ("the surface begins to breathe") now needs a sky that is not grey, so approving everything and opening the vents no longer earns it. Copying the robot's code on day 6 now pays off: day 7 offers to "Open the vents with the code you kept", and sending or keeping the code gets its own line in Your record.
 - Shift intro cards now say what changed on the rules panel ("New rule: ...", "Rule lifted: ..."). Random citizens no longer share Mira's surname, so she is the only Calder.
 - The Glass now remembers yesterday: your first peek of a shift shows what your last approval did, in today's (more honest) words. The status bar is just the shift number; the sky in the Glass tells you how the planet is. Small text rewrites; a citizen called Eva is now Elin.
 - The Glass shows what your stamp did: peek after approving someone and you see them enjoy (and, later, pay for) what you granted; 3 different idle scenes per stage of the reveal.
