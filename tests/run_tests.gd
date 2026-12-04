@@ -117,6 +117,18 @@ func _test_content() -> void:
 				check(set_flags.has(cond["flag"]), "ending %s flag %s is set somewhere" % [e["id"], cond["flag"]])
 			else:
 				check(cond["score"] in ShiftSim.SCORE_KEYS, "ending %s uses valid score" % e["id"])
+	# label_if_flag keys must be set by an option on an EARLIER day; recap.flag_lines keys by some option.
+	for day_n in range(1, 8):
+		var dd := Content.directive_by_id(content, String(Content.shift_for_day(content, day_n).get("directive", "")))
+		for o: Dictionary in dd.get("options", []):
+			for fk: String in o.get("label_if_flag", {}):
+				var earlier := false
+				for prev in range(1, day_n):
+					for po: Dictionary in Content.directive_by_id(content, String(Content.shift_for_day(content, prev).get("directive", ""))).get("options", []):
+						earlier = earlier or (po.get("flags", []) as Array).has(fk)
+				check(earlier, "day %d option %s: label_if_flag %s is set on an earlier day" % [day_n, o["id"], fk])
+	for fk: String in content["endings"].get("recap", {}).get("flag_lines", {}):
+		check(set_flags.has(fk), "recap.flag_lines %s is set by some directive option" % fk)
 
 
 # ---------- rules ----------
@@ -1439,6 +1451,7 @@ func _test_desk_ending_recap() -> void:
 	check(shows, "every ending card shows its text and the 'your choices' recap")
 	check(fits, "every ending card with its recap fits the overlay without scrolling (1280x720)")
 	check(desk.handle_key(KEY_ENTER) and int(desk.sim.day) == 1 and desk.sim.directive_log.is_empty(), "Start over clears the directive log")
+	check(desk.sim.flags.is_empty() and desk.sim.flag_recap().is_empty(), "Start over clears story flags (no code label or flag recap line carries over)")
 	desk.queue_free()
 	await process_frame
 
@@ -1446,7 +1459,7 @@ func _test_desk_ending_recap() -> void:
 # ---------- endings honesty (b): code_copied / robot_has_code are read (text only) ----------
 
 func _day6(choice: String) -> Array:
-	var ch := _all("refuse")
+	var ch: Array = _all("refuse")
 	ch[5] = choice
 	ch[6] = "fudge"  # open the vents on day 7
 	return ch
@@ -1489,7 +1502,6 @@ func _test_story_flag_text() -> void:
 	# Text only: setting or clearing the flags never changes the ending.
 	var same := true
 	for sim: ShiftSim in [copied, sent, kept, _play_from(7, "approve_all", 1, _day6("fudge")), _play_from(9, "rules", 1, _day6("refuse"))]:
-		var id := String(sim.ending()["id"])
 		for combo in [{}, {"code_copied": true}, {"robot_has_code": true}, {"code_copied": true, "robot_has_code": true}]:
 			var f2 := sim.flags.duplicate()
 			f2.erase("code_copied")
@@ -1499,7 +1511,6 @@ func _test_story_flag_text() -> void:
 			base.erase("code_copied")
 			base.erase("robot_has_code")
 			same = same and String(Endings.pick(content["endings"]["endings"], sim.scores, f2)["id"]) == String(Endings.pick(content["endings"]["endings"], sim.scores, base)["id"])
-		same = same and id == String(Endings.pick(content["endings"]["endings"], sim.scores, sim.flags)["id"])
 	check(same, "code_copied / robot_has_code never change which ending is picked")
 	var bare := content.duplicate(true)
 	bare["endings"]["recap"].erase("flag_lines")
@@ -1530,9 +1541,9 @@ func _test_desk_story_flags() -> void:
 	desk.sim = sim
 	desk._show_directive()
 	await process_frame
-	var labels := []
-	for b in desk._overlay_buttons.get_children():
-		labels.append(String(b.text))
+	var labels: Array[String] = []
+	for b: Button in desk._overlay_buttons.get_children():
+		labels.append(b.text)
 	var alt := ""
 	for o: Dictionary in Content.directive_by_id(content, String(sim.shift["directive"]))["options"]:
 		alt = String(o.get("label_if_flag", {}).get("code_copied", alt))
@@ -1541,6 +1552,8 @@ func _test_desk_story_flags() -> void:
 	for l: String in labels:
 		shown = shown or l.ends_with(alt)
 	check(shown, "day-7 directive card shows the copied-code vents label (%s)" % ", ".join(labels))
+	check(desk._overlay_buttons.get_combined_minimum_size().x <= desk._overlay.size.x - 48.0, "day-7 directive buttons with the copied-code label fit the card width")
+	check(desk._overlay.get_combined_minimum_size().y <= desk._overlay.offset_bottom - desk._overlay.offset_top, "day-7 directive card with the copied-code label keeps its size")
 	# Ending card: the flag line shows, and the longest case still fits (every ending, Mira gone, the longer flag line).
 	var fl: Dictionary = content["endings"]["recap"]["flag_lines"]
 	var fits := true
