@@ -64,6 +64,9 @@ func _run() -> void:
 	await _test_desk_stamp_sound()
 	_test_shift_summary()
 	await _test_desk_shift_summary()
+	_test_glass_yesterday_cue()
+	_test_status_line()
+	await _test_desk_glass_yesterday()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -1241,7 +1244,8 @@ func _test_desk_friction() -> void:
 			desk._stamp(Rules.correct_verdict(desk.sim.cases[0], desk.sim.shift["rules"]))
 			ok = ok and _check_soft(not String(desk._file_text.text).contains(label + ":"), "day %d: file 2 has no tip" % day)
 		desk._peek()
-		ok = ok and _check_soft(String(desk._glass_text.text) == desk.sim.glass_peek_line(), "day %d: peeking shows the level's Glass line" % day)
+		# The line from data, exactly; on a carried-over line with its "Yesterday: " cue in front (Glass carry-over clarity, 2026-12-04).
+		ok = ok and _check_soft(String(desk._glass_text.text) == desk.sim.glass_yesterday_cue("approved") + desk.sim.glass_peek_line(), "day %d: peeking shows the level's Glass line" % day)
 		while desk.case_index < desk.sim.cases.size():
 			desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
 		desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
@@ -2326,5 +2330,165 @@ func _test_desk_shift_summary() -> void:
 	desk._show_summary()
 	var ft := String(desk._overlay_text.text)
 	check(ft.contains(fresh.summary_title()) and ft.contains(fresh.shift_summary()[0]) and fresh.shift_summary()[0].contains(" of %d " % fresh.cases.size()) and fresh.shift_summary()[2] == String(content["shifts"]["summary"]["board_mood"][0]["text"]), "after Start over, shift 1's summary shows day-1 counts and a pleased Board")
+	desk.queue_free()
+	await process_frame
+
+
+## Glass carry-over clarity (sim): the "Yesterday: " cue (data/glass.json yesterday_cue) is given exactly
+## when the line shown is about a citizen stamped on the PREVIOUS shift: never on day 1, never for today's
+## stamps, never for idle lines, and for the denied line only when that line shows. No rng.
+func _test_glass_yesterday_cue() -> void:
+	var cue := String(content["glass"].get("yesterday_cue", ""))
+	check(cue.strip_edges() != "" and not cue.contains("{"), "glass.json has a plain yesterday_cue")
+	var sim := ShiftSim.new(content, 7)
+	sim.start_shift()
+	check(sim.glass_yesterday_cue("approved") == "" and sim.glass_yesterday_cue("denied") == "", "cue: none on day 1 before any stamp")
+	for c: Dictionary in sim.cases:
+		sim.decide(c, "deny" if c["named"] else "approve")
+		check(sim.glass_yesterday_cue("approved") == "", "cue: none for today's own approvals")
+	_finish_shift(sim)
+	sim.start_shift()
+	var before := sim.rng.state
+	check(sim.glass_yesterday_cue("approved") == cue, "cue: first peek of day 2 shows yesterday's approval with the cue")
+	check(sim.rng.state == before, "cue: no rng")
+	check(sim.glass_yesterday_cue("denied") == "", "cue: no denied cue when yesterday's last unnamed stamp was an approval")
+	check(sim.glass_yesterday_cue("other") == "", "cue: unknown kind gives nothing")
+	var first_unnamed := -1
+	for i in sim.cases.size():
+		if not sim.cases[i]["named"]:
+			first_unnamed = i
+			break
+	for i in first_unnamed:
+		sim.decide(sim.cases[i], "approve")
+	sim.decide(sim.cases[first_unnamed], "approve")
+	check(sim.glass_yesterday_cue("approved") == "", "cue: gone once today has its own unnamed approval")
+	for i in range(first_unnamed + 1, sim.cases.size()):
+		sim.decide(sim.cases[i], "deny")
+	check(sim.glass_denied_line() == "" or sim.glass_yesterday_cue("denied") == "", "cue: today's denial carries no cue")
+	_finish_shift(sim)
+	sim.start_shift()
+	if sim.glass_denied_line() != "":
+		check(sim.glass_yesterday_cue("denied") == cue, "cue: yesterday's denial on the first peek carries the cue")
+	# Every shift, seed 42, alternating verdicts: before today's first stamp a non-idle peek line (and any
+	# denied line) is yesterday's, so it has the cue; the line about a stamp just made today never does.
+	var s2 := ShiftSim.new(content, 42)
+	var cued := 0
+	for d in SLICE_DAYS:
+		s2.start_shift()
+		var idle := _glass_idle_lines(content, s2)
+		var carried := not idle.has(s2.glass_peek_line())
+		check((s2.glass_yesterday_cue("approved") == cue) == carried, "day %d: approved cue iff the first peek is not idle" % s2.day)
+		check((s2.glass_yesterday_cue("denied") == cue) == (s2.glass_denied_line() != ""), "day %d: denied cue iff a denied line shows before today's stamps" % s2.day)
+		if carried:
+			cued += 1
+		for i in s2.cases.size():
+			s2.decide(s2.cases[i], "approve" if (i + d) % 2 == 0 else "deny")
+			if not s2.cases[i]["named"]:
+				check(s2.glass_yesterday_cue("approved" if (i + d) % 2 == 0 else "denied") == "", "day %d: no cue on the line about today's stamp" % s2.day)
+		_finish_shift(s2)
+	check(cued >= 5, "the cue shows on most first peeks of the week (%d)" % cued)
+	# No yesterday_cue in data: nothing in front, no crash.
+	var bare := content.duplicate(true)
+	bare["glass"].erase("yesterday_cue")
+	var b := ShiftSim.new(bare, 7)
+	b.start_shift()
+	for c: Dictionary in b.cases:
+		b.decide(c, "approve")
+	_finish_shift(b)
+	b.start_shift()
+	check(b.glass_yesterday_cue("approved") == "", "no yesterday_cue in data: no cue")
+
+
+## Status bar (data/shifts.json status): "Shift N" and the files still waiting, with the plural right,
+## counting down as files are stamped, "Desk clear" when none are left; every shift; the number is never a %.
+func _test_status_line() -> void:
+	var st: Dictionary = content["shifts"]["status"]
+	for k in ["shift", "sep", "one", "many", "none"]:
+		check(st.has(k), "shifts.json status has %s" % k)
+	check(String(st["many"]).contains("{n}") and not String(st["one"]).contains("{n}"), "status: many has {n}, one is fixed")
+	var sim := ShiftSim.new(content, 42)
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		var n := sim.cases.size()
+		var head := String(st["shift"]).replace("{n}", str(sim.day)) + String(st["sep"])
+		for i in n:
+			var left := n - i
+			var want := head + (String(st["one"]) if left == 1 else String(st["many"]).replace("{n}", str(left)))
+			check(sim.status_line() == want, "day %d: status reads %s" % [sim.day, want])
+			sim.decide(sim.cases[i], "approve")
+		check(sim.status_line() == head + String(st["none"]), "day %d: status reads desk clear after the last file" % sim.day)
+		_finish_shift(sim)
+		check(not sim.status_line().contains("%"), "day %d: no %% in the status" % sim.day)
+	var bare := content.duplicate(true)
+	bare["shifts"].erase("status")
+	var b := ShiftSim.new(bare, 3)
+	b.start_shift()
+	check(b.status_line() == "Shift 1", "no status in data: just 'Shift 1'")
+
+
+## The desk: the first peek of shift 2 after approving an unnamed file on shift 1 reads "Yesterday: " + the
+## outcome; a peek after today's own approval has no cue; the status bar counts files down. The longest
+## cued peek line and cued denied line at every level, with a long name, fit the Glass panel.
+func _test_desk_glass_yesterday() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var cue := String(content["glass"]["yesterday_cue"])
+	desk.sim = ShiftSim.new(Content.load_all(), 11)
+	desk._show_intro()
+	desk._begin_cases()
+	var n: int = desk.sim.cases.size()
+	check(String(desk._status.text) == desk.sim.status_line() and String(desk._status.text).contains("%d files left" % n), "desk status: shift 1 starts with %d files left" % n)
+	while desk.case_index < n:
+		desk._stamp("approve")
+	check(String(desk._status.text).ends_with(String(content["shifts"]["status"]["none"])), "desk status: desk clear after the last stamp")
+	desk.sim.choose_directive(String(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"]))
+	desk.sim.end_shift()
+	desk._show_intro()  # starts shift 2
+	desk._begin_cases()
+	check(desk.sim.day == 2, "desk glass: on shift 2")
+	desk.handle_key(KEY_G)
+	await process_frame
+	var txt := String(desk._glass_text.text)
+	check(txt == cue + desk.sim.glass_peek_line(), "desk glass: shift 2's first peek reads '%s' + yesterday's outcome: %s" % [cue, txt])
+	check(not desk._glass_denied.visible, "desk glass: no denied line after an all-approve shift")
+	# Today's own approval: no cue (the peek is spent, so read what the desk would show).
+	var idx := -1
+	for i in desk.sim.cases.size():
+		if not desk.sim.cases[i]["named"]:
+			idx = i
+			break
+	while desk.case_index <= idx:
+		desk._stamp("approve")
+	check(desk._glass_cued("approved", desk.sim.glass_peek_line()) == desk.sim.glass_peek_line(), "desk glass: today's approval has no cue")
+	check(desk._glass_cued("denied", "") == "", "desk glass: an empty line stays empty (no lone cue)")
+	# Fit with the cue: longest name over many deals + 3 letters, cue on both lines.
+	var long_name := ""
+	for sd in 30:
+		var g := ShiftSim.new(content, 100 + sd)
+		for d in SLICE_DAYS:
+			g.start_shift()
+			for cc: Dictionary in g.cases:
+				if String(cc["name"]).length() > long_name.length():
+					long_name = String(cc["name"])
+	long_name += "abc"
+	var fits := true
+	for id: String in content["glass"]["levels"]:
+		var lv: Dictionary = content["glass"]["levels"][id]
+		var longest := ""
+		for line: Variant in lv["approved"].values():
+			var filled := cue + String(line).replace("{name}", long_name)
+			if filled.length() > longest.length():
+				longest = filled
+		desk._refresh_glass(longest, -1.0, cue + String(lv["denied"]).replace("{name}", long_name))
+		await process_frame
+		var lbl: Label = desk._glass_text
+		var dl: Label = desk._glass_denied
+		var h: float = lbl.get_line_count() * lbl.get_line_height()
+		var dh: float = dl.get_line_count() * dl.get_line_height()
+		var room: float = desk._glass_view.size.y - desk.GLASS_DENIED_H
+		fits = fits and _check_soft(h <= room and dh <= desk.GLASS_DENIED_H and dl.get_rect().position.y >= room - 0.5, "glass %s with cue: peek (%.0f <= %.0f) and denied (%.0f <= %.0f) fit" % [id, h, room, dh, desk.GLASS_DENIED_H])
+	check(fits, "every level's longest cued Glass lines fit the Glass panel")
 	desk.queue_free()
 	await process_frame

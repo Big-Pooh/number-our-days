@@ -263,12 +263,9 @@ func glass_peek_line() -> String:
 	var outcomes: Dictionary = vg.get("approved", {})
 	# Today's latest unnamed approval, else yesterday's (so the first peek of a shift shows what last
 	# shift's stamp did, worded at TODAY's calibration level); older shifts never carry over.
-	for i in range(history.size() - 1, -1, -1):
-		var h: Dictionary = history[i]
-		if int(h["day"]) < day - 1:
-			break
-		if h["verdict"] == "approve" and not bool(h.get("named", false)) and outcomes.has(String(h.get("request", ""))):
-			return String(outcomes[h["request"]]).replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
+	var h := _glass_approved_entry()
+	if not h.is_empty():
+		return String(outcomes[h["request"]]).replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
 	var idle: Array[String] = []
 	for lv: Dictionary in content["calibration"]["levels"]:
 		if lv["id"] == calibration_id() and String(lv.get("glass_peek", "")) != "":
@@ -285,18 +282,66 @@ func glass_peek_line() -> String:
 ## glass_peek_line, never instead of it. Named citizens are skipped (they have their own lines). No rng.
 func glass_denied_line() -> String:
 	var line := String(content.get("glass", {}).get("levels", {}).get(calibration_id(), {}).get("denied", ""))
-	if line == "":
+	var h := _glass_denied_entry()
+	if line == "" or h.is_empty():
 		return ""
+	return line.replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
+
+
+## data/glass.json yesterday_cue (e.g. "Yesterday: ") when the Glass line of `kind` ("approved" = the peek
+## line, "denied" = the line under it) is about a citizen decided on the PREVIOUS shift; "" when that line
+## is about today, is idle, or is not shown. The desk puts it in front of the line. No rng.
+func glass_yesterday_cue(kind: String) -> String:
+	var h := {}
+	if kind == "approved":
+		h = _glass_approved_entry()
+	elif kind == "denied":
+		if glass_denied_line() != "":
+			h = _glass_denied_entry()
+	if h.is_empty() or int(h["day"]) == day:
+		return ""
+	return String(content.get("glass", {}).get("yesterday_cue", ""))
+
+
+## The history entry glass_peek_line shows: the latest unnamed approval this shift or the previous one
+## whose request has an outcome at today's level; {} when the Glass is idle.
+func _glass_approved_entry() -> Dictionary:
+	var outcomes: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {}).get("approved", {})
+	for i in range(history.size() - 1, -1, -1):
+		var h: Dictionary = history[i]
+		if int(h["day"]) < day - 1:
+			break
+		if h["verdict"] == "approve" and not bool(h.get("named", false)) and outcomes.has(String(h.get("request", ""))):
+			return h
+	return {}
+
+
+## The history entry glass_denied_line is about: the latest unnamed decision this shift or the previous
+## one, when it was a denial; {} otherwise.
+func _glass_denied_entry() -> Dictionary:
 	for i in range(history.size() - 1, -1, -1):
 		var h: Dictionary = history[i]
 		if int(h["day"]) < day - 1:
 			break
 		if bool(h.get("named", false)):
 			continue
-		if h["verdict"] != "deny":
-			return ""
-		return line.replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
-	return ""
+		return h if h["verdict"] == "deny" else {}
+	return {}
+
+
+## The desk's status bar (data/shifts.json status): "Shift N" plus how many of today's files are still
+## waiting ("4 files left", "1 file left", "Desk clear"). Files decided = today's history entries. No rng.
+func status_line() -> String:
+	var st: Dictionary = content["shifts"].get("status", {})
+	var decided := 0
+	for h: Dictionary in history:
+		if int(h["day"]) == day:
+			decided += 1
+	var left := maxi(cases.size() - decided, 0)
+	var shift_txt := String(st.get("shift", "Shift {n}")).replace("{n}", str(day))
+	var key := "none" if left == 0 else ("one" if left == 1 else "many")
+	var left_txt := String(st.get(key, "")).replace("{n}", str(left))
+	return shift_txt if left_txt == "" else "%s%s%s" % [shift_txt, String(st.get("sep", "  ·  ")), left_txt]
 
 
 ## The heartbeat's speed for a request's hidden years_cost; 0 when the heartbeat is not active yet.

@@ -688,9 +688,14 @@ func _stamp(verdict: String) -> void:
 
 func _peek() -> void:
 	if sim.peek_glass():
-		_refresh_glass(sim.glass_peek_line(), -1.0, sim.glass_denied_line())
+		_refresh_glass(_glass_cued("approved", sim.glass_peek_line()), -1.0, _glass_cued("denied", sim.glass_denied_line()))
 		_glass_btn.disabled = true
 		_update_status()
+
+
+## A Glass line with its "Yesterday: " cue when it is about last shift's stamp (ShiftSim.glass_yesterday_cue).
+func _glass_cued(kind: String, line: String) -> String:
+	return sim.glass_yesterday_cue(kind) + line if line != "" else ""
 
 
 ## portrait_wear >= 0 shows a named citizen's portrait beside the text (after approving her).
@@ -783,5 +788,6 @@ func _show_ending() -> void:
 
 
 func _update_status() -> void:
-	# Just the shift: the sky in the Glass panel shows the planet, the heartbeat is heard on the price.
-	_status.text = "Shift %d" % sim.day
+	# The shift and the files still waiting (ShiftSim.status_line): the sky in the Glass panel shows the
+	# planet, the heartbeat is heard on the price.
+	_status.text = sim.status_line()
