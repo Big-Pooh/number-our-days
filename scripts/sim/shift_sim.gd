@@ -21,6 +21,7 @@ var peeked_this_shift := false
 var directive_done := false
 var history: Array = []  ## one entry per decision, for summaries and tests
 var directive_log: Array[Dictionary] = []  ## one {"day", "directive", "option"} per answered directive, for the ending recap
+var shift_start_compliance := 0  ## compliance when the current shift began, so the summary can judge this shift alone
 
 
 func _init(p_content: Dictionary = {}, p_seed: int = 1) -> void:
@@ -40,6 +41,7 @@ func start_shift() -> Dictionary:
 	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)))
 	peeked_this_shift = false
 	directive_done = false
+	shift_start_compliance = int(scores["compliance"])
 	return shift
 
 
@@ -80,6 +82,32 @@ func intro_line() -> String:
 	return w if w != "" else String(content["shifts"].get("intro_line", ""))
 
 
+## Rule changes since the previous shift, as intro-card lines ("New rule: ...", "Rule lifted: ..."),
+## new rules first, in data order. Empty on day 1 or when no previous shift exists. Pure, no rng.
+## Labels from data/shifts.json rule_change.
+func rule_change_lines() -> Array[String]:
+	var out: Array[String] = []
+	var prev := Content.shift_for_day(content, day - 1)
+	if prev.is_empty():
+		return out
+	var labels: Dictionary = content["shifts"].get("rule_change", {})
+	var now_rules: Array = shift.get("rules", [])
+	var prev_rules: Array = prev.get("rules", [])
+	var now_ids := {}
+	for r: Dictionary in now_rules:
+		now_ids[String(r["id"])] = true
+	var prev_ids := {}
+	for r: Dictionary in prev_rules:
+		prev_ids[String(r["id"])] = true
+	for r: Dictionary in now_rules:
+		if not prev_ids.has(String(r["id"])):
+			out.append("%s: %s" % [String(labels.get("added", "New rule")), String(r["text"])])
+	for r: Dictionary in prev_rules:
+		if not now_ids.has(String(r["id"])):
+			out.append("%s: %s" % [String(labels.get("lifted", "Rule lifted")), String(r["text"])])
+	return out
+
+
 ## Onboarding hint for the file at 0-based index i on the current shift, or "" for none.
 func hint_for(i: int) -> String:
 	var hints: Array = shift.get("hints", [])
@@ -113,8 +141,84 @@ func named_glass_line(citizen_id: String) -> String:
 			var lines: Array = n.get("glass_after_approval", [])
 			if lines.is_empty():
 				return ""
-			var i := mini(int(named_wear(citizen_id) * lines.size()), lines.size() - 1)
-			return String(lines[i]).replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
+			return String(lines[_wear_band(citizen_id, lines.size())]).replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
+	return ""
+
+
+## Index 0..count-1 of a line banded by how worn a named citizen looks (named_wear), for data line lists.
+func _wear_band(citizen_id: String, count: int) -> int:
+	return clampi(int(named_wear(citizen_id) * count), 0, maxi(count - 1, 0))
+
+
+## The end-of-shift card's lines (data/shifts.json summary), for the shift just played: files approved
+## and denied, citations, the Board's mood (by the compliance this shift alone earned or lost, directive
+## included). Named citizens' lines come from named_summary_lines. Pure, no rng.
+func shift_summary() -> Array[String]:
+	var out: Array[String] = []
+	var sm: Dictionary = content["shifts"].get("summary", {})
+	var approved := 0
+	var total := 0
+	for h: Dictionary in history:
+		if int(h["day"]) == day:
+			total += 1
+			if h["verdict"] == "approve":
+				approved += 1
+	var files := String(sm.get("files", "Approved {approved} of {total} files."))
+	out.append(files.replace("{approved}", str(approved)).replace("{total}", str(total)).replace("{denied}", str(total - approved)))
+	var cite_label := String(content["shifts"].get("citation_slip", {}).get("summary_label", "Citations"))
+	out.append("%s: %d" % [cite_label, citations_on_day(day)])
+	var mood := board_mood_line(int(scores["compliance"]) - shift_start_compliance, citations_on_day(day))
+	if mood != "":
+		out.append(mood)
+	return out
+
+
+## The end-of-shift card's named-citizen lines: one per named citizen whose file came to the desk this shift.
+func named_summary_lines() -> Array[String]:
+	var out: Array[String] = []
+	for n: Dictionary in content["citizens"]["named"]:
+		var line := named_summary_line(String(n["id"]))
+		if line != "":
+			out.append(line)
+	return out
+
+
+## The end-of-shift card's title ("End of shift {day}"), from data/shifts.json summary.title.
+func summary_title() -> String:
+	return String(content["shifts"].get("summary", {}).get("title", "End of shift {day}")).replace("{day}", str(day))
+
+
+## The Board's mood for a shift's compliance change and citations: the first data/shifts.json
+## summary.board_mood band whose at_least the change reaches and whose max_citations (if any) the
+## citations do not exceed; a band without at_least is the floor. "" when no band matches.
+func board_mood_line(change: int, citations: int = 0) -> String:
+	for band: Dictionary in content["shifts"].get("summary", {}).get("board_mood", []):
+		if band.has("max_citations") and citations > int(band["max_citations"]):
+			continue
+		if not band.has("at_least") or change >= int(band["at_least"]):
+			return String(band.get("text", ""))
+	return ""
+
+
+## One line about a named citizen's visit this shift (data/citizens.json summary_approved, banded by
+## wear after today's stamp, or summary_denied). "" when her file did not come to the desk this shift.
+func named_summary_line(citizen_id: String) -> String:
+	var verdict := ""
+	for h: Dictionary in history:
+		if int(h["day"]) == day and bool(h.get("named", false)) and String(h.get("citizen", "")) == citizen_id:
+			verdict = String(h["verdict"])
+	if verdict == "":
+		return ""
+	for n: Dictionary in content["citizens"]["named"]:
+		if n["id"] == citizen_id:
+			var text := ""
+			if verdict == "approve":
+				var lines: Array = n.get("summary_approved", [])
+				if not lines.is_empty():
+					text = String(lines[_wear_band(citizen_id, lines.size())])
+			else:
+				text = String(n.get("summary_denied", ""))
+			return text.replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
 	return ""
 
 
@@ -152,17 +256,16 @@ func price_text(req: Dictionary) -> String:
 
 
 ## What the Glass shows when the clerk peeks (data/glass.json). The latest unnamed citizen approved this
-## shift: their request's outcome at this calibration level. Otherwise an idle line, (day - 1) % count of
+## shift or the previous one: their request's outcome at TODAY's calibration level. Otherwise an idle line, (day - 1) % count of
 ## [calibration.json glass_peek] + glass.json idle. No rng (peeking never changes the deal).
 func glass_peek_line() -> String:
 	var vg: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {})
 	var outcomes: Dictionary = vg.get("approved", {})
-	for i in range(history.size() - 1, -1, -1):
-		var h: Dictionary = history[i]
-		if int(h["day"]) != day:
-			break
-		if h["verdict"] == "approve" and not bool(h.get("named", false)) and outcomes.has(String(h.get("request", ""))):
-			return String(outcomes[h["request"]]).replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
+	# Today's latest unnamed approval, else yesterday's (so the first peek of a shift shows what last
+	# shift's stamp did, worded at TODAY's calibration level); older shifts never carry over.
+	var h := _glass_approved_entry()
+	if not h.is_empty():
+		return String(outcomes[h["request"]]).replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
 	var idle: Array[String] = []
 	for lv: Dictionary in content["calibration"]["levels"]:
 		if lv["id"] == calibration_id() and String(lv.get("glass_peek", "")) != "":
@@ -172,6 +275,90 @@ func glass_peek_line() -> String:
 	if idle.is_empty():
 		return ""
 	return idle[maxi(day - 1, 0) % idle.size()].replace("{glass}", glass_noun())
+
+
+## The second Glass line (data/glass.json levels.<level>.denied): when the latest unnamed citizen decided this
+## shift or the previous one was DENIED, what became of them, at TODAY's level; "" otherwise. Shown under
+## glass_peek_line, never instead of it. Named citizens are skipped (they have their own lines). No rng.
+func glass_denied_line() -> String:
+	var line := String(content.get("glass", {}).get("levels", {}).get(calibration_id(), {}).get("denied", ""))
+	var h := _glass_denied_entry()
+	if line == "" or h.is_empty():
+		return ""
+	return line.replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
+
+
+## data/glass.json yesterday_cue (e.g. "Yesterday: ") when the Glass line of `kind` ("approved" = the peek
+## line, "denied" = the line under it) is about a citizen decided on the PREVIOUS shift; "" when that line
+## is about today, is idle, or is not shown. The desk puts it in front of the line. No rng.
+func glass_yesterday_cue(kind: String) -> String:
+	var h := {}
+	if kind == "approved":
+		h = _glass_approved_entry()
+	elif kind == "denied":
+		# One cue per peek: when the line above already says "Yesterday: ", the denied line under it does not.
+		var has_line := String(content.get("glass", {}).get("levels", {}).get(calibration_id(), {}).get("denied", "")) != ""
+		if has_line and glass_yesterday_cue("approved") == "":
+			h = _glass_denied_entry()
+	if h.is_empty() or int(h["day"]) == day:
+		return ""
+	return String(content.get("glass", {}).get("yesterday_cue", ""))
+
+
+## The history entry glass_peek_line shows: the latest unnamed approval this shift or the previous one
+## whose request has an outcome at today's level; {} when the Glass is idle.
+func _glass_approved_entry() -> Dictionary:
+	var outcomes: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {}).get("approved", {})
+	for i in range(history.size() - 1, -1, -1):
+		var h: Dictionary = history[i]
+		if int(h["day"]) < day - 1:
+			break
+		if h["verdict"] == "approve" and not bool(h.get("named", false)) and outcomes.has(String(h.get("request", ""))):
+			return h
+	return {}
+
+
+## The history entry glass_denied_line is about: the latest unnamed decision this shift or the previous
+## one, when it was a denial; {} otherwise.
+func _glass_denied_entry() -> Dictionary:
+	for i in range(history.size() - 1, -1, -1):
+		var h: Dictionary = history[i]
+		if int(h["day"]) < day - 1:
+			break
+		if bool(h.get("named", false)):
+			continue
+		return h if h["verdict"] == "deny" else {}
+	return {}
+
+
+## The desk's status bar (data/shifts.json status): "Shift N" plus how many of today's files are still
+## waiting ("4 files left", "1 file left", "Desk clear"). Files decided = today's history entries. No rng.
+func status_line() -> String:
+	var st: Dictionary = content["shifts"].get("status", {})
+	var decided := 0
+	for h: Dictionary in history:
+		if int(h["day"]) == day:
+			decided += 1
+	var left := maxi(cases.size() - decided, 0)
+	var shift_txt := shift_title()
+	var key := "none" if left == 0 else ("one" if left == 1 else "many")
+	var left_txt := String(st.get(key, "")).replace("{n}", str(left))
+	return shift_txt if left_txt == "" else "%s%s%s" % [shift_txt, String(st.get("sep", "  ·  ")), left_txt]
+
+
+## "Shift N" from data/shifts.json status.shift: the status bar and the intro card share it.
+func shift_title() -> String:
+	var st: Dictionary = content["shifts"].get("status", {})
+	return String(st.get("shift", "Shift {n}")).replace("{n}", str(day))
+
+
+## The intro card's count of files dealt this shift, from data/shifts.json status.waiting_one/waiting_many.
+func waiting_line() -> String:
+	var st: Dictionary = content["shifts"].get("status", {})
+	var n := cases.size()
+	if n == 1:
+		return String(st.get("waiting_one", "1 file is waiting."))
+	return String(st.get("waiting_many", "{n} files are waiting.")).replace("{n}", str(n))
 
 
 ## The heartbeat's speed for a request's hidden years_cost; 0 when the heartbeat is not active yet.
@@ -226,7 +413,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	_apply(delta)
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
-		"request": String(req.get("id", "")), "named": bool(case.get("named", false)),
+		"request": String(req.get("id", "")), "named": bool(case.get("named", false)), "citizen": String(case.get("citizen", "")),
 		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules),
 	}
 	history.append(entry)
@@ -327,6 +514,27 @@ func recap() -> Array[String]:
 		var line := named_fate_line(String(n["id"]))
 		if line != "":
 			out.append(line)
+	return out
+
+
+## A directive option's label as the clerk sees it now: label_if_flag swaps it when an earlier choice
+## set that flag (e.g. the day-7 vents option after copying the code on day 6). Text only.
+func option_label(option: Dictionary) -> String:
+	var alt: Dictionary = option.get("label_if_flag", {})
+	for f: String in alt:
+		if bool(flags.get(f, false)):
+			return String(alt[f])
+	return String(option.get("label", ""))
+
+
+## Story-flag lines under the recap (data/endings.json recap.flag_lines), one per flag set, in data order.
+## Text only: these flags never decide an ending.
+func flag_recap() -> Array[String]:
+	var out: Array[String] = []
+	var fl: Dictionary = content["endings"].get("recap", {}).get("flag_lines", {})
+	for f: String in fl:
+		if bool(flags.get(f, false)) and String(fl[f]) != "":
+			out.append(String(fl[f]).replace("{glass}", glass_noun()))
 	return out
 
 

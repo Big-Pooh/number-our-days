@@ -22,6 +22,8 @@ const STAMP_FONT := 26
 ## Named citizens' portraits: on their file card, and in the Glass after an approval.
 const PORTRAIT_SIZE := Vector2(110, 132)
 const GLASS_PORTRAIT_SIZE := Vector2(120, 144)
+## Height kept at the bottom of the Glass for the denied line (two lines of 15 px text plus padding).
+const GLASS_DENIED_H := 56.0
 
 ## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
 const SLAM_TIME := 0.12
@@ -68,6 +70,7 @@ var _rules_text: RichTextLabel
 var _glass_btn: Button
 var _glass_view: ColorRect
 var _glass_text: Label
+var _glass_denied: Label  # the latest unnamed denial's line, under the peek line (data/glass.json denied)
 var _status: Label
 var _citation: PanelContainer
 var _citation_text: RichTextLabel
@@ -80,6 +83,8 @@ var _recal_box: VBoxContainer
 var _recal_tween: Tween
 var _title_screen: TitleScreen
 var _heartbeat: Heartbeat
+var _stamp_sound: StampSound
+var _chime_hz := 0.0  ## data/shifts.json stamp_sound.chime_hz, read once with the volume
 
 
 func _ready() -> void:
@@ -149,6 +154,18 @@ func _build_ui() -> void:
 	_glass_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_glass_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_glass_view.add_child(_glass_text)
+	_glass_denied = _label("", 15)
+	_glass_denied.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_glass_denied.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_glass_denied.offset_top = -GLASS_DENIED_H
+	_glass_denied.offset_left = PAD
+	_glass_denied.offset_right = -PAD
+	_glass_denied.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_glass_denied.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_glass_denied.modulate = Color(1, 1, 1, 0.8)
+	_glass_denied.visible = false
+	_glass_denied.grow_vertical = Control.GROW_DIRECTION_BEGIN  # any overflow pushes up, never over the button
+	_glass_view.add_child(_glass_denied)
 	_glass_portrait = _portrait(GLASS_PORTRAIT_SIZE)
 	_glass_portrait.set_anchors_preset(Control.PRESET_CENTER_LEFT)
 	_glass_portrait.offset_left = PAD
@@ -232,6 +249,10 @@ func _build_file_slot() -> void:
 	var hb: Dictionary = Content.load_all()["calibration"].get("heartbeat", {})
 	_heartbeat = Heartbeat.new(float(hb.get("volume_db", -4.0)))
 	add_child(_heartbeat)
+	var ss: Dictionary = Content.load_all()["shifts"].get("stamp_sound", {})
+	_stamp_sound = StampSound.new(float(ss.get("volume_db", -8.0)))
+	_chime_hz = float(ss.get("chime_hz", 0.0))
+	add_child(_stamp_sound)
 	_file_portrait = _portrait(PORTRAIT_SIZE)
 	_file_card = _panel(_card_row(_file_text, _file_portrait))
 	_file_card.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -565,6 +586,7 @@ func _press(b: BaseButton) -> bool:
 func _show_intro() -> void:
 	_close_title()
 	_heartbeat.stop()
+	_stamp_sound.stop()
 	var shift := sim.start_shift()
 	case_index = 0
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
@@ -574,10 +596,20 @@ func _show_intro() -> void:
 	for r in shift.get("rules", []):
 		rules_txt += "- %s\n" % r["text"]
 	_rules_text.text = rules_txt
-	_overlay_text.text = "[center][b]Shift %d[/b]\n\n%s\n\n%d files are waiting.[/center]" % [sim.day, sim.intro_line(), sim.cases.size()]
+	var changes_txt := ""
+	var change_lines := sim.rule_change_lines()
+	if not change_lines.is_empty():  # tell the player what changed on the rules panel the card covers
+		changes_txt = "\n\n[color=#%s]%s[/color]" % [C_ACCENT.darkened(0.25).to_html(false), "\n".join(change_lines).replace("[", "[lb]")]
+	var recal := sim.calibration_changes()
+	# On a recalibration day the card is full: the rule changes replace the SHARED intro line (it fits on day 5).
+	# A shift's own welcome is never dropped.
+	var has_welcome := String(sim.shift.get("welcome", "")) != ""
+	var intro := sim.intro_line() if changes_txt == "" or recal.is_empty() or has_welcome else ""
+	var body := intro + changes_txt if intro != "" else changes_txt.trim_prefix("\n\n")
+	_overlay_text.text = "[center][b]%s[/b]\n\n%s\n\n%s[/center]" % [_bb_escape(sim.shift_title()), body, _bb_escape(sim.waiting_line())]
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Begin shift  (Enter)", _begin_cases))
-	_show_recalibration(sim.calibration_changes())
+	_show_recalibration(recal)
 	_overlay.visible = true
 	_dim.visible = true
 	_set_desk_enabled(false)
@@ -640,6 +672,7 @@ func _stamp(verdict: String) -> void:
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
 	var entry := sim.decide(c, verdict)
 	_heartbeat.stop()  # the next price beats at its own pace
+	_stamp_sound.play_stamp(verdict, _chime_hz)
 	_play_stamp(verdict, old_text, old_wear)
 	_show_citation(sim.citation(entry), case_index + 1)
 	# The Glass shows her right after each approval, a little more worn each time.
@@ -655,14 +688,20 @@ func _stamp(verdict: String) -> void:
 
 func _peek() -> void:
 	if sim.peek_glass():
-		_refresh_glass(sim.glass_peek_line())
+		_refresh_glass(_glass_cued("approved", sim.glass_peek_line()), -1.0, _glass_cued("denied", sim.glass_denied_line()))
 		_glass_btn.disabled = true
 		_update_status()
 
 
+## A Glass line with its "Yesterday: " cue when it is about last shift's stamp (ShiftSim.glass_yesterday_cue).
+func _glass_cued(kind: String, line: String) -> String:
+	return sim.glass_yesterday_cue(kind) + line if line != "" else ""
+
+
 ## portrait_wear >= 0 shows a named citizen's portrait beside the text (after approving her).
-## Test hooks: _glass_text, _glass_portrait.
-func _refresh_glass(text: String, portrait_wear := -1.0) -> void:
+## denied != "" shows the latest unnamed denial's line under the text (peeks only).
+## Test hooks: _glass_text, _glass_denied, _glass_portrait.
+func _refresh_glass(text: String, portrait_wear := -1.0, denied := "") -> void:
 	var smog := sim.smog() if sim else 0.0
 	_glass_view.color = Color("#bfe3f0").lerp(C_SMOG, smog)
 	_glass_text.text = text if text != "" else "(the %s is quiet)" % (sim.glass_noun() if sim else "City View")
@@ -672,6 +711,9 @@ func _refresh_glass(text: String, portrait_wear := -1.0) -> void:
 	# Keep the words clear of the portrait.
 	_glass_text.offset_left = (GLASS_PORTRAIT_SIZE.x + PAD * 2.0) if _glass_portrait.visible else 0.0
 	_glass_text.offset_right = -PAD if _glass_portrait.visible else 0.0
+	_glass_denied.text = denied
+	_glass_denied.visible = denied != ""
+	_glass_text.offset_bottom = -GLASS_DENIED_H if _glass_denied.visible else 0.0
 
 
 func _show_directive() -> void:
@@ -696,7 +738,7 @@ func _show_directive() -> void:
 	for i in opts.size():
 		var oid: String = opts[i]["id"]
 		var key_tag := "%d  " % (i + 1) if opts.size() > 1 and i < 9 else ""
-		_overlay_buttons.add_child(_button(key_tag + String(opts[i]["label"]), func(): _directive_chosen(oid)))
+		_overlay_buttons.add_child(_button(key_tag + sim.option_label(opts[i]), func(): _directive_chosen(oid)))
 	_overlay.visible = true
 	_dim.visible = true
 
@@ -708,15 +750,14 @@ func _directive_chosen(option_id: String) -> void:
 
 
 func _show_summary() -> void:
-	var approved := 0
-	var total := 0
-	for h in sim.history:
-		if int(h["day"]) == sim.day:
-			total += 1
-			if h["verdict"] == "approve":
-				approved += 1
 	_citation.visible = false
-	_overlay_text.text = "[center][b]End of shift %d[/b]\n\nApproved %d of %d files.\n%s: %d\nThe Board is %s.[/center]" % [sim.day, approved, total, String(sim.content["shifts"]["citation_slip"].get("summary_label", "Citations")), sim.citations_on_day(sim.day), "pleased" if int(sim.scores["compliance"]) > 0 else "watching"]
+	# ShiftSim.shift_summary (data/shifts.json summary): counts, citations and the Board's mood; then a
+	# blank line and Mira's visit (data/citizens.json), in italics, so she is the last thing read.
+	var txt := "[center][b]%s[/b]\n\n%s" % [_bb_escape(sim.summary_title()), _bb_escape("\n".join(sim.shift_summary()))]
+	var named := sim.named_summary_lines()
+	if not named.is_empty():
+		txt += "\n\n[i]%s[/i]" % _bb_escape("\n".join(named))
+	_overlay_text.text = txt + "[/center]"
 	_clear_overlay_buttons()
 	if sim.is_finished():
 		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_ending))
@@ -725,11 +766,17 @@ func _show_summary() -> void:
 	_update_status()
 
 
+## Data text shown inside BBCode: a literal "[" must not open a tag.
+static func _bb_escape(t: String) -> String:
+	return t.replace("[", "[lb]")
+
+
 func _show_ending() -> void:
 	var e := sim.ending()
 	var txt := "[center][b]%s[/b]\n\n%s[/center]" % [e["title"], e["text"]]
 	# "Your choices": what the clerk did, so the ending reads as a consequence (data/endings.json recap).
 	var lines := sim.recap()
+	lines.append_array(sim.flag_recap())
 	if not lines.is_empty():
 		var title := String(sim.content["endings"].get("recap", {}).get("title", ""))
 		txt += "\n[center][color=#%s][font_size=%d]%s%s[/font_size][/color][/center]" % [C_RECAP.to_html(false), RECAP_FONT, ("[b]%s[/b]\n" % title) if title != "" else "", "\n".join(lines)]
@@ -741,5 +788,6 @@ func _show_ending() -> void:
 
 
 func _update_status() -> void:
-	var lab := sim.labels()
-	_status.text = "Shift %d   -   Sky clarity %d%%   -   %s" % [sim.day, int(100 - sim.smog() * 100), lab["pulse"]]
+	# The shift and the files still waiting (ShiftSim.status_line): the sky in the Glass panel shows the
+	# planet, the heartbeat is heard on the price.
+	_status.text = sim.status_line()

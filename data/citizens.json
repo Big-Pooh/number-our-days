@@ -1,7 +1,7 @@
 {
-  "_doc": "Name parts and districts for generated citizens. Named citizens recur across shifts. years_left is hidden lifespan.",
-  "first_names": ["Ana", "Ilie", "Mara", "Tomas", "Lena", "Petru", "Sofi", "Radu", "Eva", "Nico", "Ioana", "Dan", "Alma", "Vlad", "Rita", "Cezar"],
-  "last_names": ["Vale", "Morrow", "Quill", "Stan", "Doru", "Bright", "Calder", "Ilin", "Sorrel", "Pike"],
+  "_doc": "Name parts and districts for generated citizens. Named citizens recur across shifts. years_left is hidden lifespan. named[].summary_approved: the end-of-shift line after approving her file that shift, banded by wear like glass_after_approval; summary_denied: the line after denying it.",
+  "first_names": ["Ana", "Ilie", "Mara", "Tomas", "Lena", "Petru", "Sofi", "Radu", "Elin", "Nico", "Ioana", "Dan", "Alma", "Vlad", "Rita", "Cezar"],
+  "last_names": ["Vale", "Morrow", "Quill", "Stan", "Doru", "Bright", "Wren", "Ilin", "Sorrel", "Pike"],
   "districts": [1, 2, 3, 4, 5, 6, 7],
   "named": [
     {"id": "mira", "name": "Mira Calder", "age": 31, "district": 3, "years_left": 22.0, "arc": "The citizen whose file returns every shift. She ages as you approve.",
@@ -10,6 +10,13 @@
         "{name} laughs on a bench in the sun. There is grey in her hair now.",
         "{name} rests a hand on the railing before the stairs. She is still smiling, mostly.",
         "{name} sits very still in her garden, white-haired and thin. She waves at the {glass} as if she knows who you are."
-      ]}
+      ],
+      "summary_approved": [
+        "{name} left smiling. She asked you to thank whoever stamps these.",
+        "{name} left smiling. She stopped once on the stairs to catch her breath.",
+        "{name} left slowly, one hand on the rail. She still said thank you.",
+        "{name} needed help to the door. She said thank you twice, in case you missed it."
+      ],
+      "summary_denied": "{name} went home without it. She said she understood. She did not look as if she did."}
   ]
 }

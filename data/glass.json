@@ -1,5 +1,6 @@
 {
-  "_doc": "Glass vignettes, by calibration level id (data/calibration.json). When the clerk peeks: if they approved an unnamed citizen's file earlier this shift, the Glass shows the latest such file's outcome from approved[<request id>] ({name} = that citizen). Otherwise it shows idle line (day - 1) % count, where the idle lines are the level's calibration.json glass_peek followed by idle[] here. No randomness: the golden replay is unaffected. {name} and {glass} (the Glass's current label) are filled in. Lines at 'none' and 'retired' hint; they never state the twist.",
+  "_doc": "Glass vignettes, by calibration level id (data/calibration.json). When the clerk peeks: if they approved an unnamed citizen's file earlier this shift, the Glass shows the latest such file's outcome from approved[<request id>] ({name} = that citizen). Otherwise it shows idle line (day - 1) % count, where the idle lines are the level's calibration.json glass_peek followed by idle[] here. No randomness: the golden replay is unaffected. {name} and {glass} (the Glass's current label) are filled in. Lines at 'none' and 'retired' hint; they never state the twist. denied: one line per level, shown UNDER the peek line when the latest unnamed decision (this shift, else the previous one) was a denial ({name} = that citizen); never replaces the peek line. yesterday_cue: put in front of a peek or denied line that is about a citizen decided on the PREVIOUS shift (the first peek of a shift), so the player knows it is yesterday's stamp.",
+  "yesterday_cue": "Yesterday: ",
   "levels": {
     "none": {
       "idle": [
@@ -14,7 +15,8 @@
         "festival_pass": "{name} waves a ribbon in the festival crowd. Confetti everywhere.",
         "youth_cream": "{name} admires a smooth new face in a shop window.",
         "private_pod": "{name}'s pod glides over the towers, a little silver bead."
-      }
+      },
+      "denied": "{name} walks home past the shop windows with nothing new, humming anyway."
     },
     "retired": {
       "idle": [
@@ -27,9 +29,10 @@
         "garden_view": "{name} moves into a garden view. From the balcony, the Garden queue looks very long.",
         "joy_infusion": "{name} laughs and laughs, and cannot remember why.",
         "festival_pass": "{name} cheers at the festival. A Garden tram slides past behind the stage.",
-        "youth_cream": "{name} looks younger. Their hands do not.",
+        "youth_cream": "{name} looks younger. {name}'s hands do not.",
         "private_pod": "{name}'s pod drifts toward the Garden gates and slows, as if it knows the way."
-      }
+      },
+      "denied": "{name} goes home without, and skips the Garden tram one more day."
     },
     "years": {
       "idle": [
@@ -44,7 +47,8 @@
         "festival_pass": "{name} dances under the lanterns. Above the crowd, a thousand numbers flicker lower.",
         "youth_cream": "{name}'s face is smooth. The number above it is smaller than this morning's.",
         "private_pod": "{name}'s pod rises over the towers. The number above it shrinks out of sight."
-      }
+      },
+      "denied": "{name} goes home without. The number above them holds."
     },
     "truth": {
       "idle": [
@@ -59,7 +63,8 @@
         "festival_pass": "{name} dances. The festival smoke drifts up and stains the dome.",
         "youth_cream": "{name} looks twenty. The Garden has already sent for them.",
         "private_pod": "{name}'s pod leaves a long grey ribbon across the sky."
-      }
+      },
+      "denied": "{name} goes home without, grumbling. Under the grey dome, {name} is still breathing."
     }
   }
 }

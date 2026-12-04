@@ -1,5 +1,5 @@
 {
-  "_doc": "One Board directive per shift. Each option applies score deltas. Valid scores: compliance, conscience, planet, clock, truth. flags set named story flags.",
+  "_doc": "One Board directive per shift. Each option applies score deltas. Valid scores: compliance, conscience, planet, clock, truth. flags set named story flags. label_if_flag {flag: label}: the label shown instead when that flag is already set (text only, never a rule; first set flag wins).",
   "directives": [
     {"id": "d_welcome", "text": "Welcome to the Comfort Bureau. Every approval makes paradise brighter. Approve with confidence.", "options": [
       {"id": "comply", "label": "Thank the Board", "deltas": {"compliance": 1}},
@@ -34,7 +34,7 @@
     {"id": "d_final", "text": "Final directive. The Board thanks you for your years of service. Please confirm your promotion.", "options": [
       {"id": "comply", "label": "Accept the promotion", "deltas": {"compliance": 2}, "flags": ["accepted_promotion"]},
       {"id": "refuse", "label": "Broadcast what the Glass shows", "deltas": {"truth": 2, "compliance": -3}, "flags": ["broadcast"]},
-      {"id": "fudge", "label": "Open the vents for the robot", "deltas": {"planet": -5, "compliance": -3}, "flags": ["vents_opened"]}
+      {"id": "fudge", "label": "Open the vents for the robot", "label_if_flag": {"code_copied": "Open the vents with the code you kept"}, "deltas": {"planet": -5, "compliance": -3}, "flags": ["vents_opened"]}
     ]}
   ]
 }
