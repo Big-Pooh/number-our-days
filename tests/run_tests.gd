@@ -47,6 +47,7 @@ func _run() -> void:
 	await _test_desk_friction()
 	_test_friction_slice2()
 	_test_glass_vignettes()
+	await _test_playtest_pass_1()
 	await _test_desk_glass_vignette()
 	await _test_desk_status_bar()
 	_test_friction_slice4_text()
@@ -1653,3 +1654,74 @@ func _test_friction_slice4_text() -> void:
 	check(String(content["glass"]["levels"]["retired"]["approved"]["youth_cream"]) == "{name} looks younger. {name}'s hands do not.", "retired youth_cream rewritten")
 	var names: Array = content["citizens"]["first_names"]
 	check(not names.has("Eva") and names.find("Elin") == 8, "first name 'Eva' renamed 'Elin' at the same index")
+
+
+## Playtest pass 2026-12-04: the intro card names rule changes; no generated citizen shares a named citizen's surname.
+func _test_playtest_pass_1() -> void:
+	var labels: Dictionary = content["shifts"]["rule_change"]
+	check(String(labels.get("added", "")) != "" and String(labels.get("lifted", "")) != "", "rule_change labels in data")
+	var sim := ShiftSim.new(content, 7)
+	var ok := true
+	var any_lifted := false
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		var lines := sim.rule_change_lines()
+		var prev := Content.shift_for_day(content, sim.day - 1)
+		var expect: Array[String] = []
+		if not prev.is_empty():
+			var prev_ids: Array = prev["rules"].map(func(r: Dictionary) -> String: return String(r["id"]))
+			var now_ids: Array = sim.shift["rules"].map(func(r: Dictionary) -> String: return String(r["id"]))
+			for r: Dictionary in sim.shift["rules"]:
+				if not prev_ids.has(String(r["id"])):
+					expect.append("%s: %s" % [labels["added"], r["text"]])
+			for r: Dictionary in prev["rules"]:
+				if not now_ids.has(String(r["id"])):
+					expect.append("%s: %s" % [labels["lifted"], r["text"]])
+					any_lifted = true
+		ok = ok and _check_soft(lines == expect, "day %d: rule change lines match the data diff" % sim.day)
+		if sim.day == 1:
+			ok = ok and _check_soft(lines.is_empty(), "day 1: no rule change lines")
+		if sim.day == 5:  # hard-coded from today's data: one new rule, then two lifted, in that order
+			ok = ok and _check_soft(lines.size() == 3 and lines[0].begins_with(String(labels["added"]) + ": Citizens under 25")
+				and lines[1].begins_with(String(labels["lifted"]) + ": District 7") and lines[2].begins_with(String(labels["lifted"]) + ": Deny any request above 80"),
+				"day 5: new under-25 rule, then District 7 and >80 lifted (got %s)" % [lines])
+	check(ok, "rule change lines on every shift")
+	check(any_lifted, "at least one shift lifts a rule (lifted label exercised)")
+	# Desk: the card shows them and still fits (the per-day fit check is in _test_calibration_ui too).
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 99)
+	var shown := true
+	for d in SLICE_DAYS:
+		desk._show_intro()
+		await process_frame
+		for line: String in desk.sim.rule_change_lines():
+			shown = shown and _check_soft(String(desk._overlay_text.text).contains(line), "day %d card shows '%s'" % [desk.sim.day, line])
+		shown = shown and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: intro text with rule changes fits" % desk.sim.day)
+		var shared := String(content["shifts"]["intro_line"])
+		var recal_day: bool = not desk.sim.calibration_changes().is_empty() and not desk.sim.rule_change_lines().is_empty()
+		shown = shown and _check_soft(String(desk._overlay_text.text).contains(shared) != recal_day or desk.sim.day == 1,
+			"day %d: shared intro line shown unless it is a recalibration day with rule changes" % desk.sim.day)
+		shown = shown and _check_soft(desk._overlay.get_combined_minimum_size().y <= desk.OVERLAY_SIZE.y, "day %d: intro card keeps its size with rule changes" % desk.sim.day)
+	check(shown, "desk intro cards show rule changes and fit")
+	desk.queue_free()
+	await process_frame
+	# Surnames: a generated citizen never shares a named citizen's surname (testers read "Mara Calder" as Mira).
+	var lasts: Array = content["citizens"]["last_names"]
+	var clash := false
+	for n: Dictionary in content["citizens"]["named"]:
+		var parts := String(n["name"]).split(" ")
+		clash = clash or lasts.has(parts[parts.size() - 1])
+	check(not clash, "no generated surname matches a named citizen's surname")
+	check(lasts.size() == 10 and String(lasts[6]) == "Wren", "Calder replaced at the same index (seeded surnames keep their slots)")
+	var gen_ok := true
+	for seed in 50:
+		var s2 := ShiftSim.new(content, seed)
+		for d in SLICE_DAYS:
+			s2.start_shift()
+			for c: Dictionary in s2.cases:
+				if not bool(c.get("named", false)) and String(c.get("name", "")).ends_with(" Calder"):
+					gen_ok = false
+	check(gen_ok, "50 seeds x 7 shifts: no generated citizen named Calder")

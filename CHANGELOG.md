@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Shift intro cards now say what changed on the rules panel ("New rule: ...", "Rule lifted: ..."). Random citizens no longer share Mira's surname, so she is the only Calder.
 - The Glass now remembers yesterday: your first peek of a shift shows what your last approval did, in today's (more honest) words. The status bar is just the shift number; the sky in the Glass tells you how the planet is. Small text rewrites; a citizen called Eva is now Elin.
 - The Glass shows what your stamp did: peek after approving someone and you see them enjoy (and, later, pay for) what you granted; 3 different idle scenes per stage of the reveal.
 - Tooling: the test suite now fails on any engine "ERROR:" line, not only script and parse errors (with a self-test that proves it).
