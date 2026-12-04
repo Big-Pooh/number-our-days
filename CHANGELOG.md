@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The shift intro card takes its words from the same data as the status bar ("Shift 3", "8 files are waiting."), and says "1 file is waiting." for a single file.
 - The Glass marks last shift's citizens with "Yesterday: " on the first peek; the status bar counts the files left ("Shift 3 · 4 files left", "Desk clear").
 - The Glass now shows what happened to people you turned away: peek after denying a citizen and a second line tells where they went ("Tomas goes home without. The number above them holds."), in the Glass's words of the day.
 - The end-of-shift card now tells you how the shift went: files approved and denied, citations, how the Board feels about this shift (never "pleased" if you were cited), and, last, one line about Mira's visit that ages with her.

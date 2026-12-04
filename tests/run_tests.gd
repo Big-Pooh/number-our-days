@@ -2585,6 +2585,17 @@ func _test_intro_wording() -> void:
 	desk._show_intro()
 	txt = String(desk._overlay_text.text)
 	check(txt.contains("[b]Shift 1[/b]") and txt.contains(desk.sim.waiting_line()), "desk intro: real data reads Shift 1 + %s" % desk.sim.waiting_line())
+	# Brackets in data are shown literally (BBCode-escaped), and one dealt file shows the singular line on the card.
+	var br := Content.load_all().duplicate(true)
+	br["shifts"]["status"]["waiting_one"] = "[1] file waits."
+	br["shifts"]["shifts"][0]["cases"] = 1
+	br["shifts"]["shifts"][0]["min_deny"] = 0
+	desk.sim = ShiftSim.new(br, 42)
+	desk._show_intro()
+	check(desk.sim.cases.size() == 1, "desk intro: test data deals exactly one file")
+	check(String(desk._overlay_text.text).contains("[lb]1] file waits."), "desk intro: one file shows the singular line, brackets escaped: %s" % desk._overlay_text.text)
+	# Kept on purpose (do not delete as 'brittle'): guards against the old hard-coded words coming back.
 	var src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
 	check(not src.contains("files are waiting") and not src.contains("[b]Shift %d"), "desk.gd has no hard-coded intro wording")
 	desk.queue_free()
+	await process_frame

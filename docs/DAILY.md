@@ -2,6 +2,29 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-04 — merged dev → main (1186 tests passing; web: OK)
+
+### Changelog (what a tester will notice)
+- Stamps make a sound: a soft synthesised thunk on every stamp, plus a chime note on approval. Nobody has heard it with real ears yet.
+- Every shift ends with a summary card: files approved/denied, citations, how the Board feels about this shift, and one line about Mira that ages with her.
+- The Glass shows what happened to people you turned away, and marks last shift's citizens with "Yesterday: " on the first peek; the status bar counts files left ("Shift 3 · 4 files left", "Desk clear").
+- Endings are more honest: the Caretaker ending now needs a clean-enough sky (approve-everything players no longer get it), and copying the vent code on day 6 changes the day-7 option and the "Your record" lines.
+- Every intro card from shift 2 names the new or lifted rule ("New rule: ...", "Rule lifted: ..."); only Mira is a Calder now. Intro card words come from data.
+
+### Daily panel (full notes: docs/panel/2026-12-04.md)
+- Designer: strong day for feel; risks for 6 Dec: the reveal is told on the intro card before the player touches a price (pillar 5), Mira can first appear on shift 5, shift length never timed (48 files).
+- First-time player: would now probably finish all 7 shifts; any quit would be boredom in shifts 2–4; shift-5 tip needs "Listen to its heartbeat."
+- Balance: all 3 endings reachable; approve-all leak closed (0/200); deny-all still reaches Caretaker 200/200; "pleased" mood threshold should scale with file count.
+- Narrative: words land; 2 rewrites (truth denied Glass line, robot code recap line).
+- GTM: stamp sound and Mira's summary line are the shareable moments; the summary/ending must be a clean full card before any demo capture.
+- Streamliner: 3 backlog proposals. P1 Words pass and P2 concrete Playtest pass day 2 (pin Mira, citation slip keeps its space) + day 3 list: accepted by all. P3 moved hygiene + full jingle after 6 Dec (accepted); its "-5 deny-all brake" was BLOCKED by the designer (could shut moral players out), so the brake value comes from its own sweep.
+
+### Next up (Playtest by 6 Dec)
+1. Words pass (tonight). 2. Playtest pass, day 2 (from 5 Dec 00:00: pin Mira to file 1–2, citation slip keeps its space, time each shift). 3. Deny-all brake (own sweep). 4. Playtest pass, day 3 (6 Dec: reveal on hover, summary names a wrong file, full ending card).
+
+### Flags for the owner
+- No major red flags. Audio has still never been heard by a human (web smoke: heartbeat 52735 of 57521 frames pushed — headless mixer lag warning, not a failure; the stamp sound is not checked by the web smoke yet). Nobody has timed a full playthrough.
+
 ## 2026-12-03 — merged dev → main (733 tests passing; web: OK)
 
 ### Changelog (what a tester will notice)
