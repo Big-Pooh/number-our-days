@@ -1,6 +1,7 @@
 extends SceneTree
 ## Child process for run_tests.gd (_test_friction_slice2): plays a heartbeat, cuts it short
-## mid-beat a few times, restarts it, plays fast stamp sounds that cut each other, then quits. The parent asserts this prints no engine ERROR
+## mid-beat a few times, restarts it, plays fast stamp sounds that cut each other,
+## then quits. The parent asserts this prints no engine ERROR
 ## (stop() used to call clear_buffer() on an active playback). Prints "HEARTBEAT_STDERR_DONE".
 
 

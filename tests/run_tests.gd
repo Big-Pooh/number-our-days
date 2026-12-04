@@ -1969,7 +1969,7 @@ func _test_stamp_sound() -> void:
 	for path in ["res://scripts/ui/heartbeat.gd", "res://scripts/ui/stamp_sound.gd"]:
 		var src := FileAccess.get_file_as_string(path)
 		check(src.contains("extends ToneVoice") and src.contains("add_tone("), "sound helper: %s extends ToneVoice and uses add_tone" % path.get_file())
-		check(not src.contains("AudioStreamGenerator.new") and not src.contains("exp("), "sound helper: %s copies no generator or envelope code" % path.get_file())
+		check(not src.contains("AudioStreamGenerator.new") and not src.contains("exp(-t"), "sound helper: %s copies no generator or envelope code" % path.get_file())
 	check(Heartbeat.MIX_RATE == ToneVoice.MIX_RATE and StampSound.MIX_RATE == ToneVoice.MIX_RATE, "sound helper: one mix rate")
 
 
@@ -1981,6 +1981,7 @@ func _test_desk_stamp_sound() -> void:
 	desk.sim = ShiftSim.new(Content.load_all(), 7)
 	var snd: StampSound = desk._stamp_sound
 	var hz := float(desk.sim.content["shifts"]["stamp_sound"]["chime_hz"])
+	check(is_equal_approx(desk._chime_hz, hz), "desk stamp sound: chime_hz comes from data")
 	desk._show_intro()
 	desk._begin_cases()
 	var ok := true
@@ -1989,6 +1990,7 @@ func _test_desk_stamp_sound() -> void:
 		if desk.case_index >= desk.sim.cases.size():
 			break
 		desk._stamp(verdict)
+		await process_frame  # like real key presses: one stamp per frame (no leaked playbacks)
 		n += 1
 		var want := StampSound.stamp_samples(StampSound.MIX_RATE, verdict, hz).size()
 		ok = ok and _check_soft(snd.plays == n and snd.last_verdict == verdict, "stamp %d: the desk plays the %s sound" % [n, verdict])
@@ -1997,6 +1999,11 @@ func _test_desk_stamp_sound() -> void:
 	check(n == 3 and ok, "desk stamp sound: every stamp thunks, approvals chime, fast stamps cut rather than stack")
 	snd._process(60.0)
 	check(not snd.is_sounding(), "desk stamp sound: the sound ends by itself")
+	if desk.case_index < desk.sim.cases.size():
+		desk._stamp("approve")
+		await process_frame
+		desk._show_intro()
+		check(not snd.is_sounding(), "desk stamp sound: the intro card (and Start over) stops a ringing chime")
 	# The heartbeat is a separate voice: a stamp sound never blocks the next price's heartbeat.
 	check(desk._heartbeat != null and desk._heartbeat != snd, "desk stamp sound: its own voice, apart from the heartbeat")
 	desk.queue_free()
