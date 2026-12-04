@@ -1,0 +1,111 @@
+class_name ToneVoice
+extends Node
+## Shared synth plumbing for the game's sounds (no audio files): one AudioStreamPlayer fed by one
+## long-lived AudioStreamGenerator, topped up from _process, plus add_tone(), the one decaying-sine
+## envelope every sound is built from. Heartbeat and StampSound extend this; their sample builders
+## stay pure static functions so tests check samples, never real playback.
+
+const MIX_RATE := 22050.0
+const MAX_LAG := 1.0  ## seconds a lagging mixer may keep a finished sound feeding
+
+var _player: AudioStreamPlayer
+var _gen: AudioStreamGenerator
+var _frames := PackedVector2Array()  ## the current sound, stereo
+var _pos := 0  ## next frame of _frames to push
+var _left := 0.0  ## seconds until the current sound has finished
+
+
+func _init(volume_db := -4.0) -> void:
+	_gen = AudioStreamGenerator.new()
+	_gen.mix_rate = MIX_RATE
+	_gen.buffer_length = 0.5  ## _process tops it up each frame
+	_player = AudioStreamPlayer.new()
+	_player.stream = _gen
+	_player.volume_db = volume_db
+	# Web builds default to sample playback, where a generator stays silent.
+	_player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
+	add_child(_player)
+	set_process(false)
+
+
+func is_sounding() -> bool:
+	return _left > 0.0
+
+
+## Starts playing `mono` (samples in [-1, 1] at MIX_RATE). Returns false for an empty buffer.
+## Callers decide whether a sound still playing blocks (heartbeat) or is cut short (stamp).
+func play_mono(mono: PackedFloat32Array) -> bool:
+	if mono.is_empty():
+		return false
+	_frames.resize(mono.size())
+	for i in mono.size():
+		_frames[i] = Vector2(mono[i], mono[i])
+	_pos = 0
+	_left = mono.size() / MIX_RATE
+	# Between sounds the generator runs dry (silence); stop() ends the playback, so restart it.
+	if not _player.playing:
+		_player.play()
+	set_process(true)
+	_feed()
+	return true
+
+
+## Cuts the current sound short.
+func stop() -> void:
+	_frames = PackedVector2Array()
+	_pos = 0
+	_left = 0.0
+	set_process(false)
+	# Stopping drops the queued samples; the next play starts a fresh, empty playback.
+	# (clear_buffer() refuses while the playback is active and prints an engine ERROR.)
+	if _player.playing:
+		_player.stop()
+
+
+## Stop before leaving the tree so the audio server lets go of the generator playback.
+func _exit_tree() -> void:
+	stop()
+	_player.stop()
+	_player.stream = null
+
+
+func _process(delta: float) -> void:
+	_feed()
+	_left -= delta
+	# Keep feeding past the nominal end while the mixer lags (no-thread web mixes on the main
+	# thread, so a stall would otherwise cut the tail), up to MAX_LAG seconds.
+	if _left <= 0.0 and (_pos >= _frames.size() or _left < -MAX_LAG):
+		_finished(_pos, _frames.size())
+		_left = 0.0
+		_frames = PackedVector2Array()
+		set_process(false)
+
+
+## Called once when a sound has played out. pushed < total means the audio server never pulled
+## the samples (e.g. no AudioContext). Subclasses print their own smoke trace here.
+func _finished(_pushed: int, _total: int) -> void:
+	pass
+
+
+func _feed() -> void:
+	if _pos >= _frames.size() or not _player.playing:
+		return
+	var pb := _player.get_stream_playback() as AudioStreamGeneratorPlayback
+	if pb == null:
+		return
+	var n := mini(pb.get_frames_available(), _frames.size() - _pos)
+	if n > 0:
+		pb.push_buffer(_frames.slice(_pos, _pos + n))
+		_pos += n
+
+
+## Mixes one tone into `out` from frame `start`: a sine at `hz` under an exponential decay of
+## `decay` seconds, `gain` at its peak, lasting 4 * decay. Clamped to [-1, 1]; past the end is dropped.
+static func add_tone(out: PackedFloat32Array, mix_rate: float, start: int, hz: float, gain: float, decay: float) -> void:
+	var length := int(decay * 4.0 * mix_rate)
+	for i in length:
+		var j := start + i
+		if j >= out.size():
+			break
+		var t := i / mix_rate
+		out[j] = clampf(out[j] + gain * exp(-t / decay) * sin(TAU * hz * t), -1.0, 1.0)

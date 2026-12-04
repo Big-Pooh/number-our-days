@@ -80,6 +80,7 @@ var _recal_box: VBoxContainer
 var _recal_tween: Tween
 var _title_screen: TitleScreen
 var _heartbeat: Heartbeat
+var _stamp_sound: StampSound
 
 
 func _ready() -> void:
@@ -232,6 +233,9 @@ func _build_file_slot() -> void:
 	var hb: Dictionary = Content.load_all()["calibration"].get("heartbeat", {})
 	_heartbeat = Heartbeat.new(float(hb.get("volume_db", -4.0)))
 	add_child(_heartbeat)
+	var ss: Dictionary = Content.load_all()["shifts"].get("stamp_sound", {})
+	_stamp_sound = StampSound.new(float(ss.get("volume_db", -8.0)))
+	add_child(_stamp_sound)
 	_file_portrait = _portrait(PORTRAIT_SIZE)
 	_file_card = _panel(_card_row(_file_text, _file_portrait))
 	_file_card.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -650,6 +654,7 @@ func _stamp(verdict: String) -> void:
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
 	var entry := sim.decide(c, verdict)
 	_heartbeat.stop()  # the next price beats at its own pace
+	_stamp_sound.play_stamp(verdict, float(sim.content["shifts"].get("stamp_sound", {}).get("chime_hz", 0.0)))
 	_play_stamp(verdict, old_text, old_wear)
 	_show_citation(sim.citation(entry), case_index + 1)
 	# The Glass shows her right after each approval, a little more worn each time.
