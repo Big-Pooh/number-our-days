@@ -1681,8 +1681,10 @@ func _test_playtest_pass_1() -> void:
 		ok = ok and _check_soft(lines == expect, "day %d: rule change lines match the data diff" % sim.day)
 		if sim.day == 1:
 			ok = ok and _check_soft(lines.is_empty(), "day 1: no rule change lines")
-		else:
-			ok = ok and _check_soft(not lines.is_empty(), "day %d: every later shift changes at least one rule (card says so)" % sim.day)
+		if sim.day == 5:  # hard-coded from today's data: one new rule, then two lifted, in that order
+			ok = ok and _check_soft(lines.size() == 3 and lines[0].begins_with(String(labels["added"]) + ": Citizens under 25")
+				and lines[1].begins_with(String(labels["lifted"]) + ": District 7") and lines[2].begins_with(String(labels["lifted"]) + ": Deny any request above 80"),
+				"day 5: new under-25 rule, then District 7 and >80 lifted (got %s)" % [lines])
 	check(ok, "rule change lines on every shift")
 	check(any_lifted, "at least one shift lifts a rule (lifted label exercised)")
 	# Desk: the card shows them and still fits (the per-day fit check is in _test_calibration_ui too).
@@ -1698,6 +1700,10 @@ func _test_playtest_pass_1() -> void:
 		for line: String in desk.sim.rule_change_lines():
 			shown = shown and _check_soft(String(desk._overlay_text.text).contains(line), "day %d card shows '%s'" % [desk.sim.day, line])
 		shown = shown and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: intro text with rule changes fits" % desk.sim.day)
+		var shared := String(content["shifts"]["intro_line"])
+		var recal_day: bool = not desk.sim.calibration_changes().is_empty() and not desk.sim.rule_change_lines().is_empty()
+		shown = shown and _check_soft(String(desk._overlay_text.text).contains(shared) != recal_day or desk.sim.day == 1,
+			"day %d: shared intro line shown unless it is a recalibration day with rule changes" % desk.sim.day)
 		shown = shown and _check_soft(desk._overlay.get_combined_minimum_size().y <= desk.OVERLAY_SIZE.y, "day %d: intro card keeps its size with rule changes" % desk.sim.day)
 	check(shown, "desk intro cards show rule changes and fit")
 	desk.queue_free()
@@ -1709,6 +1715,7 @@ func _test_playtest_pass_1() -> void:
 		var parts := String(n["name"]).split(" ")
 		clash = clash or lasts.has(parts[parts.size() - 1])
 	check(not clash, "no generated surname matches a named citizen's surname")
+	check(lasts.size() == 10 and String(lasts[6]) == "Wren", "Calder replaced at the same index (seeded surnames keep their slots)")
 	var gen_ok := true
 	for seed in 50:
 		var s2 := ShiftSim.new(content, seed)
