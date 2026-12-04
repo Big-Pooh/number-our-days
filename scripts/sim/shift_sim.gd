@@ -80,6 +80,32 @@ func intro_line() -> String:
 	return w if w != "" else String(content["shifts"].get("intro_line", ""))
 
 
+## Rule changes since the previous shift, as intro-card lines ("New rule: ...", "Rule lifted: ..."),
+## new rules first, in data order. Empty on day 1 or when no previous shift exists. Pure, no rng.
+## Labels from data/shifts.json rule_change.
+func rule_change_lines() -> Array[String]:
+	var out: Array[String] = []
+	var prev := Content.shift_for_day(content, day - 1)
+	if prev.is_empty():
+		return out
+	var labels: Dictionary = content["shifts"].get("rule_change", {})
+	var now_rules: Array = shift.get("rules", [])
+	var prev_rules: Array = prev.get("rules", [])
+	var now_ids := {}
+	for r: Dictionary in now_rules:
+		now_ids[String(r["id"])] = true
+	var prev_ids := {}
+	for r: Dictionary in prev_rules:
+		prev_ids[String(r["id"])] = true
+	for r: Dictionary in now_rules:
+		if not prev_ids.has(String(r["id"])):
+			out.append("%s: %s" % [String(labels.get("added", "New rule")), String(r["text"])])
+	for r: Dictionary in prev_rules:
+		if not now_ids.has(String(r["id"])):
+			out.append("%s: %s" % [String(labels.get("lifted", "Rule lifted")), String(r["text"])])
+	return out
+
+
 ## Onboarding hint for the file at 0-based index i on the current shift, or "" for none.
 func hint_for(i: int) -> String:
 	var hints: Array = shift.get("hints", [])

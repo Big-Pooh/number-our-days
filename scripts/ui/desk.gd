@@ -574,10 +574,18 @@ func _show_intro() -> void:
 	for r in shift.get("rules", []):
 		rules_txt += "- %s\n" % r["text"]
 	_rules_text.text = rules_txt
-	_overlay_text.text = "[center][b]Shift %d[/b]\n\n%s\n\n%d files are waiting.[/center]" % [sim.day, sim.intro_line(), sim.cases.size()]
+	var changes_txt := ""
+	var change_lines := sim.rule_change_lines()
+	if not change_lines.is_empty():  # tell the player what changed on the rules panel the card covers
+		changes_txt = "\n\n[color=#%s]%s[/color]" % [C_ACCENT.darkened(0.25).to_html(false), "\n".join(change_lines)]
+	var recal := sim.calibration_changes()
+	# On a recalibration day the card is full: the rule changes replace the shared intro line (it fits on day 5).
+	var intro := sim.intro_line() if changes_txt == "" or recal.is_empty() else ""
+	var body := intro + changes_txt if intro != "" else changes_txt.trim_prefix("\n\n")
+	_overlay_text.text = "[center][b]Shift %d[/b]\n\n%s\n\n%d files are waiting.[/center]" % [sim.day, body, sim.cases.size()]
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Begin shift  (Enter)", _begin_cases))
-	_show_recalibration(sim.calibration_changes())
+	_show_recalibration(recal)
 	_overlay.visible = true
 	_dim.visible = true
 	_set_desk_enabled(false)
