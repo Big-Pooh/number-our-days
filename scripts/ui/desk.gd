@@ -706,7 +706,7 @@ func _show_directive() -> void:
 	for i in opts.size():
 		var oid: String = opts[i]["id"]
 		var key_tag := "%d  " % (i + 1) if opts.size() > 1 and i < 9 else ""
-		_overlay_buttons.add_child(_button(key_tag + String(opts[i]["label"]), func(): _directive_chosen(oid)))
+		_overlay_buttons.add_child(_button(key_tag + sim.option_label(opts[i]), func(): _directive_chosen(oid)))
 	_overlay.visible = true
 	_dim.visible = true
 
@@ -740,6 +740,7 @@ func _show_ending() -> void:
 	var txt := "[center][b]%s[/b]\n\n%s[/center]" % [e["title"], e["text"]]
 	# "Your choices": what the clerk did, so the ending reads as a consequence (data/endings.json recap).
 	var lines := sim.recap()
+	lines.append_array(sim.flag_recap())
 	if not lines.is_empty():
 		var title := String(sim.content["endings"].get("recap", {}).get("title", ""))
 		txt += "\n[center][color=#%s][font_size=%d]%s%s[/font_size][/color][/center]" % [C_RECAP.to_html(false), RECAP_FONT, ("[b]%s[/b]\n" % title) if title != "" else "", "\n".join(lines)]

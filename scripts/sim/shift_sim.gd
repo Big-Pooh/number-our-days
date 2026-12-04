@@ -358,6 +358,27 @@ func recap() -> Array[String]:
 	return out
 
 
+## A directive option's label as the clerk sees it now: label_if_flag swaps it when an earlier choice
+## set that flag (e.g. the day-7 vents option after copying the code on day 6). Text only.
+func option_label(option: Dictionary) -> String:
+	var alt: Dictionary = option.get("label_if_flag", {})
+	for f: String in alt:
+		if bool(flags.get(f, false)):
+			return String(alt[f])
+	return String(option.get("label", ""))
+
+
+## Story-flag lines under the recap (data/endings.json recap.flag_lines), one per flag set, in data order.
+## Text only: these flags never decide an ending.
+func flag_recap() -> Array[String]:
+	var out: Array[String] = []
+	var fl: Dictionary = content["endings"].get("recap", {}).get("flag_lines", {})
+	for f: String in fl:
+		if bool(flags.get(f, false)) and String(fl[f]) != "":
+			out.append(String(fl[f]).replace("{glass}", glass_noun()))
+	return out
+
+
 ## A named citizen's fate for the recap (data/endings.json recap.named_fate): "gone" once all her years
 ## are spent, the first by_wear line only while untouched, otherwise the other lines banded by named_wear.
 func named_fate_line(citizen_id: String) -> String:
