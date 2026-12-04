@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The Glass now shows what happened to people you turned away: peek after denying a citizen and a second line tells where they went ("Tomas goes home without. The number above them holds."), in the Glass's words of the day.
 - The end-of-shift card now tells you how the shift went: files approved and denied, citations, how the Board feels about this shift (never "pleased" if you were cited), and, last, one line about Mira's visit that ages with her.
 - Stamps now make a sound: a soft rubber-stamp thunk on every stamp, and an approval rings the first note of the dome's jingle. Fast stamping cuts the last sound short instead of piling up.
 - Endings are more honest: the Caretaker ending ("the surface begins to breathe") now needs a sky that is not grey, so approving everything and opening the vents no longer earns it. Copying the robot's code on day 6 now pays off: day 7 offers to "Open the vents with the code you kept", and sending or keeping the code gets its own line in Your record.
