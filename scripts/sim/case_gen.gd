@@ -7,6 +7,9 @@ extends RefCounted
 ## unnamed files are re-dealt, earliest first (so shift 1's full tip sits near the DENY), with the
 ## same seeded rng until enough match a rule. A re-deal draws extra numbers from the shared rng, so
 ## on those seeds every LATER shift deals differently too (golden plans may move if seeds change).
+const NAMED_LAST_SLOT := 1  ## 0-based: the named citizen's file is file 1 or file 2
+
+
 static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNumberGenerator, named_years: Dictionary, rules: Array = [], min_deny: int = 0) -> Array:
 	var cit: Dictionary = content["citizens"]
 	var out := []
@@ -30,7 +33,19 @@ static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNum
 			c = _random_case(content, day, i, rng)
 		out.append(c)
 	_ensure_denials(content, day, out, rng, rules, min_deny)
+	_pin_named_early(out, named_slot)
 	return out
+
+
+## The named citizen (Mira) is always file 1 or 2, so a first-time tester meets her early in every
+## shift (playtest 2026-12-04). The deal itself is unchanged (same rng draws, same files, same
+## re-deals); only her file moves forward, to slot named_slot % 2, and the others keep their order.
+static func _pin_named_early(cases: Array, named_slot: int) -> void:
+	if named_slot <= NAMED_LAST_SLOT or named_slot >= cases.size() or not bool(cases[named_slot]["named"]):
+		return
+	var c: Dictionary = cases[named_slot]
+	cases.remove_at(named_slot)
+	cases.insert(named_slot % (NAMED_LAST_SLOT + 1), c)
 
 
 static func _random_request(content: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
