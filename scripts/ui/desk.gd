@@ -24,6 +24,7 @@ const PORTRAIT_SIZE := Vector2(110, 132)
 const GLASS_PORTRAIT_SIZE := Vector2(120, 144)
 ## Height kept at the bottom of the Glass for the denied line (two lines of 15 px text plus padding).
 const GLASS_DENIED_H := 56.0
+const CITATION_H := 136.0  ## space always reserved under the stamps for the slip, so they never jump
 
 ## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
 const SLAM_TIME := 0.12
@@ -72,6 +73,7 @@ var _glass_view: ColorRect
 var _glass_text: Label
 var _glass_denied: Label  # the latest unnamed denial's line, under the peek line (data/glass.json denied)
 var _status: Label
+var _citation_holder: Control
 var _citation: PanelContainer
 var _citation_text: RichTextLabel
 var _citation_tween: Tween
@@ -345,9 +347,17 @@ func _bump(b: Control) -> void:
 
 
 ## A small red warning notice under the stamps, shown only after a wrong stamp.
-## Test hooks (tests/run_tests.gd): _begin_cases, _stamp, _directive_chosen, _show_intro, _citation, _citation_text, _overlay_text.
+## It sits in a fixed-height holder (CITATION_H) that is always in the layout, so showing or hiding
+## the slip never resizes the file slot or moves the stamp buttons. The slip is not clipped: a slip
+## taller than CITATION_H would overlap the status bar (tests/run_tests.gd checks the worst case).
+## Test hooks (tests/run_tests.gd): _begin_cases, _stamp, _directive_chosen, _show_intro, _citation, _citation_holder, _citation_text, _overlay_text.
 func _build_citation_slip() -> void:
+	_citation_holder = Control.new()
+	_citation_holder.custom_minimum_size = Vector2(0, CITATION_H)
+	_citation_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_file_box.add_child(_citation_holder)
 	_citation = PanelContainer.new()
+	_citation.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color("#fbe9e9")
 	sb.border_color = C_CITATION
@@ -361,7 +371,7 @@ func _build_citation_slip() -> void:
 	_citation_text.add_theme_color_override("default_color", C_CITATION)
 	_citation.add_child(_citation_text)
 	_citation.visible = false
-	_file_box.add_child(_citation)
+	_citation_holder.add_child(_citation)
 
 
 ## file_no is 1-based so the slip says which (already stamped) file it is about.
