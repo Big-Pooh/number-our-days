@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Smoke-check a (debug) web export in headless Chromium: boots, title, Enter opens shift 1, A stamps,
 then key-plays (A / 1 / Enter) to the first shift whose prices beat (calibration "years") and hovers,
-then clicks, a file's price: the heartbeat must start and finish with no console errors. At least one
-stamp sound of the key-play must also play out with every frame pushed ("stamp done pushed N of N").
+then clicks, a file's price: the heartbeat must start and finish with no console errors. The first
+stamp sound must also play out with every frame pushed ("stamp done pushed N of N").
 The canvas has no DOM, so the game's debug web build prints "[smoke] ..." lines (scripts/ui/smoke_trace.gd)
 and this script reads them from the console.
 
@@ -80,15 +80,18 @@ def main() -> int:
             page.keyboard.press("Enter")  # Begin shift
             page.wait_for_timeout(1500)
             desk = page.screenshot(path=os.path.join(out_dir, "web_smoke_desk.png"))
+            stamp_at = len(logs)
             page.keyboard.press("a")  # stamp the first file
-            page.wait_for_timeout(1500)
+            # Wait for THIS stamp's sound to play out before any other key: the next stamp would cut it.
+            _wait_for(page, logs, RE_STAMP, stamp_at, 5)
+            page.wait_for_timeout(300)
             stamped = page.screenshot(path=os.path.join(out_dir, "web_smoke_stamped.png"))
             if desk == intro or stamped == desk:
                 problems.append("screen did not change after Begin shift / the first stamp")
             ctx = page.evaluate(
                 "() => (typeof AudioContext !== 'undefined') ? 'AudioContext available' : 'no AudioContext'")
             heart = _heartbeat_check(page, logs, problems, out_dir)
-            stamp = _stamp_check(logs, problems)
+            stamp = _stamp_check(logs[stamp_at:], problems)
             browser.close()
     finally:
         server.shutdown()
@@ -96,8 +99,10 @@ def main() -> int:
 
 
 def _stamp_check(logs: list, problems: list) -> str:
-    """The stamps of the key-play: at least one stamp sound must play out with every frame pulled.
-    Most stamps are cut short by the next key (no line); the ones before a card or a pause finish."""
+    """At least one stamp sound must play out with every frame pulled. main() waits for the first
+    stamp's line before pressing anything else, so that stamp is the one expected to finish; the
+    key-play stamps are mostly cut short by the next key (a cut stamp prints no line). A stamp that
+    does not push every frame FAILS (unlike the heartbeat's WARNING): it is short and has 5 s."""
     done = [(int(m.group(1)), int(m.group(2))) for m in _smoke_lines(logs, RE_STAMP)]
     full = [d for d in done if d[0] == d[1] and d[1] > 0]
     if not full:

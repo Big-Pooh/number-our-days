@@ -1187,7 +1187,7 @@ func _test_smoke_trace_stamp() -> void:
 	var ss_src := FileAccess.get_file_as_string("res://scripts/ui/stamp_sound.gd")
 	check(ss_src.contains('SmokeTrace.say("stamp done pushed %d of %d frames"'), "smoke trace: StampSound prints 'stamp done pushed %d of %d frames'")
 	check(py.contains("stamp done pushed (\\d+) of (\\d+) frames"), "smoke trace: web_smoke.py parses the stamp line")
-	check(py.contains("d[0] == d[1]") and py.contains("_stamp_check(logs, problems)"), "smoke trace: web_smoke.py fails unless a stamp pushed every frame")
+	check(py.contains("d[0] == d[1]") and py.contains("_stamp_check(logs[stamp_at:], problems)") and py.contains("_wait_for(page, logs, RE_STAMP, stamp_at, 5)"), "smoke trace: web_smoke.py fails unless a stamp pushed every frame")
 	check(ss_src.contains("func _finished("), "smoke trace: StampSound prints from its own _finished")
 
 

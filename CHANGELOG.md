@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Tooling: the daily web smoke check now fails unless the first stamp sound plays out in the browser build. The headless suite no longer ends with an 'ObjectDB leaked' warning: it waits a quarter second for the audio server to let go of stopped sounds (the leak was only an exit-timing effect).
 - Tests: request names have a width budget (340 px as drawn); a name that long still fits every file at 1280x720, including the tip files, and a longer one fails the data check.
 - Tests: every file of every shift is also checked with a built worst-case file (longest name, widest request, dearest price at each calibration) at 1280x720, so no file can need scrolling.
 - Shift 1 always puts a file you should DENY under the tips (file 1 or 2), and both tips now say "Below 40? DENY.", so the tutorial shows both stamps in the first two files.
