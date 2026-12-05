@@ -2893,7 +2893,7 @@ func _worst_case_file(cit_id: String, font: Font, font_size: int) -> Dictionary:
 	for d in cit["districts"]:
 		district = maxi(district, int(d))
 	# The name is W-filled to the longest data length; the label is the widest real one as drawn (an all-W
-	# 24-char label overflows shift 1's tip file by ~20 px: label budget noted in the backlog). Age 88 / wellness 100
+	# 24-char label overflows shift 1's tip file by ~20 px; labels are capped by REQUEST_LABEL_BUDGET_PX, see _test_label_budget). Age 88 / wellness 100
 	# cover case_gen's ranges (ages 18-78, wellness <= 100; Mira 31 + 6 days).
 	return {"id": 99, "name": "W".repeat(name_len), "citizen": cit_id, "named": true,
 		"age": 88, "district": district, "wellness": 100, "years_left": 10.0,
@@ -2985,7 +2985,7 @@ func _test_label_budget() -> void:
 		var w := bold.get_string_size(String(r["label"]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		check(w <= REQUEST_LABEL_BUDGET_PX, "request %s label '%s' (%s px) is within the %s px label budget" % [r["id"], r["label"], w, REQUEST_LABEL_BUDGET_PX])
 	var budget_label := "W"
-	while bold.get_string_size(budget_label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x < REQUEST_LABEL_BUDGET_PX:
+	while bold.get_string_size(budget_label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x < REQUEST_LABEL_BUDGET_PX and budget_label.length() < 200:
 		budget_label += "W"
 	var bw := bold.get_string_size(budget_label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	check(bw >= REQUEST_LABEL_BUDGET_PX and bw < REQUEST_LABEL_BUDGET_PX + 40.0, "budget label is an unbreakable W-run just over the budget (%s px)" % bw)
@@ -2996,8 +2996,13 @@ func _test_label_budget() -> void:
 	var checked := 0
 	var tip_files := 0
 	var want_files := 0
+	var want_tips := 0
 	for d in range(1, SLICE_DAYS + 1):
-		want_files += int(Content.shift_for_day(content, d)["cases"])
+		var shd: Dictionary = Content.shift_for_day(content, d)
+		want_files += int(shd["cases"])
+		var hints: Array = shd.get("hints", [])
+		for hi in mini(hints.size(), int(shd["cases"])):
+			want_tips += 1 if String(hints[hi]) != "" else 0
 	var tallest := 0.0
 	desk.sim = ShiftSim.new(content, 11)
 	for day in SLICE_DAYS:
@@ -3022,7 +3027,7 @@ func _test_label_budget() -> void:
 		var dd := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 		desk._directive_chosen(dd["options"][0]["id"])
 	check(checked == want_files, "budget label shown on every file of every shift (%d of %d)" % [checked, want_files])
-	check(tip_files >= 3, "budget label checked on every tip file (%d)" % tip_files)
+	check(tip_files == want_tips and want_tips >= 3, "budget label checked on every tip file (%d of %d)" % [tip_files, want_tips])
 	check(all_fit, "a label at the %s px budget fits every file at 1280x720 (tallest %s px of %s px)" % [REQUEST_LABEL_BUDGET_PX, tallest, desk._file_text.size.y])
 	await _settle()
 	desk._stamp_sound.stop()
