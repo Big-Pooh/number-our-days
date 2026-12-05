@@ -11,8 +11,9 @@ const NAMED_LAST_SLOT := 1  ## 0-based: the named citizen's file is file 1 or fi
 ## same seeded rng until enough match a rule. A re-deal draws extra numbers from the shared rng, so
 ## on those seeds every LATER shift deals differently too (golden plans may move if seeds change).
 ## The named citizen is moved to file 1 or 2 BEFORE the re-deal, so the re-dealt DENY is still the
-## earliest unnamed file (file 1 or 2, under shift 1's tips).
-static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNumberGenerator, named_years: Dictionary, rules: Array = [], min_deny: int = 0) -> Array:
+## earliest unnamed file (file 1 or 2, under shift 1's tips). `deny_under_tips` (data) then also puts
+## a DENY among files 1-2 on every seed: see _deny_under_tips (a swap, no rng draws).
+static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNumberGenerator, named_years: Dictionary, rules: Array = [], min_deny: int = 0, deny_under_tips: bool = false) -> Array:
 	var cit: Dictionary = content["citizens"]
 	var out := []
 	var named_slot := rng.randi_range(0, max(0, count - 1))
@@ -36,7 +37,34 @@ static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNum
 		out.append(c)
 	_pin_named_early(out, named_slot, day)
 	_ensure_denials(content, day, out, rng, rules, min_deny)
+	if deny_under_tips and not rules.is_empty():
+		_deny_under_tips(out, rules, day)
 	return out
+
+
+## Shift 1's tips sit on files 1-2 and Mira (always APPROVE) takes one of those slots, so the tutorial
+## DENY could land on file 3-4, after the tips (playtest 2026-12-05: 127/200 seeds had it under them).
+## If no file among 1-2 should be denied, the first later DENY swaps places with the first unnamed
+## file among 1-2. No rng draws, so the rest of the run deals exactly as before. Ids are renumbered.
+static func _deny_under_tips(cases: Array, rules: Array, day: int) -> void:
+	var early := mini(NAMED_LAST_SLOT + 1, cases.size())
+	var slot := -1
+	for i in early:
+		if Rules.correct_verdict(cases[i], rules) == "deny":
+			return
+		if slot < 0 and not bool(cases[i]["named"]):
+			slot = i
+	if slot < 0:
+		return
+	for j in range(early, cases.size()):
+		if not bool(cases[j]["named"]) and Rules.correct_verdict(cases[j], rules) == "deny":
+			var c: Dictionary = cases[slot]
+			cases[slot] = cases[j]
+			cases[j] = c
+			for i in cases.size():
+				if not bool(cases[i]["named"]):
+					cases[i]["id"] = "c_d%d_%d" % [day, i]
+			return
 
 
 ## The named citizen (Mira) is always file 1 or 2, so a first-time tester meets her early in every
