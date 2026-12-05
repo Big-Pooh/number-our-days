@@ -2,11 +2,29 @@
 
 Rules: one item per run; split big items; never invent beyond the top 3; the daily panel's Streamliner may reorder, merge or remove items with team sign-off (see .claude/agents/streamliner.md). Mark done as `- [x]` and add one line under it: `  - <date>: <what was done>`.
 
+## Playtest #2 — TOP PRIORITY (owner-approved 2026-12-05 after playtest #1)
+Owner playtest #1 verdict: understood quickly; stamps OK but too little explanation, consequence and engagement; didn't care about Mira; label changes noticed but no visible trade-off, nobody seen dying; ending appropriate but anticlimactic. Panel + Streamliner plan approved by the owner. Do NOT change the stamp rule-check itself (owner: explore, don't change yet). Additive changes only; never rename existing desk fields until the contract item below.
+- [ ] Visible years + Mira as a dilemma, slice 1 (sim/data): every case exposes years_left; Mira starts at ~12 years with an authored request per day (data/citizens.json requests_by_day, e.g. "For my mother's balcony. She likes the sun."); on day 4 her Wellness is below 40 so the rule says DENY when she needs help. Golden update allowed; log why.
+- [ ] Visible years, slice 2 (UI): show "Years left: N" on every file and tick it down when stamped (pre-calibration wording from data, e.g. "Vitality"; numbers in years once calibration reaches "years").
+- [ ] Reachability sweep (200 seeds): approve-all kills Mira by shift 6; every in-slice ending still reachable by a plausible human strategy; record results in docs/DAILY.md.
+- [ ] A death on the desk, slice 1: when an approval takes a citizen to 0 years, the heartbeat flatlines, the portrait greys, the file stamps itself DEAD; Mira's next file arrives pre-stamped with no buttons; an empty "Concluded" slot stays on the desk.
+- [ ] A death on the desk, slice 2: the consequence line on the departing card right after each stamp (sim.named_glass_line / glass_denied_line), so every stamp shows what it did.
+- [ ] Small hygiene: route all data text into BBCode through one escape helper (prerequisite for the roll call).
+- [ ] Ending roll call, slice 1: the ending on its own full-screen card: every name you approved with its true status (truth labels, e.g. "Ilie Stan — 1.5 Years of Life — Dead"), Mira last, then the ending text.
+- [ ] Ending roll call, slice 2: directive payoff lines (e.g. "You authorised the transfer. Sofi Stan was nineteen.") and the final sky.
+- [ ] Yesterday's ledger on the intro card: yesterday's approved names with their status label (Retired → Concluded → Dead as calibration advances). First to drop if time runs short.
+- [ ] Test contract (THIS ITEM EXPLICITLY ALLOWS migrating protected checks in tests/run_tests.gd; log every moved check): freeze desk field names as a contract, add a small public test API on the desk, move source-text checks to it, keep every assertion's intent (no weakening).
+- [ ] Skin layer: move all styling (styleboxes, colours, fonts, tweens) into scripts/ui/skin.gd with a Theme built in code; no visual change yet.
+- [ ] 2D art pass, Balatro-like FEEL (style reference only: never copy its font, card frames, layouts or assets): full-screen CRT/dither CanvasItem shader, files as cards that tilt on hover, squash + screen shake on stamp, numbers that tick. Our own pastel-to-smog palette. Built-in font only (owner decision 2026-12-05: no downloaded pixel font; pixel look via a low-res SubViewport if needed). Shader items must pass the web smoke with screenshots, since headless tests don't render. Split into 3 slices.
+- [ ] Clerk-stake exploration (DESIGN ONLY, no code): write docs/CLERK_STAKE.md comparing "clerk paid per approval and buys own comforts with own years", "daily approval quota vs lives" and "no change", with the panel's views. The owner decides after playtest #2.
+- [ ] Backlog reorganisation (Streamliner + panel, after the items above are scheduled): re-rank everything below this milestone against the playtest #1 feedback; merge, drop or defer items that don't serve "consequence, engagement, Mira, climax"; record the changes in docs/DAILY.md.
+- [ ] Playtest #2 build: export the web build and record in docs/DAILY.md that it is ready for the owner.
+
 ## Milestone 0 — Skeleton (done in the set-up run)
 - [x] Godot 4.7 project, data files, pure sim (ShiftSim, Rules, CaseGen, Endings), code-built desk UI, headless tests, golden replay, automation docs, agent team.
   - 2026-12-02: set-up run with the owner. 185 tests passing.
 
-## Playtest by 6 Dec — TOP PRIORITY (owner goal: enjoyable for a human tester by 2026-12-06)
+## Playtest by 6 Dec (done or superseded by Playtest #2 below; leftover open items here are lower priority)
 Goal: a first-time tester plays all 7 shifts in 25–40 minutes, understands what to do within 1 minute, feels the stamps, cares about Mira, gasps at the reveal and sees an ending that reflects their choices. Prefer feel over new systems. The Streamliner may reorder these but not drop the goal.
 - [x] Shift 1 as a gentle tutorial (slice 1): 1 rule, a one-line hint on the first two files ("Check Wellness against today's rule"), a warm Board welcome. Data-driven (data/shifts.json), no new system.
   - 2026-12-02: welcome replaces the intro line on shift 1's card; "Tip:" hints on files 1-2 (shifts.json welcome/hints/intro_line/hint_label, ShiftSim.intro_line/hint_for/hint_label); tests incl. hint number == rule value and intro card fits. The "4 files" part moved to Balance pass 1: it changes the golden replay, which this item did not allow. 238 tests.

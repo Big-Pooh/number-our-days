@@ -2,6 +2,12 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-05 — Owner playtest #1 and decisions
+- Owner played the web build (dev bcaee5a). Feedback: understood quickly; core stamp not fun, little consequence; did not care about Mira; no visible trade-off or deaths; ending anticlimactic.
+- Panel (6 agents + Streamliner) analysed it; owner approved the plan now at the top of BACKLOG.md ("Playtest #2").
+- Owner decisions: 2D with a Balatro-like feel (style reference only), not 3D; no downloaded pixel font; test-contract migration allowed for that one item; core stamp rule-check unchanged for now (clerk stake explored as a design doc only).
+- Loop paused by the owner from 2026-12-05 ~19:50 Bucharest until 2026-12-06 12:00 Prague (13:00 Bucharest).
+
 ## 2026-12-04 — merged dev → main (1186 tests passing; web: OK)
 
 ### Changelog (what a tester will notice)
