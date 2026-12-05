@@ -7,6 +7,10 @@ extends SceneTree
 
 const GOLDEN_PATH := "res://tests/golden/replay.json"
 const SLICE_DAYS := 7
+## Drawn-width budget (px, the file card's bold font) for a request label. _test_label_budget proves an
+## unbreakable label this wide still fits every file at 1280x720 (incl. the long day-1 tip), and that every
+## real label stays inside it. Raise only with that test green.
+const REQUEST_LABEL_BUDGET_PX := 340.0
 
 var passed := 0
 var failed := 0
@@ -73,6 +77,7 @@ func _run() -> void:
 	_test_deny_under_tips()
 	await _test_citation_reserved_space()
 	await _test_worst_case_file_fit()
+	await _test_label_budget()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -2888,7 +2893,7 @@ func _worst_case_file(cit_id: String, font: Font, font_size: int) -> Dictionary:
 	for d in cit["districts"]:
 		district = maxi(district, int(d))
 	# The name is W-filled to the longest data length; the label is the widest real one as drawn (an all-W
-	# 24-char label overflows shift 1's tip file by ~20 px: label budget noted in the backlog). Age 88 / wellness 100
+	# 24-char label overflows shift 1's tip file by ~20 px; labels are capped by REQUEST_LABEL_BUDGET_PX, see _test_label_budget). Age 88 / wellness 100
 	# cover case_gen's ranges (ages 18-78, wellness <= 100; Mira 31 + 6 days).
 	return {"id": 99, "name": "W".repeat(name_len), "citizen": cit_id, "named": true,
 		"age": 88, "district": district, "wellness": 100, "years_left": 10.0,
@@ -2960,3 +2965,73 @@ func _test_worst_case_file_fit() -> void:
 ## A control's laid-out rect (container position + size), ignoring the stamp's squash animation.
 func _layout_rect(c: Control) -> Rect2:
 	return Rect2(c.get_parent().get_global_rect().position + c.position, c.size)
+
+
+## Label budget: every request label in data is at most REQUEST_LABEL_BUDGET_PX wide as drawn, and a
+## worst-case file whose label is an unbreakable W-run at least that wide fits its card on every file of every
+## shift at a true 1280x720 desk (the tip files are the tightest). A new or renamed label that would overflow
+## fails the data check, not a playtest.
+func _test_label_budget() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	check(desk.size == Vector2(1280, 720), "label budget test runs at a true 1280x720 desk")
+	var bold: Font = desk._file_text.get_theme_font("bold_font")
+	var fs: int = desk._file_text.get_theme_font_size("bold_font_size")
+	for r: Dictionary in content["requests"]["requests"]:
+		var w := bold.get_string_size(String(r["label"]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		check(w <= REQUEST_LABEL_BUDGET_PX, "request %s label '%s' (%s px) is within the %s px label budget" % [r["id"], r["label"], w, REQUEST_LABEL_BUDGET_PX])
+	var budget_label := "W"
+	while bold.get_string_size(budget_label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x < REQUEST_LABEL_BUDGET_PX and budget_label.length() < 200:
+		budget_label += "W"
+	var bw := bold.get_string_size(budget_label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	check(bw >= REQUEST_LABEL_BUDGET_PX and bw < REQUEST_LABEL_BUDGET_PX + 40.0, "budget label is an unbreakable W-run just over the budget (%s px)" % bw)
+	var worst := _worst_case_file(String(content["citizens"]["named"][0]["id"]), bold, fs)
+	worst["request"] = (worst["request"] as Dictionary).duplicate()
+	worst["request"]["label"] = budget_label
+	var all_fit := true
+	var checked := 0
+	var tip_files := 0
+	var want_files := 0
+	var want_tips := 0
+	for d in range(1, SLICE_DAYS + 1):
+		var shd: Dictionary = Content.shift_for_day(content, d)
+		want_files += int(shd["cases"])
+		var hints: Array = shd.get("hints", [])
+		for hi in mini(hints.size(), int(shd["cases"])):
+			want_tips += 1 if String(hints[hi]) != "" else 0
+	var tallest := 0.0
+	desk.sim = ShiftSim.new(content, 11)
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			var i: int = desk.case_index
+			var real: Dictionary = desk.sim.cases[i]
+			desk.sim.cases[i] = worst
+			desk._show_case()
+			await process_frame
+			await process_frame
+			var h: float = desk._file_text.get_content_height()
+			tallest = maxf(tallest, h)
+			if desk.sim.hint_for(i) != "":
+				tip_files += 1
+			all_fit = all_fit and _check_soft(h <= desk._file_text.size.y, "1280x720 day %d file %d with a %s px label (%s px) fits its card (%s px)" % [desk.sim.day, i + 1, bw, h, desk._file_text.size.y])
+			checked += 1
+			desk.sim.cases[i] = real
+			desk._show_case()
+			desk._stamp(Rules.correct_verdict(real, desk.sim.shift["rules"]))
+		var dd := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(dd["options"][0]["id"])
+	check(checked == want_files, "budget label shown on every file of every shift (%d of %d)" % [checked, want_files])
+	check(tip_files == want_tips and want_tips >= 3, "budget label checked on every tip file (%d of %d)" % [tip_files, want_tips])
+	check(all_fit, "a label at the %s px budget fits every file at 1280x720 (tallest %s px of %s px)" % [REQUEST_LABEL_BUDGET_PX, tallest, desk._file_text.size.y])
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
