@@ -2865,7 +2865,7 @@ func _test_citation_reserved_space() -> void:
 
 ## A file built to be as long as data allows: the longest generated name written in wide W's, the
 ## returning tag and portrait (which narrow the text), the longest request label and the dearest price.
-func _worst_case_file(cit_id: String) -> Dictionary:
+func _worst_case_file(cit_id: String, font: Font, font_size: int) -> Dictionary:
 	var cit: Dictionary = content["citizens"]
 	var first := 0
 	var last := 0
@@ -2880,12 +2880,16 @@ func _worst_case_file(cit_id: String) -> Dictionary:
 	var credits := 0
 	var years := 0.0
 	for r: Dictionary in content["requests"]["requests"]:
-		label = String(r["label"]) if String(r["label"]).length() > label.length() else label
+		var w := font.get_string_size(String(r["label"]), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		label = String(r["label"]) if w > font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x else label
 		credits = maxi(credits, int(r["credits"]))
 		years = maxf(years, float(r["years_cost"]))
 	var district := 0
 	for d in cit["districts"]:
 		district = maxi(district, int(d))
+	# The name is W-filled to the longest data length; the label is the widest real one as drawn (an all-W
+	# 24-char label overflows shift 1's tip file by ~20 px: label budget noted in the backlog). Age 88 / wellness 100
+	# cover case_gen's ranges (ages 18-78, wellness <= 100; Mira 31 + 6 days).
 	return {"id": 99, "name": "W".repeat(name_len), "citizen": cit_id, "named": true,
 		"age": 88, "district": district, "wellness": 100, "years_left": 10.0,
 		"request": {"id": "worst", "label": label, "credits": credits, "years_cost": years, "pollution": 0, "gold": false}}
@@ -2902,12 +2906,22 @@ func _test_worst_case_file_fit() -> void:
 	frame.add_child(desk)
 	await process_frame
 	check(desk.size == Vector2(1280, 720), "worst-case file test runs at a true 1280x720 desk")
-	var worst := _worst_case_file(String(content["citizens"]["named"][0]["id"]))
+	var bold: Font = desk._file_text.get_theme_font("bold_font")
+	var worst := _worst_case_file(String(content["citizens"]["named"][0]["id"]), bold, desk._file_text.get_theme_font_size("bold_font_size"))
 	check(String(worst["name"]).length() >= 12 and String(worst["request"]["label"]).length() >= 20, "worst-case file is built from the longest data (name %d, label %d chars)" % [String(worst["name"]).length(), String(worst["request"]["label"]).length()])
 	var all_fit := true
 	var checked := 0
 	var tallest := 0.0
 	var currencies := {}
+	var portrait_ok := true
+	var want_files := 0
+	var want_currencies := {}
+	for d in range(1, SLICE_DAYS + 1):
+		var shd: Dictionary = Content.shift_for_day(content, d)
+		want_files += int(shd["cases"])
+		for lv: Dictionary in content["calibration"]["levels"]:
+			if String(lv["id"]) == String(shd.get("calibration", "")):
+				want_currencies[String(lv["labels"].get("currency", ""))] = true
 	desk.sim = ShiftSim.new(content, 7)
 	for day in SLICE_DAYS:
 		desk._show_intro()
@@ -2921,7 +2935,8 @@ func _test_worst_case_file_fit() -> void:
 			await process_frame
 			var h: float = desk._file_text.get_content_height()
 			tallest = maxf(tallest, h)
-			all_fit = all_fit and _check_soft(h <= desk._file_text.size.y and desk._file_portrait.visible, "1280x720 day %d worst-case file %d (%s px) fits its card (%s px)" % [desk.sim.day, i + 1, h, desk._file_text.size.y])
+			portrait_ok = portrait_ok and desk._file_portrait.visible
+			all_fit = all_fit and _check_soft(h <= desk._file_text.size.y, "1280x720 day %d worst-case file %d (%s px) fits its card (%s px)" % [desk.sim.day, i + 1, h, desk._file_text.size.y])
 			checked += 1
 			currencies[String(desk.sim.labels().get("currency", ""))] = true
 			desk.sim.cases[i] = real
@@ -2930,7 +2945,9 @@ func _test_worst_case_file_fit() -> void:
 			desk._stamp("deny" if v == "approve" else "approve")
 		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 		desk._directive_chosen(d["options"][0]["id"])
-	check(checked >= SLICE_DAYS * 3 and currencies.size() >= 2, "worst-case file shown on every file of every shift (%d files, %d price labels)" % [checked, currencies.size()])
+	check(checked == want_files and want_files > 0, "worst-case file shown on every file of every shift (%d of %d files)" % [checked, want_files])
+	check(currencies.size() == want_currencies.size() and want_currencies.size() >= 3, "worst-case file drawn with every calibration's price label (%d of %d)" % [currencies.size(), want_currencies.size()])
+	check(portrait_ok, "worst-case file always drawn with the returning portrait (narrowest text)")
 	check(all_fit, "the worst-case file fits its card at a true 1280x720 desk on every shift and tip slot (tallest %s px of %s px)" % [tallest, desk._file_text.size.y])
 	await _settle()
 	desk._stamp_sound.stop()

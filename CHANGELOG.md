@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Tests: every file of every shift is also checked with a built worst-case file (longest name, widest request, dearest price at each calibration) at 1280x720, so no file can need scrolling.
 - Shift 1 always puts a file you should DENY under the tips (file 1 or 2), and both tips now say "Below 40? DENY.", so the tutorial shows both stamps in the first two files.
 - Mira now always comes in as the first or second file of the shift, so you meet her early. The red citation slip has its own space under the stamps, so the APPROVE and DENY buttons no longer jump when it appears.
 - Words pass: warmer truth-level denied Glass line, new robot-code recap line, shift-5 tip "Listen to its heartbeat", and the Board is pleased only when a perfect shift was not paired with a refused directive (threshold = the shift's file count).
