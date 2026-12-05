@@ -72,6 +72,7 @@ func _run() -> void:
 	_test_mira_early()
 	_test_deny_under_tips()
 	await _test_citation_reserved_space()
+	await _test_worst_case_file_fit()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -2855,6 +2856,100 @@ func _test_citation_reserved_space() -> void:
 		desk._directive_chosen(d["options"][0]["id"])
 	check(all_fit, "every file fits its card at a true 1280x720 desk with the slip space reserved")
 	await _settle()  # let the last stamp sounds finish before freeing their players
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+## A file built to be as long as data allows: the longest generated name written in wide W's, the
+## returning tag and portrait (which narrow the text), the longest request label and the dearest price.
+func _worst_case_file(cit_id: String, font: Font, font_size: int) -> Dictionary:
+	var cit: Dictionary = content["citizens"]
+	var first := 0
+	var last := 0
+	for s: String in cit["first_names"]:
+		first = maxi(first, s.length())
+	for s: String in cit["last_names"]:
+		last = maxi(last, s.length())
+	var name_len := first + 1 + last
+	for n: Dictionary in cit["named"]:
+		name_len = maxi(name_len, String(n["name"]).length())
+	var label := ""
+	var credits := 0
+	var years := 0.0
+	for r: Dictionary in content["requests"]["requests"]:
+		var w := font.get_string_size(String(r["label"]), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		label = String(r["label"]) if w > font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x else label
+		credits = maxi(credits, int(r["credits"]))
+		years = maxf(years, float(r["years_cost"]))
+	var district := 0
+	for d in cit["districts"]:
+		district = maxi(district, int(d))
+	# The name is W-filled to the longest data length; the label is the widest real one as drawn (an all-W
+	# 24-char label overflows shift 1's tip file by ~20 px: label budget noted in the backlog). Age 88 / wellness 100
+	# cover case_gen's ranges (ages 18-78, wellness <= 100; Mira 31 + 6 days).
+	return {"id": 99, "name": "W".repeat(name_len), "citizen": cit_id, "named": true,
+		"age": 88, "district": district, "wellness": 100, "years_left": 10.0,
+		"request": {"id": "worst", "label": label, "credits": credits, "years_cost": years, "pollution": 0, "gold": false}}
+
+
+## At a true 1280x720 desk, on every shift (every calibration's price labels, every tip slot), the
+## worst-case file still fits its card with the citation slip space reserved. The seeded play-through in
+## _test_citation_reserved_space only covers the files one seed deals.
+func _test_worst_case_file_fit() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	check(desk.size == Vector2(1280, 720), "worst-case file test runs at a true 1280x720 desk")
+	var bold: Font = desk._file_text.get_theme_font("bold_font")
+	var worst := _worst_case_file(String(content["citizens"]["named"][0]["id"]), bold, desk._file_text.get_theme_font_size("bold_font_size"))
+	check(String(worst["name"]).length() >= 12 and String(worst["request"]["label"]).length() >= 20, "worst-case file is built from the longest data (name %d, label %d chars)" % [String(worst["name"]).length(), String(worst["request"]["label"]).length()])
+	var all_fit := true
+	var checked := 0
+	var tallest := 0.0
+	var currencies := {}
+	var portrait_ok := true
+	var want_files := 0
+	var want_currencies := {}
+	for d in range(1, SLICE_DAYS + 1):
+		var shd: Dictionary = Content.shift_for_day(content, d)
+		want_files += int(shd["cases"])
+		for lv: Dictionary in content["calibration"]["levels"]:
+			if String(lv["id"]) == String(shd.get("calibration", "")):
+				want_currencies[String(lv["labels"].get("currency", ""))] = true
+	desk.sim = ShiftSim.new(content, 7)
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			var i: int = desk.case_index
+			var real: Dictionary = desk.sim.cases[i]
+			desk.sim.cases[i] = worst
+			desk._show_case()
+			await process_frame
+			await process_frame
+			var h: float = desk._file_text.get_content_height()
+			tallest = maxf(tallest, h)
+			portrait_ok = portrait_ok and desk._file_portrait.visible
+			all_fit = all_fit and _check_soft(h <= desk._file_text.size.y, "1280x720 day %d worst-case file %d (%s px) fits its card (%s px)" % [desk.sim.day, i + 1, h, desk._file_text.size.y])
+			checked += 1
+			currencies[String(desk.sim.labels().get("currency", ""))] = true
+			desk.sim.cases[i] = real
+			desk._show_case()
+			var v := Rules.correct_verdict(real, desk.sim.shift["rules"])
+			desk._stamp("deny" if v == "approve" else "approve")
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+	check(checked == want_files and want_files > 0, "worst-case file shown on every file of every shift (%d of %d files)" % [checked, want_files])
+	check(currencies.size() == want_currencies.size() and want_currencies.size() >= 3, "worst-case file drawn with every calibration's price label (%d of %d)" % [currencies.size(), want_currencies.size()])
+	check(portrait_ok, "worst-case file always drawn with the returning portrait (narrowest text)")
+	check(all_fit, "the worst-case file fits its card at a true 1280x720 desk on every shift and tip slot (tallest %s px of %s px)" % [tallest, desk._file_text.size.y])
+	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
