@@ -70,6 +70,7 @@ func _run() -> void:
 	await _test_intro_wording()
 	await _test_desk_glass_yesterday()
 	_test_mira_early()
+	_test_deny_under_tips()
 	await _test_citation_reserved_space()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -2673,7 +2674,7 @@ func _test_intro_wording() -> void:
 # ---------- Playtest pass, day 2 (5 Dec) ----------
 
 ## Mira (the named citizen) is file 1 or 2 on every shift; the rest of the deal keeps its order.
-const DENY_EARLY_MIN := 120  ## measured 2026-12-05: 127/200 with Mira pinned (dev before: 155); tips sit on files 1-2
+const DENY_EARLY_MIN := 200  ## raised 2026-12-05 by deny_under_tips (was 120; 127/200 with Mira pinned before it); tips sit on files 1-2
 
 
 func _test_mira_early() -> void:
@@ -2714,6 +2715,86 @@ func _test_mira_early() -> void:
 	var b := [{"named": false, "id": "c_d1_0", "name": "a"}, {"named": true, "id": "m", "name": "m"}, {"named": false, "id": "c_d1_2", "name": "c"}]
 	CaseGen._pin_named_early(b, 1, 1)
 	check(b.map(func(c): return c["name"]) == ["a", "m", "c"], "pin: named file already at file 2 stays")
+
+
+## Tip/DENY trade-off (2026-12-05): with Mira pinned to file 1-2, shift 1 still puts an unnamed DENY
+## under the tips on every seed (CaseGen._deny_under_tips swaps files, no rng draws).
+func _test_deny_under_tips() -> void:
+	var hits := 0
+	var unnamed_deny := 0
+	var same := true
+	var same_files := true
+	var later_same := true
+	var moved := 0
+	var no_swap := content.duplicate(true)
+	no_swap["shifts"]["shifts"][0].erase("deny_under_tips")
+	for sd in 200:
+		var sim := ShiftSim.new(content, sd)
+		sim.start_shift()
+		var rules: Array = sim.shift["rules"]
+		for i in mini(2, sim.cases.size()):
+			if Rules.correct_verdict(sim.cases[i], rules) == "deny":
+				hits += 1
+				unnamed_deny += 0 if bool(sim.cases[i]["named"]) else 1
+				break
+		# Deterministic: a twin sim with the same seed deals the same shift 1.
+		var twin := ShiftSim.new(content, sd)
+		twin.start_shift()
+		same = same and JSON.stringify(twin.cases) == JSON.stringify(sim.cases)
+		# Same files as without the swap, only reordered (no extra rng draws).
+		var plain := ShiftSim.new(no_swap, sd)
+		plain.start_shift()
+		var na: Array = sim.cases.map(func(c): return c["name"])
+		var nb: Array = plain.cases.map(func(c): return c["name"])
+		moved += 0 if na == nb else 1
+		na.sort()
+		nb.sort()
+		same_files = same_files and na == nb
+		# Later shifts deal exactly as without the swap.
+		for d in 2:
+			for s: ShiftSim in [sim, plain]:
+				for c in s.cases:
+					s.decide(c, Rules.correct_verdict(c, s.shift["rules"]))
+				s.choose_directive(Content.directive_by_id(content, String(s.shift["directive"]))["options"][0]["id"])
+				s.end_shift()
+				s.start_shift()
+			later_same = later_same and JSON.stringify(sim.cases) == JSON.stringify(plain.cases)
+	print("  deny under tips: shift 1 has an unnamed DENY among files 1-2 on %d of 200 seeds" % unnamed_deny)
+	check(hits == 200 and unnamed_deny == 200, "shift 1 has an unnamed DENY among files 1-2 (under the tips) on all 200 seeds (got %d, unnamed %d)" % [hits, unnamed_deny])
+	check(same, "deny-under-tips dealing is deterministic per seed")
+	check(same_files and moved > 0, "deny-under-tips only reorders shift 1's files (same files as without it; moved on %d seeds)" % moved)
+	check(later_same, "deny-under-tips draws no extra rng: shifts 2-3 deal exactly as without it on all 200 seeds")
+	var r := [{"id": "r", "text": "", "field": "wellness", "op": "<", "value": 40}]
+	# Mira on file 1, an APPROVE on file 2, the DENY on file 4: the DENY swaps into file 2.
+	var a := [{"named": true, "id": "m", "name": "m", "wellness": 80}, {"named": false, "id": "c_d1_1", "name": "ok", "wellness": 70},
+		{"named": false, "id": "c_d1_2", "name": "ok2", "wellness": 60}, {"named": false, "id": "c_d1_3", "name": "no", "wellness": 20}]
+	CaseGen._deny_under_tips(a, r, 1)
+	check(a.map(func(c): return c["name"]) == ["m", "no", "ok2", "ok"], "tips swap: first later DENY swaps with the unnamed file among 1-2 (got %s)" % [a.map(func(c): return c["name"])])
+	check(a.map(func(c): return c["id"]) == ["m", "c_d1_1", "c_d1_2", "c_d1_3"], "tips swap: unnamed ids renumbered to their new position")
+	# Mira on file 2, an APPROVE on file 1: the DENY swaps into file 1 (the full tip).
+	var a2 := [{"named": false, "id": "c_d1_0", "name": "ok", "wellness": 70}, {"named": true, "id": "m", "name": "m", "wellness": 80},
+		{"named": false, "id": "c_d1_2", "name": "no", "wellness": 20}]
+	CaseGen._deny_under_tips(a2, r, 1)
+	check(a2.map(func(c): return c["name"]) == ["no", "m", "ok"], "tips swap: with Mira on file 2 the DENY swaps into file 1 (got %s)" % [a2.map(func(c): return c["name"])])
+	# Both tips name the DENY threshold, so the tutorial DENY gets an explicit tip on file 1 or 2.
+	var tip_sim := ShiftSim.new(content, 1)
+	tip_sim.start_shift()
+	check(tip_sim.hint_for(0).contains("DENY") and tip_sim.hint_for(1).contains("DENY"), "shift 1 tips on files 1 and 2 both say DENY")
+	# Already a DENY among files 1-2: nothing moves.
+	var b := [{"named": false, "id": "c_d1_0", "name": "no", "wellness": 10}, {"named": true, "id": "m", "name": "m", "wellness": 80},
+		{"named": false, "id": "c_d1_2", "name": "no2", "wellness": 5}]
+	var b0 := JSON.stringify(b)
+	CaseGen._deny_under_tips(b, r, 1)
+	check(JSON.stringify(b) == b0, "tips swap: a shift with a DENY among files 1-2 is unchanged")
+	# No DENY anywhere: nothing moves (min_deny could not find one).
+	var c := [{"named": false, "id": "c_d1_0", "name": "ok", "wellness": 90}, {"named": false, "id": "c_d1_1", "name": "ok2", "wellness": 90}]
+	var c0 := JSON.stringify(c)
+	CaseGen._deny_under_tips(c, r, 1)
+	check(JSON.stringify(c) == c0, "tips swap: no DENY in the shift leaves it unchanged")
+	var only_one := 0
+	for shd: Dictionary in content["shifts"]["shifts"]:
+		only_one += 1 if bool(shd.get("deny_under_tips", false)) else 0
+	check(bool(content["shifts"]["shifts"][0].get("deny_under_tips", false)) and only_one == 1, "data: only shift 1 sets deny_under_tips")
 
 
 ## The citation slip has a fixed reserved space: the stamp buttons never move when it shows or hides,
