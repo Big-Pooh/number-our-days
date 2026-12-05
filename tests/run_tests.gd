@@ -48,6 +48,7 @@ func _run() -> void:
 	await _test_desk_heartbeat()
 	_test_web_export_config()
 	_test_smoke_trace()
+	_test_smoke_trace_stamp()
 	_test_friction_fixes()
 	await _test_desk_friction()
 	_test_friction_slice2()
@@ -79,6 +80,8 @@ func _run() -> void:
 	await _test_worst_case_file_fit()
 	await _test_label_budget()
 	print("%d passed, %d failed" % [passed, failed])
+	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
+	await create_timer(ToneVoice.EXIT_SETTLE_S).timeout
 	quit(1 if failed > 0 else 0)
 
 
@@ -1177,6 +1180,17 @@ func _test_smoke_trace() -> void:
 	check(desk_src.contains('meta_clicked.connect(_inspect_price.bind("click"))'), "smoke trace: a click is traced as a click")
 
 
+## The stamp sound's smoke line (2026-12-05): StampSound prints it when a stamp plays out, and
+## tools/web_smoke.py parses it and fails unless one stamp pushed every frame.
+func _test_smoke_trace_stamp() -> void:
+	var py := FileAccess.get_file_as_string("res://tools/web_smoke.py")
+	var ss_src := FileAccess.get_file_as_string("res://scripts/ui/stamp_sound.gd")
+	check(ss_src.contains('SmokeTrace.say("stamp done pushed %d of %d frames"'), "smoke trace: StampSound prints 'stamp done pushed %d of %d frames'")
+	check(py.contains("stamp done pushed (\\d+) of (\\d+) frames"), "smoke trace: web_smoke.py parses the stamp line")
+	check(py.contains("d[0] == d[1]") and py.contains("_stamp_check(logs, problems)"), "smoke trace: web_smoke.py fails unless a stamp pushed every frame")
+	check(ss_src.contains("func _finished("), "smoke trace: StampSound prints from its own _finished")
+
+
 # ---------- first-tester friction fixes, slice 1 (Playtest by 6 Dec) ----------
 
 ## The first day whose calibration level makes the price beat (data-driven), or -1.
@@ -1354,6 +1368,8 @@ func _test_heartbeat_restart() -> void:
 	check(code == 0 and text.contains("HEARTBEAT_STDERR_DONE"), "heartbeat child process ran (exit %d)" % code)
 	var errs := RegEx.create_from_string("(?m)^(ERROR|SCRIPT ERROR)")
 	check(errs.search(text) == null, "heartbeat: cutting a beat short prints no engine ERROR")
+	# Sounds cut short are freed by the mixer once the child waits EXIT_SETTLE_S before quitting.
+	check(not text.contains("leaked"), "sound: stopped playbacks are freed before exit (no ObjectDB leak)")
 
 
 # ---------- ending recap (friction fixes slice 3, 2026-12-03) ----------
