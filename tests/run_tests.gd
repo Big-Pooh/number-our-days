@@ -69,6 +69,8 @@ func _run() -> void:
 	_test_status_line()
 	await _test_intro_wording()
 	await _test_desk_glass_yesterday()
+	_test_mira_early()
+	await _test_citation_reserved_space()
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -2666,3 +2668,106 @@ func _test_intro_wording() -> void:
 	check(not src.contains("files are waiting") and not src.contains("[b]Shift %d"), "desk.gd has no hard-coded intro wording")
 	desk.queue_free()
 	await process_frame
+
+
+# ---------- Playtest pass, day 2 (5 Dec) ----------
+
+## Mira (the named citizen) is file 1 or 2 on every shift; the rest of the deal keeps its order.
+func _test_mira_early() -> void:
+	var ok := true
+	var slots := {}
+	for sd in 200:
+		var sim := ShiftSim.new(content, sd)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			var named_at: Array[int] = []
+			var last_unnamed := -1
+			for i in sim.cases.size():
+				if bool(sim.cases[i]["named"]):
+					named_at.append(i)
+				else:
+					var idx := int(String(sim.cases[i]["id"]).get_slice("_", 2))
+					ok = ok and _check_soft(idx > last_unnamed, "seed %d day %d: unnamed files keep their dealt order" % [sd, d + 1])
+					last_unnamed = idx
+			ok = ok and _check_soft(named_at.size() == 1 and named_at[0] <= CaseGen.NAMED_LAST_SLOT, "seed %d day %d: Mira is file 1 or 2 (got %s)" % [sd, d + 1, named_at])
+			if named_at.size() == 1:
+				slots[named_at[0]] = true
+			for c in sim.cases:
+				sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
+			sim.choose_directive(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"])
+			sim.end_shift()
+	check(ok, "Mira is file 1 or 2 on every shift of seeds 0-199, other files in dealt order")
+	check(slots.has(0) and slots.has(1), "Mira is sometimes file 1 and sometimes file 2")
+	# The move is the only change: a later slot moves to slot % 2, the rest shift down in order.
+	var a := [{"named": false, "id": "a"}, {"named": false, "id": "b"}, {"named": false, "id": "c"}, {"named": true, "id": "m"}]
+	CaseGen._pin_named_early(a, 3)
+	check(a.map(func(c): return c["id"]) == ["a", "m", "b", "c"], "pin: named file at slot 4 moves to file 2, others keep order")
+	var b := [{"named": false, "id": "a"}, {"named": true, "id": "m"}, {"named": false, "id": "c"}]
+	CaseGen._pin_named_early(b, 1)
+	check(b.map(func(c): return c["id"]) == ["a", "m", "c"], "pin: named file already at file 2 stays")
+
+
+## The citation slip has a fixed reserved space: the stamp buttons never move when it shows or hides,
+## and at a true 1280x720 window every slip fits its space and every file still fits its card.
+func _test_citation_reserved_space() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	check(desk.size == Vector2(1280, 720), "reserved space test runs at a true 1280x720 desk")
+	desk._begin_cases()
+	await process_frame
+	await process_frame
+	check(desk._citation.get_parent() == desk._citation_holder and desk._citation_holder.get_parent() == desk._file_box, "citation slip sits in its holder under the stamps")
+	var holder_h: float = desk._citation_holder.size.y
+	var approve_r: Rect2 = _layout_rect(desk._approve)
+	var deny_r: Rect2 = _layout_rect(desk._deny)
+	check(not desk._citation.visible and is_equal_approx(holder_h, desk.CITATION_H), "slip hidden: its space is still reserved (%s)" % holder_h)
+	var c: Dictionary = desk.sim.cases[0]
+	var right := Rules.correct_verdict(c, desk.sim.shift["rules"])
+	desk._stamp("deny" if right == "approve" else "approve")
+	await process_frame
+	await process_frame
+	check(desk._citation.visible, "slip shows after a wrong stamp (reserved space test)")
+	check(is_equal_approx(desk._citation_holder.size.y, holder_h), "slip shown: reserved space is the same size")
+	check(_layout_rect(desk._approve) == approve_r and _layout_rect(desk._deny) == deny_r, "slip shown: stamp buttons do not move")
+	# Worst case per shift: every rule broken, a long name.
+	var fits := true
+	for day in range(1, SLICE_DAYS + 1):
+		var lines: Array[String] = []
+		for r: Dictionary in Content.shift_for_day(content, day)["rules"]:
+			lines.append("%s %s" % [content["shifts"]["citation_slip"]["rule_prefix"], r["text"]])
+		desk._show_citation({"title": content["shifts"]["citation_slip"]["title"], "name": "Wwwwwwwwww Wwwwwwwwww", "lines": lines, "footer": content["shifts"]["citation_slip"]["footer"]}, 12)
+		await process_frame
+		await process_frame
+		fits = fits and _check_soft(desk._citation.get_combined_minimum_size().y <= desk._citation_holder.size.y, "day %d: worst-case slip (%s px) fits its reserved space (%s px)" % [day, desk._citation.get_combined_minimum_size().y, desk._citation_holder.size.y])
+		fits = fits and _check_soft(_layout_rect(desk._approve) == approve_r, "day %d: stamp buttons do not move with a tall slip" % day)
+	check(fits, "every shift's worst-case citation slip fits its reserved space, buttons still")
+	check(desk._citation_holder.get_global_rect().end.y <= desk._status.get_global_rect().position.y, "reserved slip space ends above the status bar")
+	desk._show_citation({}, 1)
+	await process_frame
+	check(not desk._citation.visible and _layout_rect(desk._approve) == approve_r, "slip hidden again: buttons still in place")
+	# Every file of every shift fits its card at a true 1280x720 desk with the space reserved.
+	var all_fit := true
+	desk.sim = ShiftSim.new(content, 7)
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			await process_frame
+			await process_frame
+			all_fit = all_fit and _check_soft(desk._file_text.get_content_height() <= desk._file_text.size.y, "1280x720 day %d file %d fits its card" % [desk.sim.day, desk.case_index + 1])
+			var v := Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"])
+			desk._stamp("deny" if v == "approve" else "approve")
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+	check(all_fit, "every file fits its card at a true 1280x720 desk with the slip space reserved")
+	frame.queue_free()
+	await process_frame
+
+
+## A control's laid-out rect (container position + size), ignoring the stamp's squash animation.
+func _layout_rect(c: Control) -> Rect2:
+	return Rect2(c.get_parent().get_global_rect().position + c.position, c.size)
