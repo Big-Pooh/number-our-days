@@ -7,6 +7,12 @@ extends Node
 
 const MIX_RATE := 22050.0
 const MAX_LAG := 1.0  ## seconds a lagging mixer may keep a finished sound feeding
+## Seconds a headless process waits before quit() after its last stop(). The audio server frees a
+## stopped generator playback on its own mix thread (within ~50 ms); a process that quits sooner
+## reports it as "ObjectDB instance leaked" at exit. Only an exit-timing artefact: nothing
+## builds up while the game runs (measured 2026-12-05: 6 stops, quit at once -> 6 leaked; 50 ms -> 0).
+## If the leak check ever flakes on a slow machine, raise this value; never remove the check.
+const EXIT_SETTLE_S := 0.25
 
 var _player: AudioStreamPlayer
 var _gen: AudioStreamGenerator

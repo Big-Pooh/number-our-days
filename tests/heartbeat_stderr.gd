@@ -35,5 +35,7 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	await process_frame
+	# The mixer frees stopped playbacks on its own thread; quitting sooner reports them as leaked.
+	await create_timer(ToneVoice.EXIT_SETTLE_S).timeout
 	print("HEARTBEAT_STDERR_DONE")
 	quit(0)
