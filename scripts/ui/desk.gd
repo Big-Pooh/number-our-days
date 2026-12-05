@@ -348,7 +348,8 @@ func _bump(b: Control) -> void:
 
 ## A small red warning notice under the stamps, shown only after a wrong stamp.
 ## It sits in a fixed-height holder (CITATION_H) that is always in the layout, so showing or hiding
-## the slip never resizes the file slot or moves the stamp buttons.
+## the slip never resizes the file slot or moves the stamp buttons. The slip is not clipped: a slip
+## taller than CITATION_H would overlap the status bar (tests/run_tests.gd checks the worst case).
 ## Test hooks (tests/run_tests.gd): _begin_cases, _stamp, _directive_chosen, _show_intro, _citation, _citation_holder, _citation_text, _overlay_text.
 func _build_citation_slip() -> void:
 	_citation_holder = Control.new()

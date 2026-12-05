@@ -2673,22 +2673,28 @@ func _test_intro_wording() -> void:
 # ---------- Playtest pass, day 2 (5 Dec) ----------
 
 ## Mira (the named citizen) is file 1 or 2 on every shift; the rest of the deal keeps its order.
+const DENY_EARLY_MIN := 120  ## measured 2026-12-05: 127/200 with Mira pinned (dev before: 155); tips sit on files 1-2
+
+
 func _test_mira_early() -> void:
 	var ok := true
 	var slots := {}
+	var deny_early_hits := 0
 	for sd in 200:
 		var sim := ShiftSim.new(content, sd)
 		for d in SLICE_DAYS:
 			sim.start_shift()
 			var named_at: Array[int] = []
-			var last_unnamed := -1
 			for i in sim.cases.size():
 				if bool(sim.cases[i]["named"]):
 					named_at.append(i)
 				else:
-					var idx := int(String(sim.cases[i]["id"]).get_slice("_", 2))
-					ok = ok and _check_soft(idx > last_unnamed, "seed %d day %d: unnamed files keep their dealt order" % [sd, d + 1])
-					last_unnamed = idx
+					ok = ok and _check_soft(String(sim.cases[i]["id"]) == "c_d%d_%d" % [d + 1, i], "seed %d day %d: unnamed file id matches its position (unique)" % [sd, d + 1])
+			if d == 0:
+				var early_deny := false
+				for i in mini(2, sim.cases.size()):
+					early_deny = early_deny or Rules.correct_verdict(sim.cases[i], sim.shift["rules"]) == "deny"
+				deny_early_hits += 1 if early_deny else 0
 			ok = ok and _check_soft(named_at.size() == 1 and named_at[0] <= CaseGen.NAMED_LAST_SLOT, "seed %d day %d: Mira is file 1 or 2 (got %s)" % [sd, d + 1, named_at])
 			if named_at.size() == 1:
 				slots[named_at[0]] = true
@@ -2696,15 +2702,18 @@ func _test_mira_early() -> void:
 				sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
 			sim.choose_directive(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"])
 			sim.end_shift()
-	check(ok, "Mira is file 1 or 2 on every shift of seeds 0-199, other files in dealt order")
+	check(ok, "Mira is file 1 or 2 on every shift of seeds 0-199; unnamed ids unique and match position")
+	print("  mira pin: shift 1 has a DENY under the tips (files 1-2) on %d of 200 seeds" % deny_early_hits)
+	check(deny_early_hits >= DENY_EARLY_MIN, "shift 1 has a DENY among files 1-2 (under the tips) on >= %d of 200 seeds (got %d)" % [DENY_EARLY_MIN, deny_early_hits])
 	check(slots.has(0) and slots.has(1), "Mira is sometimes file 1 and sometimes file 2")
 	# The move is the only change: a later slot moves to slot % 2, the rest shift down in order.
-	var a := [{"named": false, "id": "a"}, {"named": false, "id": "b"}, {"named": false, "id": "c"}, {"named": true, "id": "m"}]
-	CaseGen._pin_named_early(a, 3)
-	check(a.map(func(c): return c["id"]) == ["a", "m", "b", "c"], "pin: named file at slot 4 moves to file 2, others keep order")
-	var b := [{"named": false, "id": "a"}, {"named": true, "id": "m"}, {"named": false, "id": "c"}]
-	CaseGen._pin_named_early(b, 1)
-	check(b.map(func(c): return c["id"]) == ["a", "m", "c"], "pin: named file already at file 2 stays")
+	var a := [{"named": false, "id": "c_d2_0", "name": "a"}, {"named": false, "id": "c_d2_1", "name": "b"}, {"named": false, "id": "c_d2_2", "name": "c"}, {"named": true, "id": "m", "name": "m"}]
+	CaseGen._pin_named_early(a, 3, 2)
+	check(a.map(func(c): return c["name"]) == ["a", "m", "b", "c"], "pin: named file at slot 4 moves to file 2, others keep order")
+	check(a.map(func(c): return c["id"]) == ["c_d2_0", "m", "c_d2_2", "c_d2_3"], "pin: unnamed ids renumbered to their new position")
+	var b := [{"named": false, "id": "c_d1_0", "name": "a"}, {"named": true, "id": "m", "name": "m"}, {"named": false, "id": "c_d1_2", "name": "c"}]
+	CaseGen._pin_named_early(b, 1, 1)
+	check(b.map(func(c): return c["name"]) == ["a", "m", "c"], "pin: named file already at file 2 stays")
 
 
 ## The citation slip has a fixed reserved space: the stamp buttons never move when it shows or hides,
@@ -2742,7 +2751,7 @@ func _test_citation_reserved_space() -> void:
 		desk._show_citation({"title": content["shifts"]["citation_slip"]["title"], "name": "Wwwwwwwwww Wwwwwwwwww", "lines": lines, "footer": content["shifts"]["citation_slip"]["footer"]}, 12)
 		await process_frame
 		await process_frame
-		fits = fits and _check_soft(desk._citation.get_combined_minimum_size().y <= desk._citation_holder.size.y, "day %d: worst-case slip (%s px) fits its reserved space (%s px)" % [day, desk._citation.get_combined_minimum_size().y, desk._citation_holder.size.y])
+		fits = fits and _check_soft(desk._citation.get_combined_minimum_size().y <= desk._citation_holder.size.y, "day %d: worst-case slip (%s px) fits its reserved space (%s px); raise desk.CITATION_H" % [day, desk._citation.get_combined_minimum_size().y, desk._citation_holder.size.y])
 		fits = fits and _check_soft(_layout_rect(desk._approve) == approve_r, "day %d: stamp buttons do not move with a tall slip" % day)
 	check(fits, "every shift's worst-case citation slip fits its reserved space, buttons still")
 	check(desk._citation_holder.get_global_rect().end.y <= desk._status.get_global_rect().position.y, "reserved slip space ends above the status bar")
@@ -2764,6 +2773,10 @@ func _test_citation_reserved_space() -> void:
 		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 		desk._directive_chosen(d["options"][0]["id"])
 	check(all_fit, "every file fits its card at a true 1280x720 desk with the slip space reserved")
+	await _settle()  # let the last stamp sounds finish before freeing their players
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
 	frame.queue_free()
 	await process_frame
 
