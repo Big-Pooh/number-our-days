@@ -43,7 +43,7 @@ static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNum
 
 
 ## Shift 1's tips sit on files 1-2 and Mira (always APPROVE) takes one of those slots, so the tutorial
-## DENY could land on file 3-4, after the tips (playtest 2026-12-05: 127/200 seeds had it under them).
+## DENY could land on file 3-4, after the tips (playtest 2026-12-05, before this fix: 127/200 seeds had it under them).
 ## If no file among 1-2 should be denied, the first later DENY swaps places with the first unnamed
 ## file among 1-2. No rng draws, so the rest of the run deals exactly as before. Ids are renumbered.
 static func _deny_under_tips(cases: Array, rules: Array, day: int) -> void:

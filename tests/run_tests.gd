@@ -2674,7 +2674,7 @@ func _test_intro_wording() -> void:
 # ---------- Playtest pass, day 2 (5 Dec) ----------
 
 ## Mira (the named citizen) is file 1 or 2 on every shift; the rest of the deal keeps its order.
-const DENY_EARLY_MIN := 120  ## measured 2026-12-05: 127/200 with Mira pinned (dev before: 155); tips sit on files 1-2
+const DENY_EARLY_MIN := 200  ## raised 2026-12-05 by deny_under_tips (was 120; 127/200 with Mira pinned before it); tips sit on files 1-2
 
 
 func _test_mira_early() -> void:
@@ -2752,12 +2752,12 @@ func _test_deny_under_tips() -> void:
 		same_files = same_files and na == nb
 		# Later shifts deal exactly as without the swap.
 		for d in 2:
-			for twin_sim: ShiftSim in [sim, plain]:
-				for c in twin_sim.cases:
-					twin_sim.decide(c, Rules.correct_verdict(c, twin_sim.shift["rules"]))
-				twin_sim.choose_directive(Content.directive_by_id(content, String(twin_sim.shift["directive"]))["options"][0]["id"])
-				twin_sim.end_shift()
-				twin_sim.start_shift()
+			for s: ShiftSim in [sim, plain]:
+				for c in s.cases:
+					s.decide(c, Rules.correct_verdict(c, s.shift["rules"]))
+				s.choose_directive(Content.directive_by_id(content, String(s.shift["directive"]))["options"][0]["id"])
+				s.end_shift()
+				s.start_shift()
 			later_same = later_same and JSON.stringify(sim.cases) == JSON.stringify(plain.cases)
 	print("  deny under tips: shift 1 has an unnamed DENY among files 1-2 on %d of 200 seeds" % unnamed_deny)
 	check(hits == 200 and unnamed_deny == 200, "shift 1 has an unnamed DENY among files 1-2 (under the tips) on all 200 seeds (got %d, unnamed %d)" % [hits, unnamed_deny])
@@ -2771,6 +2771,15 @@ func _test_deny_under_tips() -> void:
 	CaseGen._deny_under_tips(a, r, 1)
 	check(a.map(func(c): return c["name"]) == ["m", "no", "ok2", "ok"], "tips swap: first later DENY swaps with the unnamed file among 1-2 (got %s)" % [a.map(func(c): return c["name"])])
 	check(a.map(func(c): return c["id"]) == ["m", "c_d1_1", "c_d1_2", "c_d1_3"], "tips swap: unnamed ids renumbered to their new position")
+	# Mira on file 2, an APPROVE on file 1: the DENY swaps into file 1 (the full tip).
+	var a2 := [{"named": false, "id": "c_d1_0", "name": "ok", "wellness": 70}, {"named": true, "id": "m", "name": "m", "wellness": 80},
+		{"named": false, "id": "c_d1_2", "name": "no", "wellness": 20}]
+	CaseGen._deny_under_tips(a2, r, 1)
+	check(a2.map(func(c): return c["name"]) == ["no", "m", "ok"], "tips swap: with Mira on file 2 the DENY swaps into file 1 (got %s)" % [a2.map(func(c): return c["name"])])
+	# Both tips name the DENY threshold, so the tutorial DENY gets an explicit tip on file 1 or 2.
+	var tip_sim := ShiftSim.new(content, 1)
+	tip_sim.start_shift()
+	check(tip_sim.hint_for(0).contains("DENY") and tip_sim.hint_for(1).contains("DENY"), "shift 1 tips on files 1 and 2 both say DENY")
 	# Already a DENY among files 1-2: nothing moves.
 	var b := [{"named": false, "id": "c_d1_0", "name": "no", "wellness": 10}, {"named": true, "id": "m", "name": "m", "wellness": 80},
 		{"named": false, "id": "c_d1_2", "name": "no2", "wellness": 5}]

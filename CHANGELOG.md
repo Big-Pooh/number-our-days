@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Shift 1 always puts a file you should DENY under the tips (file 1 or 2), and both tips now say "Below 40? DENY.", so the tutorial shows both stamps in the first two files.
 - Mira now always comes in as the first or second file of the shift, so you meet her early. The red citation slip has its own space under the stamps, so the APPROVE and DENY buttons no longer jump when it appears.
 - Words pass: warmer truth-level denied Glass line, new robot-code recap line, shift-5 tip "Listen to its heartbeat", and the Board is pleased only when a perfect shift was not paired with a refused directive (threshold = the shift's file count).
 - The shift intro card takes its words from the same data as the status bar ("Shift 3", "8 files are waiting."), and says "1 file is waiting." for a single file.

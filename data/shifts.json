@@ -31,7 +31,7 @@
       "welcome": "Good morning, Clerk. The Board is so glad you're here.\n\nEach file is a citizen asking for a small comfort. Read today's rule on the right, then stamp APPROVE or DENY.\nThat's all. Paradise takes care of the rest.",
       "hints": [
         "Check Wellness against today's rule. Below 40? DENY. Otherwise, APPROVE.",
-        "Check Wellness against today's rule."
+        "Check Wellness against today's rule. Below 40? DENY."
       ],
       "rules": [
       {"id": "r_wellness_low", "text": "Deny requests from citizens with Wellness below 40.", "field": "wellness", "op": "<", "value": 40}
