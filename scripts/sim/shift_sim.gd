@@ -122,7 +122,15 @@ func hint_label() -> String:
 ## The word inked on a file by the stamp animation, from data/shifts.json stamp_marks.
 func stamp_mark(verdict: String) -> String:
 	var marks: Dictionary = content["shifts"].get("stamp_marks", {})
-	return String(marks.get(verdict, verdict.to_upper()))
+	var label := String(labels().get("retired", ""))
+	return String(marks.get(verdict, verdict.to_upper())).replace("{retired}", label.to_upper())
+
+
+## True when approving this file spends the last of the citizen's years (a death on the desk): they had
+## years left and the request costs all of them. The desk inks stamp_mark("dead") instead of APPROVED,
+## greys the portrait and flatlines the heartbeat. Pure; the sim's scores are unchanged by it.
+func approval_kills(case: Dictionary) -> bool:
+	return years_left(case) > 0.0 and years_after(case, "approve") <= 0.0
 
 
 ## How worn a named citizen looks: 0 = all their starting years left, 1 = none left. Eased (square

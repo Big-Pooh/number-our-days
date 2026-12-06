@@ -84,6 +84,8 @@ func _run() -> void:
 	_test_years_label_sim()
 	await _test_desk_visible_years()
 	await _test_mira_note_fit()
+	_test_death_sim()
+	await _test_desk_death()
 	print("%d passed, %d failed" % [passed, failed])
 	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
 	await create_timer(ToneVoice.EXIT_SETTLE_S).timeout
@@ -3472,6 +3474,163 @@ func _test_mira_note_fit() -> void:
 		desk._directive_chosen(d["options"][0]["id"])
 	check(longest != "" and checked >= 40, "years UI: note fit ran with her longest note on every file (%d files)" % checked)
 	check(all_fit, "years UI: the worst-case file plus Mira's note (day 1: hers; later: the longest) and a 99.5-year line fits every file at 1280x720")
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+## A death on the desk, slice 1 (sim + data): the dead mark follows the retired label, approval_kills
+## marks exactly the approval that spends the last years, flatline samples and grey portraits are pure.
+func _test_death_sim() -> void:
+	var sim := ShiftSim.new(content, 3)
+	var marks_ok := true
+	var levels_seen := {}
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		var want := String(sim.labels().get("retired", "")).to_upper()
+		levels_seen[sim.calibration_id()] = sim.stamp_mark("dead")
+		marks_ok = marks_ok and want != "" and sim.stamp_mark("dead") == want and not sim.stamp_mark("dead").contains("{")
+		for c: Dictionary in sim.cases:
+			sim.decide(c, "deny")
+		sim.choose_directive("comply")
+		sim.end_shift()
+	check(marks_ok and levels_seen.size() >= 4, "death: stamp_mark('dead') is today's retired label upper-cased on every shift (%s)" % str(levels_seen))
+	check(String(levels_seen.get("truth", "")) == "DEAD" and String(levels_seen.get("none", "")) == "RETIRED", "death: the file says RETIRED before calibration and DEAD at truth (the death never says more than the desk)")
+	check(sim.stamp_mark("approve") == String(content["shifts"]["stamp_marks"]["approve"]), "death: the approve mark is unchanged")
+	# approval_kills on hand-made files.
+	var mk := func(years: float, cost: float) -> Dictionary:
+		return {"years_left": years, "request": {"years_cost": cost}}
+	check(sim.approval_kills(mk.call(3.0, 3.0)) and sim.approval_kills(mk.call(3.0, 5.0)), "death: an approval costing all (or more than) the years left kills")
+	check(not sim.approval_kills(mk.call(3.5, 3.0)) and not sim.approval_kills(mk.call(0.0, 1.0)), "death: years left after the request, or none to begin with, is not a death on this stamp")
+	# Approve-all over 200 seeds: approval_kills is true exactly on the approvals that take a file to 0, Mira dies
+	# once (on the stamp that empties her named years), and calling it never changes the scores.
+	var exact := true
+	var mira_once := true
+	var pure := true
+	var deaths := 0
+	for seed_i in 200:
+		var s2 := ShiftSim.new(content, seed_i)
+		var mira_deaths := 0
+		for d in SLICE_DAYS:
+			s2.start_shift()
+			for c: Dictionary in s2.cases:
+				var before: Dictionary = s2.scores.duplicate()
+				var kills := s2.approval_kills(c)
+				pure = pure and before == s2.scores
+				var named_before := float(s2.named_years.get(String(c.get("citizen", "")), 0.0))
+				s2.decide(c, "approve")
+				exact = exact and kills == (float(c["years_left"]) > 0.0 and float(c["years_left"]) - float(c["request"]["years_cost"]) <= 0.0)
+				if kills:
+					deaths += 1
+				if bool(c["named"]) and kills:
+					mira_deaths += 1
+					exact = exact and named_before > 0.0 and float(s2.named_years[c["citizen"]]) == 0.0
+			s2.choose_directive("comply")
+			s2.end_shift()
+		mira_once = mira_once and mira_deaths == 1
+	check(exact and deaths >= 200, "death: approval_kills matches 'years left - cost <= 0' on every approve-all stamp, 200 seeds (%d deaths)" % deaths)
+	check(mira_once, "death: approve-all kills Mira on exactly one stamp per run (200 seeds)")
+	check(pure, "death: approval_kills never changes the scores")
+	# Flatline: data present, samples held, faded at both ends, never louder than its gain.
+	var hb: Dictionary = content["calibration"]["heartbeat"]
+	var hz := float(hb.get("flatline_hz", 0.0))
+	var secs := float(hb.get("flatline_s", 0.0))
+	var gain := float(hb.get("flatline_gain", 0.0))
+	check(hz > 0.0 and secs >= 1.0 and gain > 0.0 and gain <= 1.0, "death: data/calibration.json heartbeat has flatline_hz, flatline_s (>= 1 s) and flatline_gain")
+	var smp := Heartbeat.flatline_samples(22050.0, hz, secs, gain)
+	var peak := 0.0
+	for v in smp:
+		peak = maxf(peak, absf(v))
+	var mid_peak := 0.0
+	var mid := smp.size() / 2
+	for i in range(mid, mid + 200):
+		mid_peak = maxf(mid_peak, absf(smp[i]))
+	check(smp.size() == int(secs * 22050.0) and peak <= gain + 0.0001 and mid_peak > gain * 0.9, "death: flatline is held at full gain for its length")
+	check(absf(smp[0]) < 0.01 and absf(smp[smp.size() - 1]) < 0.01, "death: flatline fades in and out (no click)")
+	check(Heartbeat.flatline_samples(22050.0, 0.0, secs, gain).is_empty() and Heartbeat.flatline_samples(22050.0, hz, 0.0, gain).is_empty(), "death: no flatline samples for 0 Hz or 0 s")
+	# Grey portrait.
+	var dc := CitizenPortrait.dead_colour(Color(0.9, 0.3, 0.5, 0.6))
+	check(is_equal_approx(dc.r, dc.g) and is_equal_approx(dc.g, dc.b) and is_equal_approx(dc.a, 0.6), "death: dead_colour is a grey with the same alpha")
+	var p := CitizenPortrait.new()
+	p.custom_minimum_size = Vector2(110, 132)
+	p.set_wear(0.4)
+	p.set_dead(true)
+	var all_grey := true
+	for poly: Polygon2D in p._polys:
+		all_grey = all_grey and is_equal_approx(poly.color.r, poly.color.g) and is_equal_approx(poly.color.g, poly.color.b)
+	p.set_wear(0.6)
+	for poly: Polygon2D in p._polys:
+		all_grey = all_grey and is_equal_approx(poly.color.r, poly.color.g) and is_equal_approx(poly.color.g, poly.color.b)
+	p.set_dead(false)
+	var coloured := false
+	for poly: Polygon2D in p._polys:
+		coloured = coloured or not (is_equal_approx(poly.color.r, poly.color.g) and is_equal_approx(poly.color.g, poly.color.b))
+	check(all_grey and coloured, "death: a dead portrait draws every shape in grey (and stays grey through set_wear); set_dead(false) gives the colours back")
+	p.free()
+
+
+## A death on the desk, slice 1 (desk): approve everything; the stamp that spends a citizen's last years
+## inks the dead mark in grey with no chime, greys her face (ghost and Glass), and flatlines from the
+## heartbeat level on; every other approval keeps APPROVED and its chime.
+func _test_desk_death() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(content, 9)
+	var deaths := 0
+	var mira_dead_seen := false
+	var marks_ok := true
+	var chime_ok := true
+	var flat_ok := true
+	var flat_any := false
+	var others_ok := true
+	var detail := ""
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			var c: Dictionary = desk.sim.cases[desk.case_index]
+			var dies: bool = desk.sim.approval_kills(c)
+			var flat_before: int = desk._heartbeat.flatlines
+			desk._stamp("approve")
+			if dies:
+				deaths += 1
+				var ok: bool = String(desk._stamp_mark.text) == desk.sim.stamp_mark("dead") and desk._stamp_mark.get_theme_color("font_color") == desk.C_DEAD
+				marks_ok = marks_ok and ok
+				if not ok:
+					detail = "day %d file %d mark '%s'" % [desk.sim.day, desk.case_index, desk._stamp_mark.text]
+				chime_ok = chime_ok and is_zero_approx(desk._stamp_sound.last_chime_hz)
+				var want_flat: bool = desk.sim.heartbeat_active()
+				flat_ok = flat_ok and (desk._heartbeat.flatlines == flat_before + (1 if want_flat else 0))
+				flat_any = flat_any or want_flat
+				if bool(c["named"]):
+					mira_dead_seen = desk._ghost_portrait.visible and desk._ghost_portrait.dead and desk._glass_portrait.visible and desk._glass_portrait.dead
+			else:
+				others_ok = others_ok and String(desk._stamp_mark.text) == desk.sim.stamp_mark("approve") and not desk._ghost_portrait.dead and desk._heartbeat.flatlines == flat_before
+				if bool(c["named"]) and float(c["years_left"]) > 0.0:
+					others_ok = others_ok and not desk._glass_portrait.dead and desk._stamp_sound.last_chime_hz > 0.0
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+	check(deaths >= 1, "death UI: approve-all on seed 9 has a death on the desk (%d)" % deaths)
+	check(marks_ok, "death UI: the killing approval inks the dead mark (today's retired label) in grey (%s)" % detail)
+	check(chime_ok, "death UI: a death gets the thunk but no approval chime")
+	check(flat_ok and flat_any, "death UI: the heartbeat flatlines on a death from the heartbeat level on, and only then")
+	check(mira_dead_seen, "death UI: when Mira's last years go, her face greys on the stamped file and in the Glass")
+	check(others_ok, "death UI: other approvals keep APPROVED, colour, chime and no flatline")
+	# Starting over gives the Glass portrait its colours back on her next approval.
+	desk.sim = ShiftSim.new(content, 9)
+	desk._show_intro()
+	desk._begin_cases()
+	while desk.case_index < desk.sim.cases.size() and not bool(desk.sim.cases[desk.case_index]["named"]):
+		desk._stamp("deny")
+	desk._stamp("approve")
+	check(desk._glass_portrait.visible and not desk._glass_portrait.dead and not desk._ghost_portrait.dead, "death UI: a new run's first approval of Mira shows her in colour again")
 	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
