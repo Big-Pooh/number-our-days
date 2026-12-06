@@ -14,6 +14,7 @@ const FLAT_FADE_OUT := 0.4  ## seconds: the flatline dies away instead of stoppi
 
 var plays := 0  ## test hook: how many heartbeats started
 var flatlines := 0  ## test hook: how many flatlines started
+var _flat := false  ## the sound playing is a flatline (the next stamp must not cut it)
 var last_bpm := 0.0  ## test hook
 
 
@@ -42,8 +43,19 @@ func flatline(hz: float, seconds: float, gain: float) -> bool:
 	stop()
 	if not play_mono(flatline_samples(MIX_RATE, hz, seconds, gain)):
 		return false
+	_flat = true
 	flatlines += 1
 	return true
+
+
+## True while a flatline is still sounding.
+func is_flatlining() -> bool:
+	return _flat and is_sounding()
+
+
+func stop() -> void:
+	_flat = false
+	super()
 
 
 func _finished(pushed: int, total: int) -> void:

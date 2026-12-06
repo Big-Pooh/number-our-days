@@ -133,6 +133,11 @@ func approval_kills(case: Dictionary) -> bool:
 	return years_left(case) > 0.0 and years_after(case, "approve") <= 0.0
 
 
+## True once a named citizen's years are all spent (she died on the desk). Pure.
+func named_gone(citizen_id: String) -> bool:
+	return named_years.has(citizen_id) and float(named_years[citizen_id]) <= 0.0
+
+
 ## How worn a named citizen looks: 0 = all their starting years left, 1 = none left. Eased (square
 ## root of the share spent) so the first approvals already show on her face. Drives portrait and Glass lines.
 func named_wear(citizen_id: String) -> float:

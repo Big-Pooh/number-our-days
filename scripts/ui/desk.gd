@@ -29,6 +29,7 @@ const CITATION_H := 136.0  ## space always reserved under the stamps for the sli
 
 ## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
 const SLAM_TIME := 0.12
+const SLAM_SCALE := 1.8  ## the stamp mark's size as it starts to land (shrunk for words that would overflow the file)
 const GHOST_HOLD := 0.08
 const GHOST_TIME := 0.3
 const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves
@@ -69,6 +70,7 @@ var _glass_portrait: CitizenPortrait
 var _card_tween: Tween
 var _ghost_tween: Tween
 var _tick_tween: Tween  ## the years count-down on the departing file
+var _slam_from := SLAM_SCALE  ## test hook: the scale the last stamp mark slammed down from
 var _approve: Button
 var _deny: Button
 var _rules_text: RichTextLabel
@@ -91,7 +93,9 @@ var _title_screen: TitleScreen
 var _heartbeat: Heartbeat
 var _stamp_sound: StampSound
 var _chime_hz := 0.0  ## data/shifts.json stamp_sound.chime_hz, read once with the volume
-var _flatline := {}  ## data/calibration.json heartbeat (flatline_hz / flatline_s / flatline_gain), read once
+var _flat_hz := 0.0  ## data/calibration.json heartbeat.flatline_hz / _s / _gain, read once
+var _flat_s := 0.0
+var _flat_gain := 0.0
 
 
 func _ready() -> void:
@@ -255,7 +259,9 @@ func _build_file_slot() -> void:
 	_file_text.meta_clicked.connect(_inspect_price.bind("click"))
 	var hb: Dictionary = Content.load_all()["calibration"].get("heartbeat", {})
 	_heartbeat = Heartbeat.new(float(hb.get("volume_db", -4.0)))
-	_flatline = hb
+	_flat_hz = float(hb.get("flatline_hz", 0.0))
+	_flat_s = float(hb.get("flatline_s", 0.0))
+	_flat_gain = float(hb.get("flatline_gain", 0.0))
 	add_child(_heartbeat)
 	var ss: Dictionary = Content.load_all()["shifts"].get("stamp_sound", {})
 	_stamp_sound = StampSound.new(float(ss.get("volume_db", -8.0)))
@@ -322,7 +328,9 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 	_stamp_mark.reset_size()
 	_stamp_mark.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
 	_stamp_mark.pivot_offset = _stamp_mark.size / 2.0
-	_stamp_mark.scale = Vector2(1.8, 1.8)
+	# The mark slams down from up to 1.8x, never wider than the file (CONCLUDED is a long word).
+	_slam_from = clampf(_file_slot.size.x / maxf(_stamp_mark.size.x, 1.0), 1.0, SLAM_SCALE)
+	_stamp_mark.scale = Vector2(_slam_from, _slam_from)
 	_stamp_mark.modulate.a = 0.0
 	_ghost_tween = create_tween()
 	_ghost_tween.tween_property(_stamp_mark, "scale", Vector2.ONE, SLAM_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
@@ -713,13 +721,17 @@ func _stamp(verdict: String) -> void:
 	var old_text := String(_file_text.text)
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
 	var dies := verdict == "approve" and sim.approval_kills(c)
+	# Already gone (her years were spent on an earlier shift): inked and greyed like the death itself.
+	# Until "A death on the desk" slice 1b pre-stamps her later files, she can still be stamped.
+	var gone := dies or (bool(c["named"]) and sim.named_gone(String(c["citizen"])))
 	var entry := sim.decide(c, verdict)
-	_heartbeat.stop()  # the next price beats at its own pace
+	if not _heartbeat.is_flatlining():
+		_heartbeat.stop()  # the next price beats at its own pace; a flatline plays out
 	# A death gets no approval chime: the thunk, then (once the heartbeat exists) the flatline.
-	_stamp_sound.play_stamp(verdict, 0.0 if dies else _chime_hz)
+	_stamp_sound.play_stamp(verdict, 0.0 if gone and verdict == "approve" else _chime_hz)
 	if dies and sim.heartbeat_active():
-		_heartbeat.flatline(float(_flatline.get("flatline_hz", 0.0)), float(_flatline.get("flatline_s", 0.0)), float(_flatline.get("flatline_gain", 0.0)))
-	_play_stamp(verdict, old_text, old_wear, dies)
+		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
+	_play_stamp(verdict, old_text, old_wear, gone and verdict == "approve")
 	_tick_years(c, verdict, old_text)
 	_show_citation(sim.citation(entry), case_index + 1)
 	# The Glass shows her right after each approval, a little more worn each time (grey once she is gone).
@@ -727,7 +739,7 @@ func _stamp(verdict: String) -> void:
 		var who := String(c["citizen"])
 		var line := sim.named_glass_line(who)
 		if line != "":
-			_refresh_glass(line, sim.named_wear(who), "", dies)
+			_refresh_glass(line, sim.named_wear(who), "", gone)
 	case_index += 1
 	_update_status()
 	_show_case()
@@ -834,6 +846,9 @@ func _show_ending() -> void:
 	_overlay_buttons.add_child(_button("Start over  (Enter)", func():
 		if _tick_tween:
 			_tick_tween.kill()
+		_heartbeat.stop()
+		_ghost_portrait.set_dead(false)
+		_glass_portrait.set_dead(false)
 		sim = Game.new_run()
 		_show_intro()))
 

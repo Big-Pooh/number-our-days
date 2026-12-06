@@ -3582,8 +3582,12 @@ func _test_desk_death() -> void:
 	var desk: Control = load("res://scenes/main.tscn").instantiate()
 	frame.add_child(desk)
 	await process_frame
-	desk.sim = ShiftSim.new(content, 9)
+	desk.sim = ShiftSim.new(content, 13)  # seed 13: approve-all has unnamed deaths before the heartbeat level too
 	var deaths := 0
+	var deaths_pre := 0
+	var gone_ok := true
+	var gone_seen := 0
+	var mark_fits := true
 	var mira_dead_seen := false
 	var marks_ok := true
 	var chime_ok := true
@@ -3598,9 +3602,18 @@ func _test_desk_death() -> void:
 			var c: Dictionary = desk.sim.cases[desk.case_index]
 			var dies: bool = desk.sim.approval_kills(c)
 			var flat_before: int = desk._heartbeat.flatlines
+			var was_gone: bool = bool(c["named"]) and desk.sim.named_gone(String(c["citizen"]))
 			desk._stamp("approve")
+			if was_gone:
+				# Her years were spent on an earlier shift: still grey, dead mark, no chime, no new flatline.
+				gone_seen += 1
+				gone_ok = gone_ok and desk._glass_portrait.dead and desk._ghost_portrait.dead and String(desk._stamp_mark.text) == desk.sim.stamp_mark("dead") and is_zero_approx(desk._stamp_sound.last_chime_hz) and desk._heartbeat.flatlines == flat_before
 			if dies:
 				deaths += 1
+				if not desk.sim.heartbeat_active():
+					deaths_pre += 1
+				await process_frame
+				mark_fits = mark_fits and _check_soft(desk._stamp_mark.size.x * desk._slam_from <= desk._file_ghost.size.x + 0.5, "dead mark '%s' %s px (x%s slam) vs ghost %s px" % [desk._stamp_mark.text, desk._stamp_mark.size.x, desk._slam_from, desk._file_ghost.size.x])
 				var ok: bool = String(desk._stamp_mark.text) == desk.sim.stamp_mark("dead") and desk._stamp_mark.get_theme_color("font_color") == desk.C_DEAD
 				marks_ok = marks_ok and ok
 				if not ok:
@@ -3611,19 +3624,32 @@ func _test_desk_death() -> void:
 				flat_any = flat_any or want_flat
 				if bool(c["named"]):
 					mira_dead_seen = desk._ghost_portrait.visible and desk._ghost_portrait.dead and desk._glass_portrait.visible and desk._glass_portrait.dead
-			else:
+			elif not was_gone:
 				others_ok = others_ok and String(desk._stamp_mark.text) == desk.sim.stamp_mark("approve") and not desk._ghost_portrait.dead and desk._heartbeat.flatlines == flat_before
 				if bool(c["named"]) and float(c["years_left"]) > 0.0:
 					others_ok = others_ok and not desk._glass_portrait.dead and desk._stamp_sound.last_chime_hz > 0.0
 		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 		desk._directive_chosen(d["options"][0]["id"])
-	check(deaths >= 1, "death UI: approve-all on seed 9 has a death on the desk (%d)" % deaths)
+	check(deaths >= 2 and deaths_pre >= 1, "death UI: approve-all on seed 13 has deaths on the desk, one before the heartbeat level (%d, %d before)" % [deaths, deaths_pre])
+	check(gone_ok and gone_seen >= 1, "death UI: approving Mira after her years are gone keeps her grey, inks the dead mark, no chime, no second flatline (%d files)" % gone_seen)
+	check(mark_fits, "death UI: the dead mark (even at its slam scale) is no wider than the stamped file at 1280x720")
 	check(marks_ok, "death UI: the killing approval inks the dead mark (today's retired label) in grey (%s)" % detail)
 	check(chime_ok, "death UI: a death gets the thunk but no approval chime")
 	check(flat_ok and flat_any, "death UI: the heartbeat flatlines on a death from the heartbeat level on, and only then")
 	check(mira_dead_seen, "death UI: when Mira's last years go, her face greys on the stamped file and in the Glass")
 	check(others_ok, "death UI: other approvals keep APPROVED, colour, chime and no flatline")
-	# Starting over gives the Glass portrait its colours back on her next approval.
+	# Every death word fits the file at full size.
+	var words_fit := true
+	for lvl: Dictionary in content["calibration"]["levels"]:
+		desk._stamp_mark.text = String(lvl["labels"].get("retired", "")).to_upper()
+		desk._stamp_mark.reset_size()
+		words_fit = words_fit and desk._stamp_mark.size.x <= desk._file_ghost.size.x - 2 * desk.PAD
+	check(words_fit, "death UI: every level's death word fits on the stamped file at 1280x720")
+	# Start over (the ending card's button) gives both portraits their colours back and silences the flatline.
+	desk._show_ending()
+	var restart: Button = desk._overlay_buttons.get_child(desk._overlay_buttons.get_child_count() - 1)
+	restart.pressed.emit()
+	check(not desk._glass_portrait.dead and not desk._ghost_portrait.dead and not desk._heartbeat.is_sounding(), "death UI: Start over clears the grey portraits and the flatline")
 	desk.sim = ShiftSim.new(content, 9)
 	desk._show_intro()
 	desk._begin_cases()
