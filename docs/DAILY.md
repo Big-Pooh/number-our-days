@@ -2,6 +2,28 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-06 — Reachability sweep (Playtest #2, seeds 0-199)
+Test-only run; pinned in tests/run_tests.gd `_test_reachability_sweep`. Stamp policies: rules = follow today's rule; kind from N = rules, but from shift N deny any file that would leave the citizen under 10 years; deny Mira only = rules, but always deny Mira. Directives: comply / refuse / fudge per day (day 7: refuse = broadcast, fudge = open the vents).
+
+| Plan | Ending (of 200) | Mira |
+|---|---|---|
+| Approve everything, any directives | never Caretaker; Whistleblower only with broadcast + truth | alive through shift 5, dead on shift 6, 200/200 |
+| Obedient: rules, comply every day | Model Employee 200 | 2.5 years left |
+| Curious: rules, peek every shift, comply 1-6, broadcast | Whistleblower 200 | 2.5 |
+| Quiet dissenter: rules, nod along (fudge) 1-6, broadcast | Whistleblower 200 | 2.5 |
+| Rules, refuse 1-6, broadcast | Whistleblower 200 | 2.5 |
+| Converted after the reveal: kind from shift 5, comply 1-6, vents | Caretaker 185, Model Employee 15 | 7.0 |
+| Kind from shift 5, refuse 1-6, vents (endings-honesty plan) | Caretaker 200 | 7.0 |
+| Kind from shift 1, comply 1-6, vents | Caretaker 200 | 10.0 |
+| Rules, deny Mira only, comply 1-6, vents | Caretaker 70 | 12.0 |
+| Rules, refuse 1-6, vents | Caretaker 109 | 2.5 |
+| Deny everything + vents | Caretaker 200 (known; deny-all brake BLOCKED for the panel) | 12.0 |
+| **Rules, comply 1-6, broadcast WITHOUT peeking** | **Model Employee 200** (truth 2 < 3) | 2.5 |
+
+- All three in-slice endings are reachable by plausible human plans; approve-all kills Mira on shift 6 on every seed, as designed.
+- Flag (new backlog item "Broadcast without peeking"): a player who broadcasts on day 7 but never peeked gets "a seat on the Board". Peeking is the difference (each peek is +1 truth).
+- The 185 (comply + vents) is a different plan from the panel's 190/200 condition (refuse + vents, still 200/200), not a regression.
+
 ## 2026-12-05 — Owner playtest #1 and decisions
 - Owner played the web build (dev bcaee5a). Feedback: understood quickly; core stamp not fun, little consequence; did not care about Mira; no visible trade-off or deaths; ending anticlimactic.
 - Panel (6 agents + Streamliner) analysed it; owner approved the plan now at the top of BACKLOG.md ("Playtest #2").

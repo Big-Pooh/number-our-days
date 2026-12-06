@@ -31,6 +31,7 @@ func _run() -> void:
 	_test_golden_replay()
 	_test_balance_pass()
 	_test_endings_honesty()
+	_test_reachability_sweep()
 	await _test_boot()
 	await _test_desk_citation()
 	_test_tutorial_data()
@@ -372,6 +373,106 @@ func _test_endings_honesty() -> void:
 	check(pinned.ending()["id"] == "caretaker" and int(pinned.scores["planet"]) <= 70, "endings honesty: pinned seed 42 (kind from shift 5, refuse, vents) reaches Caretaker")
 	var grey := _play_from(42, "approve_all", 1, vents)
 	check(grey.ending()["id"] != "caretaker" and int(grey.scores["planet"]) > 70, "endings honesty: pinned seed 42 (approve all, refuse, vents) ends grey and not Caretaker")
+
+
+# ---------- reachability sweep (Playtest #2) ----------
+
+## One plausible human run: stamp policy ("rules", "kind" from shift kind_from, "approve_all", "deny_all",
+## "mira_no" = rules but always deny Mira), directives per day, peek the Glass every shift or never.
+## Returns {"ending", "mira_dead_day" (0 = alive at the end), "mira_years"}.
+func _sweep_run(seed_value: int, stamp_policy: String, kind_from: int, directive_choices: Array, peek: bool) -> Dictionary:
+	var sim := ShiftSim.new(content, seed_value)
+	var dead_day := 0
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		if peek:
+			sim.peek_glass()
+		for c in sim.cases:
+			var verdict := Rules.correct_verdict(c, sim.shift["rules"])
+			var after := float(c["years_left"]) - float(c["request"]["years_cost"])
+			if stamp_policy == "approve_all":
+				verdict = "approve"
+			elif stamp_policy == "deny_all":
+				verdict = "deny"
+			elif stamp_policy == "mira_no" and String(c.get("citizen", "")) == "mira":
+				verdict = "deny"
+			elif stamp_policy == "kind" and d + 1 >= kind_from and after < ShiftSim.PROTECT_THRESHOLD_YEARS:
+				verdict = "deny"
+			sim.decide(c, verdict)
+		if dead_day == 0 and float(sim.named_years["mira"]) <= 0.0:
+			dead_day = d + 1
+		var picked := sim.choose_directive(String(directive_choices[d]))
+		if picked.is_empty():
+			check(false, "reachability: directive option %s exists on day %d" % [directive_choices[d], d + 1])
+		sim.end_shift()
+	return {"ending": String(sim.ending()["id"]), "mira_dead_day": dead_day, "mira_years": float(sim.named_years["mira"])}
+
+
+func _test_reachability_sweep() -> void:
+	# Results over seeds 0-199 are recorded in docs/DAILY.md (2026-12-06, with each plan written out).
+	# Floors of 200 are outcomes that must always happen; the two Caretaker floors sit a little under the
+	# measured 185 and 70 so a small, intended rebalance does not trip them, but losing the ending does.
+	# (Kind-from-5 with REFUSE + vents keeps its own >= 190 floor in _test_endings_honesty.)
+	const SEEDS := 200
+	var comply := ["comply", "comply", "comply", "comply", "comply", "comply", "comply"]
+	var broadcast_late := ["comply", "comply", "comply", "comply", "comply", "comply", "refuse"]
+	var vents_late := ["comply", "comply", "comply", "comply", "comply", "comply", "fudge"]
+	var nod_broadcast := ["fudge", "fudge", "fudge", "fudge", "fudge", "fudge", "refuse"]
+	var final_flags := {}
+	for o: Dictionary in Content.directive_by_id(content, String(Content.shift_for_day(content, SLICE_DAYS).get("directive", ""))).get("options", []):
+		final_flags[String(o["id"])] = o.get("flags", [])
+	check((final_flags.get("refuse", []) as Array).has("broadcast"), "reachability: day-7 'refuse' broadcasts (the sweep relies on it)")
+	check((final_flags.get("fudge", []) as Array).has("vents_opened"), "reachability: day-7 'fudge' opens the vents (the sweep relies on it)")
+	var strategies := [
+		# [name, stamp policy, kind_from, directives, peek, ending, floor]
+		["obedient clerk (rules, comply)", "rules", 1, comply, false, "model_employee", 200],
+		["curious clerk (rules, peek every shift, broadcast on day 7)", "rules", 1, broadcast_late, true, "whistleblower", 200],
+		["quiet dissenter (rules, nod along, broadcast)", "rules", 1, nod_broadcast, false, "whistleblower", 200],
+		["converted after the reveal (kind from shift 5, comply, vents)", "kind", 5, vents_late, false, "caretaker", 170],
+		["protects Mira only (rules + deny Mira, comply, vents)", "mira_no", 1, vents_late, false, "caretaker", 50],
+	]
+	for st: Array in strategies:
+		var hits := 0
+		for s in SEEDS:
+			if _sweep_run(s, st[1], st[2], st[3], st[4])["ending"] == st[5]:
+				hits += 1
+		check(hits >= int(st[6]), "reachability: %s reaches %s on >= %d of %d seeds (got %d)" % [st[0], st[5], st[6], SEEDS, hits])
+	# Approve-all kills Mira by shift 6 on every seed (her authored requests add up to her 12 years).
+	# Stricter than "by shift 6": alive through shift 5, so her death lands on the desk on shift 6.
+	var dies_on_6 := 0
+	var grey_caretaker := 0
+	for s in SEEDS:
+		if int(_sweep_run(s, "approve_all", 1, comply, false)["mira_dead_day"]) == 6:
+			dies_on_6 += 1
+		if _sweep_run(s, "approve_all", 1, vents_late, false)["ending"] == "caretaker":
+			grey_caretaker += 1
+	check(dies_on_6 == SEEDS, "reachability: approve-all spends all of Mira's years on shift 6 (alive through shift 5) on every seed (got %d of %d)" % [dies_on_6, SEEDS])
+	check(grey_caretaker == 0, "reachability: approve-all + vents never reaches Caretaker (got %d of %d)" % [grey_caretaker, SEEDS])
+	# KNOWN CASE (backlog: 'Broadcast without peeking'): broadcasting on day 7 without ever peeking leaves
+	# truth at 2 (< 3), so the player who defies the Board on screen still gets Model Employee. Pinned so
+	# the fix shows up as a deliberate change of this check, not a silent one.
+	var broadcast_no_peek := 0
+	for s in 50:
+		if _sweep_run(s, "rules", 1, broadcast_late, false)["ending"] == "model_employee":
+			broadcast_no_peek += 1
+	check(broadcast_no_peek == 50, "reachability: known case, rules + broadcast on day 7 without peeking ends Model Employee today (seeds 0-49; got %d)" % broadcast_no_peek)
+	# Following the rules or protecting people never kills her.
+	for st: Array in [["rules", 1], ["kind", 1], ["kind", 5], ["deny_all", 1]]:
+		var deaths := 0
+		for s in 50:
+			if int(_sweep_run(s, st[0], st[1], comply, false)["mira_dead_day"]) != 0:
+				deaths += 1
+		check(deaths == 0, "reachability: stamp policy %s (from shift %d) never spends all of Mira's years (seeds 0-49; got %d)" % [st[0], st[1], deaths])
+	# The sweep must be able to fail: a run whose Mira is never touched reports alive.
+	var untouched := _sweep_run(1, "deny_all", 1, comply, false)
+	check(int(untouched["mira_dead_day"]) == 0 and is_equal_approx(float(untouched["mira_years"]), _start_years_mira()), "reachability: deny-all keeps all of Mira's years (the death counter can say no)")
+
+
+func _start_years_mira() -> float:
+	for n: Dictionary in content["citizens"]["named"]:
+		if String(n["id"]) == "mira":
+			return float(n["years_left"])
+	return -1.0
 
 
 # ---------- boot smoke ----------
