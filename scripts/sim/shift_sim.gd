@@ -372,6 +372,30 @@ func years_left(case: Dictionary) -> float:
 	return maxf(float(case.get("years_left", 0.0)), 0.0)
 
 
+## The years line on a file: the calibration's years_label (data/calibration.json, a neutral
+## word such as "Vitality" before level "years") and the number, e.g. "Vitality 12.0" / "Years left 9.0".
+## value < 0 = the file's own years_left; the desk passes in-between values while the number ticks down.
+func years_line(case: Dictionary, value := -1.0) -> String:
+	var v := years_left(case) if value < 0.0 else value
+	return "%s %.1f" % [years_label(), v]
+
+
+## The word before a file's years (data/calibration.json levels[].years_label for today's level).
+func years_label() -> String:
+	for lvl: Dictionary in content["calibration"]["levels"]:
+		if String(lvl["id"]) == calibration_id():
+			return String(lvl.get("years_label", ""))
+	return String(content["calibration"]["levels"][0].get("years_label", ""))
+
+
+## The years a file shows after its stamp: lower by the request's cost on an approval (never below 0),
+## unchanged on a denial. Pure.
+func years_after(case: Dictionary, verdict: String) -> float:
+	if verdict != "approve":
+		return years_left(case)
+	return maxf(years_left(case) - float(case.get("request", {}).get("years_cost", 0.0)), 0.0)
+
+
 ## The citizen's own words with the request ("" for unnamed files): Mira's authored note for the day
 ## (data/citizens.json requests_by_day). Pure.
 func request_note(case: Dictionary) -> String:

@@ -80,6 +80,9 @@ func _run() -> void:
 	await _test_worst_case_file_fit()
 	await _test_label_budget()
 	_test_visible_years_mira()
+	_test_years_label_sim()
+	await _test_desk_visible_years()
+	await _test_mira_note_fit()
 	print("%d passed, %d failed" % [passed, failed])
 	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
 	await create_timer(ToneVoice.EXIT_SETTLE_S).timeout
@@ -3203,3 +3206,158 @@ func _test_visible_years_mira() -> void:
 		z.end_shift()
 	check(is_zero_approx(z7), "years: after approve-all, Mira's day-7 file shows 0 years left (never negative)")
 	check(all_ok, "years: approve-all keeps Mira alive through shift 5 and spends her years on shift 6 (20 seeds)")
+
+
+# ---------- Playtest #2: visible years, slice 2 (UI) ----------
+
+func _test_years_label_sim() -> void:
+	var per_level := {}
+	for lvl: Dictionary in content["calibration"]["levels"]:
+		per_level[String(lvl["id"])] = String(lvl.get("years_label", ""))
+	var ok := true
+	for id: String in per_level:
+		ok = ok and String(per_level[id]).strip_edges() != ""
+	check(ok and per_level.size() >= 4, "years UI: every calibration level has a years_label")
+	check(not String(per_level["none"]).to_lower().contains("year") and not String(per_level["retired"]).to_lower().contains("year"), "years UI: before level 'years' the number is not labelled in years (pillar 1)")
+	check(String(per_level["years"]).contains("Year") and String(per_level["truth"]).contains("Year"), "years UI: from level 'years' the number is labelled in years")
+	var sim := ShiftSim.new(content, 4)
+	var seen_levels := {}
+	var lines_ok := true
+	var after_ok := true
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		seen_levels[sim.calibration_id()] = true
+		for c: Dictionary in sim.cases:
+			var line := sim.years_line(c)
+			lines_ok = lines_ok and line == "%s %.1f" % [String(per_level[sim.calibration_id()]), float(c["years_left"])]
+			var cost := float(c["request"]["years_cost"])
+			after_ok = after_ok and is_equal_approx(sim.years_after(c, "approve"), maxf(float(c["years_left"]) - cost, 0.0)) and is_equal_approx(sim.years_after(c, "deny"), float(c["years_left"]))
+			sim.decide(c, "approve")
+		sim.choose_directive("comply")
+		sim.end_shift()
+	check(lines_ok and seen_levels.size() >= 4, "years UI: years_line = today's years_label + the file's years (all 4 levels seen)")
+	check(after_ok, "years UI: years_after drops by the cost on approval (never below 0) and stays on denial")
+	# The years label is not a crossed-out label on the intro card (it lives outside labels).
+	var probe := ShiftSim.new(content, 4)
+	var crossed := false
+	for d in SLICE_DAYS:
+		probe.start_shift()
+		for ch: Dictionary in probe.calibration_changes():
+			crossed = crossed or String(ch["key"]) == "years_left" or String(ch["old"]) == String(per_level["none"])
+		probe.end_shift()
+	check(not crossed, "years UI: the years label does not add a line to the intro card's crossed-out labels")
+
+
+func _test_desk_visible_years() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(content, 9)
+	var shown := true
+	var ticked := true
+	var kept := true
+	var notes := true
+	var approvals := 0
+	var denials := 0
+	var detail := ""
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			var c: Dictionary = desk.sim.cases[desk.case_index]
+			var line: String = desk.sim.years_line(c)
+			var txt := String(desk._file_text.text)
+			if not txt.contains(line):
+				shown = false
+				detail = "day %d file %d lacks '%s'" % [desk.sim.day, desk.case_index + 1, line]
+			var note: String = desk.sim.request_note(c)
+			if bool(c["named"]):
+				notes = notes and note != "" and txt.contains(note.replace("[", "[lb]"))
+			# Alternate: approve odd files, deny even ones, so both paths run every shift.
+			var verdict := "approve" if desk.case_index % 2 == 0 else "deny"
+			var want: String = desk.sim.years_line(c, desk.sim.years_after(c, verdict))
+			desk._stamp(verdict)
+			await create_timer(desk.TICK_TIME + 0.05).timeout
+			var ghost := String(desk._ghost_text.text)
+			if verdict == "approve":
+				approvals += 1
+				ticked = ticked and ghost.contains(want)
+			else:
+				denials += 1
+				kept = kept and ghost.contains(line)
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+	check(shown, "years UI: every file on every shift shows its years line (%s)" % detail)
+	check(notes, "years UI: Mira's file shows her note for the day")
+	check(ticked and approvals > 10, "years UI: an approved file's years tick down to what is left after the request (%d approvals)" % approvals)
+	check(kept and denials > 10, "years UI: a denied file keeps its years (%d denials)" % denials)
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+## Mira's note on the worst-case file still fits every file of every shift at 1280x720: her day-1 note on
+## shift 1 (her file sits under its long tips), her longest note on every later shift.
+func _test_mira_note_fit() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	var bold: Font = desk._file_text.get_theme_font("bold_font")
+	var worst := _worst_case_file(String(content["citizens"]["named"][0]["id"]), bold, desk._file_text.get_theme_font_size("bold_font_size"))
+	var longest := ""
+	var widest := 0.0
+	var ital: Font = desk._file_text.get_theme_font("italics_font")
+	var fs: int = desk._file_text.get_theme_font_size("normal_font_size")
+	for a: Dictionary in content["citizens"]["named"][0].get("requests_by_day", []):
+		var w := ital.get_string_size(String(a["note"]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		if w > widest:
+			widest = w
+			longest = String(a["note"])
+	var req: Dictionary = (worst["request"] as Dictionary).duplicate()
+	req["note"] = longest
+	worst["request"] = req
+	worst["years_left"] = 99.5
+	desk.sim = ShiftSim.new(content, 7)
+	var all_fit := true
+	var checked := 0
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			var i: int = desk.case_index
+			var real: Dictionary = desk.sim.cases[i]
+			# Each note belongs to one day: her note for this day; the longest note from day 2 on (no tips there).
+			var day_note := String(content["citizens"]["named"][0]["requests_by_day"][desk.sim.day - 1]["note"]) if desk.sim.day == 1 else longest
+			var wd := worst.duplicate()
+			var rq: Dictionary = (worst["request"] as Dictionary).duplicate()
+			rq["note"] = day_note
+			wd["request"] = rq
+			desk.sim.cases[i] = wd
+			desk._show_case()
+			await process_frame
+			await process_frame
+			var h: float = desk._file_text.get_content_height()
+			all_fit = all_fit and _check_soft(h <= desk._file_text.size.y, "1280x720 day %d file %d with Mira's note (%s px) fits (%s px)" % [desk.sim.day, i + 1, h, desk._file_text.size.y])
+			checked += 1
+			desk.sim.cases[i] = real
+			desk._show_case()
+			desk._stamp("deny")
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+	check(longest != "" and checked >= 40, "years UI: note fit ran with her longest note on every file (%d files)" % checked)
+	check(all_fit, "years UI: the worst-case file plus Mira's note (day 1: hers; later: the longest) and a 99.5-year line fits every file at 1280x720")
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame

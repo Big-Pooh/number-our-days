@@ -32,6 +32,8 @@ const GHOST_HOLD := 0.08
 const GHOST_TIME := 0.3
 const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves
 const SLIDE_TIME := 0.25
+const TICK_TIME := SLAM_TIME + GHOST_HOLD + GHOST_TIME * 0.5  ## the years count down while the stamped file is still readable
+const YEARS_SEP := "   -   "  ## between Wellness and the years line on a file
 ## Recalibration on a shift's intro card: per changed label, a line strikes through the old word,
 ## then the new word types in. Rows play one after another.
 const RECAL_START := 0.5
@@ -65,6 +67,7 @@ var _ghost_portrait: CitizenPortrait
 var _glass_portrait: CitizenPortrait
 var _card_tween: Tween
 var _ghost_tween: Tween
+var _tick_tween: Tween  ## the years count-down on the departing file
 var _approve: Button
 var _deny: Button
 var _rules_text: RichTextLabel
@@ -325,6 +328,21 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0) -> void:
 	_ghost_tween.parallel().tween_property(_file_ghost, "modulate:a", 0.0, GHOST_TIME)
 	_ghost_tween.tween_callback(func(): _file_ghost.visible = false)
 	_bump(_approve if verdict == "approve" else _deny)
+
+
+## On an approval the departing file's years line counts down from its years to what is left after the
+## request (sim.years_after), while the stamp lands and the file leaves. Instant in the sim.
+func _tick_years(c: Dictionary, verdict: String, old_text: String) -> void:
+	if _tick_tween:
+		_tick_tween.kill()
+	var from := sim.years_left(c)
+	var to := sim.years_after(c, verdict)
+	var seg := YEARS_SEP + _bb_escape(sim.years_line(c))
+	if is_equal_approx(from, to) or not old_text.contains(seg):
+		return
+	_tick_tween = create_tween()
+	_tick_tween.tween_method(func(v: float) -> void:
+		_ghost_text.text = old_text.replace(seg, YEARS_SEP + _bb_escape(sim.years_line(c, v))), from, to, TICK_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 ## The next file slides in from the right (under the ghost, if one is leaving).
@@ -646,8 +664,12 @@ func _show_case() -> void:
 	if sim.heartbeat_active():
 		price = "[url=price]%s[/url]" % price
 	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
-	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d\n\n" % [c["name"], "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"])]
+	var note := sim.request_note(c)
+	# A file with the citizen's own words drops the spacer line above the request, so the note costs no height.
+	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [c["name"], "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _bb_escape(sim.years_line(c)), "" if note != "" else "\n"]
 	txt += "Requests: [b]%s[/b]\nPrice: %s" % [req["label"], price]
+	if note != "":
+		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)
 	var hint := sim.hint_for(case_index)
 	if hint != "":
 		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), sim.hint_label(), hint]
@@ -684,6 +706,7 @@ func _stamp(verdict: String) -> void:
 	_heartbeat.stop()  # the next price beats at its own pace
 	_stamp_sound.play_stamp(verdict, _chime_hz)
 	_play_stamp(verdict, old_text, old_wear)
+	_tick_years(c, verdict, old_text)
 	_show_citation(sim.citation(entry), case_index + 1)
 	# The Glass shows her right after each approval, a little more worn each time.
 	if verdict == "approve" and c["named"]:
