@@ -10,6 +10,7 @@ const C_SMOG := Color("#6f6a5e")
 const C_CITATION := Color("#b8323f")
 const C_DENY := C_CITATION
 const C_RECAP := Color("#5a5866")  ## muted ink for the ending recap
+const C_DEAD := Color("#4a4852")  ## the stamp mark when an approval spends a citizen's last years
 const RECAP_FONT := 16
 
 ## Layout: one outer margin (also the overlay card's padding), one gap between blocks, one
@@ -28,6 +29,7 @@ const CITATION_H := 136.0  ## space always reserved under the stamps for the sli
 
 ## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
 const SLAM_TIME := 0.12
+const SLAM_SCALE := 1.8  ## the stamp mark's size as it starts to land (shrunk for words that would overflow the file)
 const GHOST_HOLD := 0.08
 const GHOST_TIME := 0.3
 const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves
@@ -68,6 +70,7 @@ var _glass_portrait: CitizenPortrait
 var _card_tween: Tween
 var _ghost_tween: Tween
 var _tick_tween: Tween  ## the years count-down on the departing file
+var _slam_from := SLAM_SCALE  ## test hook: the scale the last stamp mark slammed down from
 var _approve: Button
 var _deny: Button
 var _rules_text: RichTextLabel
@@ -90,6 +93,9 @@ var _title_screen: TitleScreen
 var _heartbeat: Heartbeat
 var _stamp_sound: StampSound
 var _chime_hz := 0.0  ## data/shifts.json stamp_sound.chime_hz, read once with the volume
+var _flat_hz := 0.0  ## data/calibration.json heartbeat.flatline_hz / _s / _gain, read once
+var _flat_s := 0.0
+var _flat_gain := 0.0
 
 
 func _ready() -> void:
@@ -253,6 +259,9 @@ func _build_file_slot() -> void:
 	_file_text.meta_clicked.connect(_inspect_price.bind("click"))
 	var hb: Dictionary = Content.load_all()["calibration"].get("heartbeat", {})
 	_heartbeat = Heartbeat.new(float(hb.get("volume_db", -4.0)))
+	_flat_hz = float(hb.get("flatline_hz", 0.0))
+	_flat_s = float(hb.get("flatline_s", 0.0))
+	_flat_gain = float(hb.get("flatline_gain", 0.0))
 	add_child(_heartbeat)
 	var ss: Dictionary = Content.load_all()["shifts"].get("stamp_sound", {})
 	_stamp_sound = StampSound.new(float(ss.get("volume_db", -8.0)))
@@ -300,16 +309,18 @@ func _portrait(sz: Vector2) -> CitizenPortrait:
 
 
 ## Inks the stamped file (old_text, and the face it showed, if any) with the verdict, then slides it off.
-## Instant in the sim. old_wear < 0 means the file had no portrait.
-func _play_stamp(verdict: String, old_text: String, old_wear := -1.0) -> void:
+## Instant in the sim. old_wear < 0 means the file had no portrait. dead: the approval spent the last of
+## the citizen's years, so the file is inked with stamp_mark("dead") in grey and the face greys out.
+func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := false) -> void:
 	if _ghost_tween:
 		_ghost_tween.kill()
-	var col := C_GOOD if verdict == "approve" else C_DENY
+	var col := C_DEAD if dead else (C_GOOD if verdict == "approve" else C_DENY)
 	_ghost_text.text = old_text
 	_ghost_portrait.visible = old_wear >= 0.0
+	_ghost_portrait.dead = dead
 	if old_wear >= 0.0:
-		_ghost_portrait.set_wear(old_wear)
-	_stamp_mark.text = sim.stamp_mark(verdict)
+		_ghost_portrait.set_wear(1.0 if dead else old_wear)
+	_stamp_mark.text = sim.stamp_mark("dead" if dead else verdict)
 	_stamp_mark.add_theme_color_override("font_color", col)
 	_file_ghost.visible = true
 	_file_ghost.position = Vector2.ZERO
@@ -317,7 +328,9 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0) -> void:
 	_stamp_mark.reset_size()
 	_stamp_mark.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
 	_stamp_mark.pivot_offset = _stamp_mark.size / 2.0
-	_stamp_mark.scale = Vector2(1.8, 1.8)
+	# The mark slams down from up to 1.8x, never wider than the file (CONCLUDED is a long word).
+	_slam_from = clampf(_file_slot.size.x / maxf(_stamp_mark.size.x, 1.0), 1.0, SLAM_SCALE)
+	_stamp_mark.scale = Vector2(_slam_from, _slam_from)
 	_stamp_mark.modulate.a = 0.0
 	_ghost_tween = create_tween()
 	_ghost_tween.tween_property(_stamp_mark, "scale", Vector2.ONE, SLAM_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
@@ -707,18 +720,26 @@ func _stamp(verdict: String) -> void:
 	var c: Dictionary = sim.cases[case_index]
 	var old_text := String(_file_text.text)
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
+	var dies := verdict == "approve" and sim.approval_kills(c)
+	# Already gone (her years were spent on an earlier shift): inked and greyed like the death itself.
+	# Until "A death on the desk" slice 1b pre-stamps her later files, she can still be stamped.
+	var gone := dies or (bool(c["named"]) and sim.named_gone(String(c["citizen"])))
 	var entry := sim.decide(c, verdict)
-	_heartbeat.stop()  # the next price beats at its own pace
-	_stamp_sound.play_stamp(verdict, _chime_hz)
-	_play_stamp(verdict, old_text, old_wear)
+	if not _heartbeat.is_flatlining():
+		_heartbeat.stop()  # the next price beats at its own pace; a flatline plays out
+	# A death gets no approval chime: the thunk, then (once the heartbeat exists) the flatline.
+	_stamp_sound.play_stamp(verdict, 0.0 if gone and verdict == "approve" else _chime_hz)
+	if dies and sim.heartbeat_active():
+		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
+	_play_stamp(verdict, old_text, old_wear, gone and verdict == "approve")
 	_tick_years(c, verdict, old_text)
 	_show_citation(sim.citation(entry), case_index + 1)
-	# The Glass shows her right after each approval, a little more worn each time.
+	# The Glass shows her right after each approval, a little more worn each time (grey once she is gone).
 	if verdict == "approve" and c["named"]:
 		var who := String(c["citizen"])
 		var line := sim.named_glass_line(who)
 		if line != "":
-			_refresh_glass(line, sim.named_wear(who))
+			_refresh_glass(line, sim.named_wear(who), "", gone)
 	case_index += 1
 	_update_status()
 	_show_case()
@@ -736,14 +757,16 @@ func _glass_cued(kind: String, line: String) -> String:
 	return sim.glass_yesterday_cue(kind) + line if line != "" else ""
 
 
-## portrait_wear >= 0 shows a named citizen's portrait beside the text (after approving her).
+## portrait_wear >= 0 shows a named citizen's portrait beside the text (after approving her);
+## portrait_dead greys it (the approval spent her last years).
 ## denied != "" shows the latest unnamed denial's line under the text (peeks only).
 ## Test hooks: _glass_text, _glass_denied, _glass_portrait.
-func _refresh_glass(text: String, portrait_wear := -1.0, denied := "") -> void:
+func _refresh_glass(text: String, portrait_wear := -1.0, denied := "", portrait_dead := false) -> void:
 	var smog := sim.smog() if sim else 0.0
 	_glass_view.color = Color("#bfe3f0").lerp(C_SMOG, smog)
 	_glass_text.text = text if text != "" else "(the %s is quiet)" % (sim.glass_noun() if sim else "City View")
 	_glass_portrait.visible = portrait_wear >= 0.0
+	_glass_portrait.dead = portrait_dead
 	if portrait_wear >= 0.0:
 		_glass_portrait.set_wear(portrait_wear)
 	# Keep the words clear of the portrait.
@@ -823,6 +846,9 @@ func _show_ending() -> void:
 	_overlay_buttons.add_child(_button("Start over  (Enter)", func():
 		if _tick_tween:
 			_tick_tween.kill()
+		_heartbeat.stop()
+		_ghost_portrait.set_dead(false)
+		_glass_portrait.set_dead(false)
 		sim = Game.new_run()
 		_show_intro()))
 
