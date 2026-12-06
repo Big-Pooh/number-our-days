@@ -79,6 +79,7 @@ func _run() -> void:
 	await _test_citation_reserved_space()
 	await _test_worst_case_file_fit()
 	await _test_label_budget()
+	_test_visible_years_mira()
 	print("%d passed, %d failed" % [passed, failed])
 	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
 	await create_timer(ToneVoice.EXIT_SETTLE_S).timeout
@@ -3051,3 +3052,154 @@ func _test_label_budget() -> void:
 	await process_frame
 	frame.queue_free()
 	await process_frame
+
+
+# ---------- Playtest #2: visible years + Mira as a dilemma (slice 1, sim/data) ----------
+
+func _mira_data() -> Dictionary:
+	for n: Dictionary in content["citizens"]["named"]:
+		if String(n["id"]) == "mira":
+			return n
+	return {}
+
+
+func _test_visible_years_mira() -> void:
+	var mira := _mira_data()
+	check(not mira.is_empty(), "years: Mira is a named citizen")
+	var start := float(mira.get("years_left", 0.0))
+	check(start >= 11.0 and start <= 13.0, "years: Mira starts at ~12 years (got %s)" % start)
+	var req_ids := {}
+	for r: Dictionary in content["requests"]["requests"]:
+		req_ids[String(r["id"])] = r
+	var by_day: Array = mira.get("requests_by_day", [])
+	check(by_day.size() == SLICE_DAYS, "years: Mira has an authored request for each of the %d shifts" % SLICE_DAYS)
+	var authored_ok := true
+	for a: Dictionary in by_day:
+		authored_ok = authored_ok and req_ids.has(String(a.get("request", ""))) and String(a.get("note", "")).strip_edges() != "" and not String(a.get("note", "")).contains("{")
+	check(authored_ok, "years: every authored Mira request names a real request and has her own words")
+	# Approve-all spends her years by shift 6, not before: days 1-5 leave her something, day 6 takes the rest.
+	var spent := 0.0
+	var spent_by := {}
+	for i in by_day.size():
+		spent += float(req_ids.get(String(by_day[i].get("request", "")), {}).get("years_cost", 0.0))
+		spent_by[i + 1] = spent
+	check(by_day.size() >= 6 and float(spent_by[5]) < start and float(spent_by[6]) >= start, "years: approving all her requests spends her years on shift 6 (data sums)")
+	# Over many seeds: every file exposes years_left; Mira's file carries the authored request, note and day-4 wellness.
+	var all_years := true
+	var accessor := true
+	var mira_req := true
+	var notes := true
+	var unnamed_quiet := true
+	var day4_deny := true
+	var others_well := true
+	var mira_seen := 0
+	for seed_value in range(1, 51):
+		var sim := ShiftSim.new(content, seed_value)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			for c: Dictionary in sim.cases:
+				var y: Variant = c.get("years_left", null)
+				all_years = all_years and (y is float or y is int) and float(y) > 0.0
+				accessor = accessor and is_equal_approx(sim.years_left(c), float(c["years_left"]))
+				if bool(c["named"]):
+					mira_seen += 1
+					var a: Dictionary = by_day[d]
+					mira_req = mira_req and String(c["request"]["id"]) == String(a["request"])
+					notes = notes and sim.request_note(c) == String(a["note"])
+					if a.has("wellness"):
+						var rules: Array = sim.shift.get("rules", [])
+						day4_deny = day4_deny and int(c["wellness"]) == int(a["wellness"]) and Rules.correct_verdict(c, rules) == "deny" and Rules.broken_rules(c, rules).has("r_wellness_low")
+					else:
+						others_well = others_well and int(c["wellness"]) >= 45
+				else:
+					unnamed_quiet = unnamed_quiet and sim.request_note(c) == ""
+				sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
+			sim.choose_directive("comply")
+			sim.end_shift()
+	check(mira_seen == 50 * SLICE_DAYS, "years: Mira's file comes every shift on every seed")
+	check(all_years, "years: every file on every shift exposes a positive years_left")
+	check(accessor, "years: ShiftSim.years_left(case) matches the file's years_left")
+	check(mira_req, "years: Mira's request each day is the authored one (data/citizens.json requests_by_day)")
+	check(notes, "years: request_note returns Mira's authored words for the day")
+	check(unnamed_quiet, "years: unnamed files have no note")
+	check(day4_deny, "years: on day 4 Mira's Wellness is below 40, so the rule says DENY when she needs help")
+	check(others_well, "years: on her other days Mira keeps a dealt Wellness of 45+ (only the authored day dips)")
+	var wellness_day := -1
+	for i in by_day.size():
+		if by_day[i].has("wellness"):
+			wellness_day = i + 1
+	check(wellness_day == 4, "years: the authored Wellness dip is on day 4")
+	# The shared request data is never written to (the note lives on a per-file copy).
+	var clean := true
+	for r: Dictionary in content["requests"]["requests"]:
+		clean = clean and not r.has("note")
+	check(clean, "years: data/requests.json entries are not mutated by Mira's notes")
+	# Authored days take no extra rng: every unnamed file deals exactly as with no requests_by_day.
+	var bare := content.duplicate(true)
+	for n: Dictionary in bare["citizens"]["named"]:
+		n.erase("requests_by_day")
+	var same := true
+	for seed_value in [1, 7, 42, 99]:
+		var a_sim := ShiftSim.new(content, seed_value)
+		var b_sim := ShiftSim.new(bare, seed_value)
+		for d in SLICE_DAYS:
+			a_sim.start_shift()
+			b_sim.start_shift()
+			same = same and a_sim.cases.size() == b_sim.cases.size()
+			for i in mini(a_sim.cases.size(), b_sim.cases.size()):
+				var ca: Dictionary = a_sim.cases[i]
+				var cb: Dictionary = b_sim.cases[i]
+				if not bool(ca["named"]):
+					same = same and ca == cb
+				else:
+					same = same and bool(cb["named"]) and String(ca["id"]) == String(cb["id"])
+			for c: Dictionary in a_sim.cases:
+				a_sim.decide(c, "deny")
+			for c: Dictionary in b_sim.cases:
+				b_sim.decide(c, "deny")
+			a_sim.choose_directive("comply")
+			b_sim.choose_directive("comply")
+			a_sim.end_shift()
+			b_sim.end_shift()
+	check(same, "years: authored Mira days draw no extra rng (every unnamed file deals as before)")
+	# Played through: approving everything leaves her alive after shift 5 and spends her on shift 6.
+	var all_ok := true
+	for seed_value in range(1, 21):
+		var sim := ShiftSim.new(content, seed_value)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			for c: Dictionary in sim.cases:
+				sim.decide(c, "approve")
+			if d + 1 == 5:
+				all_ok = all_ok and float(sim.named_years["mira"]) > 0.0
+			if d + 1 == 6:
+				all_ok = all_ok and is_zero_approx(float(sim.named_years["mira"]))
+			sim.choose_directive("comply")
+			sim.end_shift()
+	# Rule verdict on each of her authored days is pinned: DENY on day 4 (grief, Wellness rule) and day 6
+	# (the trip that would spend her last years, credits rule); APPROVE otherwise.
+	var want := ["approve", "approve", "approve", "deny", "approve", "deny", "approve"]
+	var got := []
+	var vsim := ShiftSim.new(content, 5)
+	for d in SLICE_DAYS:
+		vsim.start_shift()
+		for c: Dictionary in vsim.cases:
+			if bool(c["named"]):
+				got.append(Rules.correct_verdict(c, vsim.shift["rules"]))
+			vsim.decide(c, "deny")
+		vsim.choose_directive("comply")
+		vsim.end_shift()
+	check(got == want, "years: the rule's verdict on Mira's file per day is %s (got %s)" % [want, got])
+	# Known case until "A death on the desk": after approve-all she still gets a day-7 file, at 0 years.
+	var z := ShiftSim.new(content, 3)
+	var z7 := -1.0
+	for d in SLICE_DAYS:
+		z.start_shift()
+		for c: Dictionary in z.cases:
+			if d + 1 == 7 and bool(c["named"]):
+				z7 = z.years_left(c)
+			z.decide(c, "approve")
+		z.choose_directive("comply")
+		z.end_shift()
+	check(is_zero_approx(z7), "years: after approve-all, Mira's day-7 file shows 0 years left (never negative)")
+	check(all_ok, "years: approve-all keeps Mira alive through shift 5 and spends her years on shift 6 (20 seeds)")
