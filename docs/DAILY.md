@@ -5,6 +5,7 @@ Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a
 ## 2026-12-06 — merged dev → main (1370 tests passing; web: OK)
 
 ### Changelog (what a tester will notice, since the 12-04 merge)
+- (late run, after the merge; ships with tomorrow's merge) Day 7: Mira asks again for the pod; a rules-follower now sees her die on shift 7 (200/200 seeds). Sweep update: protects-Mira-only Caretaker 70 -> 109 (floor 90); the table below predates this (rules-followers there leave her 2.5 years).
 - Every file shows the citizen's years ("Vitality 12.0", later "Years left", "Years of Life left"); approving counts the number down as the file leaves.
 - Mira starts with 12 years and asks for something of her own every shift, in her own words; the rules deny her on day 4 (Wellness 34) and day 6 (90 credits). Approving everything she asks spends her on shift 6.
 - Deaths on the desk: the approval that spends someone's last years stamps RETIRED / CONCLUDED / DEAD (by calibration) in grey, no chime; her face greys; from the heartbeat shift the heartbeat flatlines.

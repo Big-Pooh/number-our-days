@@ -1238,6 +1238,9 @@ func _test_desk_heartbeat() -> void:
 			desk._stamp(Rules.correct_verdict(c, desk.sim.shift["rules"]))
 			if kills:
 				ok = ok and _check_soft(hbeat.is_flatlining() and hbeat.flatlines >= 1, "day %d: a killing stamp swaps the heartbeat for the flatline" % desk.sim.day)
+				if desk.case_index < desk.sim.cases.size():
+					desk._file_text.meta_hover_started.emit("price")
+					ok = ok and _check_soft(hbeat.is_flatlining(), "day %d: hovering the next price does not cut the flatline" % desk.sim.day)
 			else:
 				ok = ok and _check_soft(not hbeat.is_beating(), "day %d: stamping stops the old file's heartbeat" % desk.sim.day)
 			if not kills and desk.case_index < desk.sim.cases.size():

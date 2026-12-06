@@ -12,7 +12,7 @@
         {"request": "joy_infusion", "wellness": 34, "note": "Mother's file was concluded on Tuesday. I can't stop crying. They say this helps."},
         {"request": "youth_cream", "note": "Everyone tells me I look tired. I'd like to look like myself again."},
         {"request": "private_pod", "note": "Just one trip outside the dome. I want to see what Mother used to talk about."},
-        {"request": "private_pod", "note": "The balcony is very quiet now. They lifted the limit today. One trip outside, please."}
+        {"request": "private_pod", "note": "The balcony is very quiet now. One trip outside, please."}
       ],
       "glass_after_approval": [
         "{name} waves up at the {glass}, delighted. Somehow she looks a little older than yesterday.",
