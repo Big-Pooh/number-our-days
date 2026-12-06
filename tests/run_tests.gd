@@ -3237,15 +3237,20 @@ func _test_years_label_sim() -> void:
 		sim.end_shift()
 	check(lines_ok and seen_levels.size() >= 4, "years UI: years_line = today's years_label + the file's years (all 4 levels seen)")
 	check(after_ok, "years UI: years_after drops by the cost on approval (never below 0) and stays on denial")
-	# The years label is not a crossed-out label on the intro card (it lives outside labels).
+	# The years label is not a crossed-out label on the intro card (it lives outside labels): every change
+	# is a labels key, and no change mentions a years_label word.
 	var probe := ShiftSim.new(content, 4)
 	var crossed := false
+	var changes := 0
 	for d in SLICE_DAYS:
 		probe.start_shift()
 		for ch: Dictionary in probe.calibration_changes():
-			crossed = crossed or String(ch["key"]) == "years_left" or String(ch["old"]) == String(per_level["none"])
+			changes += 1
+			crossed = crossed or not probe.labels().has(String(ch["key"]))
+			for id: String in per_level:
+				crossed = crossed or String(ch["old"]) == String(per_level[id]) or String(ch["new"]) == String(per_level[id])
 		probe.end_shift()
-	check(not crossed, "years UI: the years label does not add a line to the intro card's crossed-out labels")
+	check(not crossed and changes > 0, "years UI: the years label does not add a line to the intro card's crossed-out labels (%d label changes seen)" % changes)
 
 
 func _test_desk_visible_years() -> void:
@@ -3291,6 +3296,17 @@ func _test_desk_visible_years() -> void:
 		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 		desk._directive_chosen(d["options"][0]["id"])
 	check(shown, "years UI: every file on every shift shows its years line (%s)" % detail)
+	# Fast stamping: a second approval inside TICK_TIME shows the second file's count, not the first's.
+	desk.sim = ShiftSim.new(content, 9)
+	desk._show_intro()
+	desk._begin_cases()
+	var c1: Dictionary = desk.sim.cases[0]
+	var c2: Dictionary = desk.sim.cases[1]
+	desk._stamp("approve")
+	desk._stamp("approve")
+	await create_timer(desk.TICK_TIME + 0.05).timeout
+	var g2 := String(desk._ghost_text.text)
+	check(g2.contains(desk.sim.years_line(c2, desk.sim.years_after(c2, "approve"))) and g2.contains(String(c2["name"])) and not g2.contains(String(c1["name"]) + "[/b]"), "years UI: two fast approvals end on the second file's counted-down years")
 	check(notes, "years UI: Mira's file shows her note for the day")
 	check(ticked and approvals > 10, "years UI: an approved file's years tick down to what is left after the request (%d approvals)" % approvals)
 	check(kept and denials > 10, "years UI: a denied file keeps its years (%d denials)" % denials)

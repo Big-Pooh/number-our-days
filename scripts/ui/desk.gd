@@ -338,11 +338,16 @@ func _tick_years(c: Dictionary, verdict: String, old_text: String) -> void:
 	var from := sim.years_left(c)
 	var to := sim.years_after(c, verdict)
 	var seg := YEARS_SEP + _bb_escape(sim.years_line(c))
-	if is_equal_approx(from, to) or not old_text.contains(seg):
+	var at := old_text.find(seg)
+	if is_equal_approx(from, to) or at < 0:
 		return
+	# Built once: the label stays the one the file was stamped under (even if the run restarts mid-tick),
+	# and each frame only formats the number.
+	var head := old_text.substr(0, at) + YEARS_SEP + _bb_escape(sim.years_label()) + " "
+	var tail := old_text.substr(at + seg.length())
 	_tick_tween = create_tween()
 	_tick_tween.tween_method(func(v: float) -> void:
-		_ghost_text.text = old_text.replace(seg, YEARS_SEP + _bb_escape(sim.years_line(c, v))), from, to, TICK_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_ghost_text.text = head + ("%.1f" % v) + tail, from, to, TICK_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 ## The next file slides in from the right (under the ghost, if one is leaving).
@@ -816,6 +821,8 @@ func _show_ending() -> void:
 	_overlay_text.text = txt
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Start over  (Enter)", func():
+		if _tick_tween:
+			_tick_tween.kill()
 		sim = Game.new_run()
 		_show_intro()))
 
