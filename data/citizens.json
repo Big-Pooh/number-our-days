@@ -1,5 +1,5 @@
 {
-  "_doc": "Name parts and districts for generated citizens. Named citizens recur across shifts. years_left is lifespan in years (named: the starting value); the file shows it from Playtest #2 (wording by calibration). named[].summary_approved: the end-of-shift line after approving her file that shift, banded by wear like glass_after_approval; summary_denied: the line after denying it. requests_by_day: her authored visit per shift, day 1 first: request (a requests.json id), note (her own words, shown with the request), optional wellness (overrides the dealt one; day 4 is below the shift-4 Wellness rule, so the rule says DENY on the day she most needs help; day 6 private_pod is over shift 6's 80-credit rule, so the rule also denies the trip that would spend her last years: deliberate). Her request costs add up so that approving all of them spends her years by shift 6.",
+  "_doc": "Name parts and districts for generated citizens. Named citizens recur across shifts. years_left is lifespan in years (named: the starting value); the file shows it from Playtest #2 (wording by calibration). named[].summary_approved: the end-of-shift line after approving her file that shift, banded by wear like glass_after_approval; summary_denied: the line after denying it. summary_concluded: the line on a shift whose file of hers came after her years were spent (it arrives pre-stamped; nobody stamps it). requests_by_day: her authored visit per shift, day 1 first: request (a requests.json id), note (her own words, shown with the request), optional wellness (overrides the dealt one; day 4 is below the shift-4 Wellness rule, so the rule says DENY on the day she most needs help; day 6 private_pod is over shift 6's 80-credit rule, so the rule also denies the trip that would spend her last years: deliberate). Her request costs add up so that approving all of them spends her years by shift 6.",
   "first_names": ["Ana", "Ilie", "Mara", "Tomas", "Lena", "Petru", "Sofi", "Radu", "Elin", "Nico", "Ioana", "Dan", "Alma", "Vlad", "Rita", "Cezar"],
   "last_names": ["Vale", "Morrow", "Quill", "Stan", "Doru", "Bright", "Wren", "Ilin", "Sorrel", "Pike"],
   "districts": [1, 2, 3, 4, 5, 6, 7],
@@ -26,6 +26,7 @@
         "{name} left slowly, one hand on the rail. She still said thank you.",
         "{name} needed help to the door. She said thank you twice, in case you missed it."
       ],
-      "summary_denied": "{name} went home without it. She said she understood. She did not look as if she did."}
+      "summary_denied": "{name} went home without it. She said she understood. She did not look as if she did.",
+      "summary_concluded": "{name}'s file came to the desk already stamped. Nobody came with it."}
   ]
 }

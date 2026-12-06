@@ -2,6 +2,23 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-06 — merged dev → main (1370 tests passing; web: OK)
+
+### Changelog (what a tester will notice, since the 12-04 merge)
+- Every file shows the citizen's years ("Vitality 12.0", later "Years left", "Years of Life left"); approving counts the number down as the file leaves.
+- Mira starts with 12 years and asks for something of her own every shift, in her own words; the rules deny her on day 4 (Wellness 34) and day 6 (90 credits). Approving everything she asks spends her on shift 6.
+- Deaths on the desk: the approval that spends someone's last years stamps RETIRED / CONCLUDED / DEAD (by calibration) in grey, no chime; her face greys; from the heartbeat shift the heartbeat flatlines.
+- After Mira dies her next file arrives already stamped, with no stamp buttons, and leaves by itself; a grey slot in the corner keeps her name ("Dead: Mira Calder" on day 7).
+- Tests: 200-seed reachability sweep (table below): all three endings reachable by plausible plans.
+
+### Panel summary (full notes: docs/panel/2026-12-06.md)
+- Designer: "nobody seen dying" is answered; biggest gap: only approve-all kills Mira, most players never see it. Keep the early RETIRED tell; keep the Concluded label (add her grey portrait later).
+- First-time player: would finish; Mira lands for careless approvers only (rules-follower leaves her 2.5 years). Hold on her pre-stamped file raised to 2.5 s.
+- Balance: conclude is score-neutral; golden bots still approve dead Mira on day 7 (fix later with a golden update); close the deny-all brake.
+- Narrative: words land; extra wear lines and a shorter day-6 note queued in slice 2.
+- GTM: Mira's death + pre-stamped day 7 is the strongest clip (streamers, not trailer).
+- Streamliner: P1 merged duplicate hygiene items (applied); P2 close deny-all brake (waits for the designer's yes); P3 new top item "Mira reaches more players", refactors moved below the Playtest #2 build (applied).
+
 ## 2026-12-06 — Reachability sweep (Playtest #2, seeds 0-199)
 Test-only run; pinned in tests/run_tests.gd `_test_reachability_sweep`. Stamp policies: rules = follow today's rule; kind from N = rules, but from shift N deny any file that would leave the citizen under 10 years; deny Mira only = rules, but always deny Mira. Directives: comply / refuse / fudge per day (day 7: refuse = broadcast, fudge = open the vents).
 
