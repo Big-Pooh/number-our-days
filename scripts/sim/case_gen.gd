@@ -32,6 +32,7 @@ static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNum
 				"named": true,
 			}
 			c["request"] = _random_request(content, rng)
+			_apply_authored_day(content, n, c, day)
 		else:
 			c = _random_case(content, day, i, rng)
 		out.append(c)
@@ -80,6 +81,24 @@ static func _pin_named_early(cases: Array, named_slot: int, day: int) -> void:
 	for i in cases.size():
 		if not bool(cases[i]["named"]):
 			cases[i]["id"] = "c_d%d_%d" % [day, i]
+
+
+## A named citizen's authored visit for this day (data/citizens.json named[].requests_by_day, day 1
+## first): replaces the drawn request with the authored one (plus her own words in request.note) and,
+## when given, her wellness. Applied AFTER the rng draws, so every other file deals exactly as before.
+static func _apply_authored_day(content: Dictionary, n: Dictionary, c: Dictionary, day: int) -> void:
+	var by_day: Array = n.get("requests_by_day", [])
+	if day < 1 or day > by_day.size():
+		return
+	var a: Dictionary = by_day[day - 1]
+	for r: Dictionary in content["requests"]["requests"]:
+		if String(r["id"]) == String(a.get("request", "")):
+			var req := r.duplicate()
+			req["note"] = String(a.get("note", ""))
+			c["request"] = req
+			break
+	if a.has("wellness"):
+		c["wellness"] = int(a["wellness"])
 
 
 static func _random_request(content: Dictionary, rng: RandomNumberGenerator) -> Dictionary:

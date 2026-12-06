@@ -366,6 +366,18 @@ func waiting_line() -> String:
 	return String(st.get("waiting_many", "{n} files are waiting.")).replace("{n}", str(n))
 
 
+## A file's years left before its request (every case has them; a named citizen's are her current
+## named_years at the deal). For the "Years left" line on the file (Playtest #2). Pure.
+func years_left(case: Dictionary) -> float:
+	return maxf(float(case.get("years_left", 0.0)), 0.0)
+
+
+## The citizen's own words with the request ("" for unnamed files): Mira's authored note for the day
+## (data/citizens.json requests_by_day). Pure.
+func request_note(case: Dictionary) -> String:
+	return String(case.get("request", {}).get("note", ""))
+
+
 ## The heartbeat's speed for a request's hidden years_cost; 0 when the heartbeat is not active yet.
 func heartbeat_bpm(years_cost: float) -> float:
 	if not heartbeat_active():

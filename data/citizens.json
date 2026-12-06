@@ -1,10 +1,19 @@
 {
-  "_doc": "Name parts and districts for generated citizens. Named citizens recur across shifts. years_left is hidden lifespan. named[].summary_approved: the end-of-shift line after approving her file that shift, banded by wear like glass_after_approval; summary_denied: the line after denying it.",
+  "_doc": "Name parts and districts for generated citizens. Named citizens recur across shifts. years_left is hidden lifespan. named[].summary_approved: the end-of-shift line after approving her file that shift, banded by wear like glass_after_approval; summary_denied: the line after denying it. requests_by_day: her authored visit per shift, day 1 first: request (a requests.json id), note (her own words, shown with the request), optional wellness (overrides the dealt one; day 4 is below the shift-4 Wellness rule, so the rule says DENY on the day she most needs help). Her request costs add up so that approving all of them spends her years by shift 6.",
   "first_names": ["Ana", "Ilie", "Mara", "Tomas", "Lena", "Petru", "Sofi", "Radu", "Elin", "Nico", "Ioana", "Dan", "Alma", "Vlad", "Rita", "Cezar"],
   "last_names": ["Vale", "Morrow", "Quill", "Stan", "Doru", "Bright", "Wren", "Ilin", "Sorrel", "Pike"],
   "districts": [1, 2, 3, 4, 5, 6, 7],
   "named": [
-    {"id": "mira", "name": "Mira Calder", "age": 31, "district": 3, "years_left": 22.0, "arc": "The citizen whose file returns every shift. She ages as you approve.",
+    {"id": "mira", "name": "Mira Calder", "age": 31, "district": 3, "years_left": 12.0, "arc": "The citizen whose file returns every shift. She ages as you approve.",
+      "requests_by_day": [
+        {"request": "sun_lamp", "note": "For my mother's balcony. She likes the sun."},
+        {"request": "dream_sleep", "note": "I keep dreaming of the old river. I'd like to dream of something kinder."},
+        {"request": "garden_view", "note": "Mother can't manage the stairs any more. A window with something green in it, for her."},
+        {"request": "joy_infusion", "wellness": 34, "note": "Mother's file was concluded on Tuesday. I can't stop crying. They say this helps."},
+        {"request": "youth_cream", "note": "Everyone tells me I look tired. I'd like to look like myself again."},
+        {"request": "private_pod", "note": "Just one trip outside the dome. I want to see what Mother used to talk about."},
+        {"request": "sun_lamp", "note": "The balcony is very quiet now. Could the lamp stay on?"}
+      ],
       "glass_after_approval": [
         "{name} waves up at the {glass}, delighted. Somehow she looks a little older than yesterday.",
         "{name} laughs on a bench in the sun. There is grey in her hair now.",
