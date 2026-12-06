@@ -138,6 +138,41 @@ func named_gone(citizen_id: String) -> bool:
 	return named_years.has(citizen_id) and float(named_years[citizen_id]) <= 0.0
 
 
+## A file the desk can no longer stamp: a named citizen whose years were all spent on an earlier file.
+## Her file still comes (the sim deals it as before); the desk shows it pre-stamped and lets it go. Pure.
+func is_concluded(case: Dictionary) -> bool:
+	return bool(case.get("named", false)) and named_gone(String(case.get("citizen", "")))
+
+
+## The desk's record of a file that arrived after its citizen died (is_concluded): a history entry with
+## verdict "concluded" and NO score change (no compliance, planet, conscience; never a citation), so the
+## status bar counts it as handled while the sim's scores and the golden stay what the bots make them.
+## Counted neither as approved nor denied in the summary and the recap.
+func conclude(case: Dictionary) -> Dictionary:
+	assert(is_concluded(case))
+	var req: Dictionary = case.get("request", {})
+	var entry := {
+		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": "concluded", "correct": "concluded", "delta": {},
+		"request": String(req.get("id", "")), "named": true, "citizen": String(case.get("citizen", "")),
+		"cited": false, "broken": [],
+	}
+	history.append(entry)
+	return entry
+
+
+## The "Concluded" slot on the desk (data/shifts.json concluded_slot): today's retired label and the named
+## citizens whose years are all spent, e.g. "Concluded: Mira Calder"; "" while nobody is gone. Pure.
+func concluded_slot_line() -> String:
+	var names: Array[String] = []
+	for n: Dictionary in content["citizens"]["named"]:
+		if named_gone(String(n["id"])):
+			names.append(String(n["name"]))
+	if names.is_empty():
+		return ""
+	var fmt := String(content["shifts"].get("concluded_slot", "{retired}: {names}"))
+	return fmt.replace("{retired}", String(labels().get("retired", ""))).replace("{names}", ", ".join(names))
+
+
 ## How worn a named citizen looks: 0 = all their starting years left, 1 = none left. Eased (square
 ## root of the share spent) so the first approvals already show on her face. Drives portrait and Glass lines.
 func named_wear(citizen_id: String) -> float:
@@ -172,7 +207,7 @@ func shift_summary() -> Array[String]:
 	var approved := 0
 	var total := 0
 	for h: Dictionary in history:
-		if int(h["day"]) == day:
+		if int(h["day"]) == day and h["verdict"] != "concluded":
 			total += 1
 			if h["verdict"] == "approve":
 				approved += 1
@@ -230,7 +265,9 @@ func named_summary_line(citizen_id: String) -> String:
 	for n: Dictionary in content["citizens"]["named"]:
 		if n["id"] == citizen_id:
 			var text := ""
-			if verdict == "approve":
+			if verdict == "concluded":
+				text = String(n.get("summary_concluded", ""))
+			elif verdict == "approve":
 				var lines: Array = n.get("summary_approved", [])
 				if not lines.is_empty():
 					text = String(lines[_wear_band(citizen_id, lines.size())])
@@ -556,7 +593,7 @@ func recap() -> Array[String]:
 	for h: Dictionary in history:
 		if h["verdict"] == "approve":
 			approved += 1
-		else:
+		elif h["verdict"] == "deny":
 			denied += 1
 	out.append(String(rc.get("files", "")).replace("{approved}", str(approved)).replace("{denied}", str(denied)))
 	var refused := 0

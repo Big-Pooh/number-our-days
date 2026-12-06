@@ -86,6 +86,8 @@ func _run() -> void:
 	await _test_mira_note_fit()
 	_test_death_sim()
 	await _test_desk_death()
+	_test_concluded_sim()
+	await _test_desk_concluded()
 	print("%d passed, %d failed" % [passed, failed])
 	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
 	await create_timer(ToneVoice.EXIT_SETTLE_S).timeout
@@ -3603,11 +3605,26 @@ func _test_desk_death() -> void:
 			var dies: bool = desk.sim.approval_kills(c)
 			var flat_before: int = desk._heartbeat.flatlines
 			var was_gone: bool = bool(c["named"]) and desk.sim.named_gone(String(c["citizen"]))
-			desk._stamp("approve")
 			if was_gone:
-				# Her years were spent on an earlier shift: still grey, dead mark, no chime, no new flatline.
+				# MIGRATED 2026-12-06 (slice 1b, allowed by the item; logged): this check used to stamp her
+				# APPROVED again. Now her file arrives pre-stamped and cannot be stamped: same intent (grey,
+				# dead mark, no chime, no second flatline) plus: stamps disabled, A/D and _stamp do nothing.
 				gone_seen += 1
-				gone_ok = gone_ok and desk._glass_portrait.dead and desk._ghost_portrait.dead and String(desk._stamp_mark.text) == desk.sim.stamp_mark("dead") and is_zero_approx(desk._stamp_sound.last_chime_hz) and desk._heartbeat.flatlines == flat_before
+				var hist_n: int = desk.sim.history.size()
+				var idx: int = desk.case_index
+				var chime_before: float = desk._stamp_sound.last_chime_hz
+				var blocked: bool = desk._approve.disabled and desk._deny.disabled and desk._file_mark.visible and desk._file_portrait.dead and String(desk._file_mark.text) == desk.sim.stamp_mark("dead")
+				blocked = blocked and not desk.handle_key(KEY_A) and not desk.handle_key(KEY_D)
+				desk._stamp("approve")
+				blocked = blocked and desk.sim.history.size() == hist_n and desk.case_index == idx
+				desk._conclude_current()  # what its hold timer does
+				var h: Dictionary = desk.sim.history.back()
+				_check_soft(blocked, "gone file blocked: dis %s/%s mark %s '%s' dead %s hist %d/%d idx %d/%d" % [desk._approve.disabled, desk._deny.disabled, desk._file_mark.visible, desk._file_mark.text, desk._file_portrait.dead, desk.sim.history.size(), hist_n, desk.case_index, idx])
+				gone_ok = gone_ok and blocked and desk.case_index == idx + 1 and String(h["verdict"]) == "concluded" and (h["delta"] as Dictionary).is_empty()
+				# Glass: nothing stamped, so it does not show her; she must never come back in colour there.
+				gone_ok = gone_ok and (desk._glass_portrait.dead or not desk._glass_portrait.visible) and desk._ghost_portrait.dead and String(desk._stamp_mark.text) == desk.sim.stamp_mark("dead") and is_equal_approx(desk._stamp_sound.last_chime_hz, chime_before) and desk._heartbeat.flatlines == flat_before
+				continue
+			desk._stamp("approve")
 			if dies:
 				deaths += 1
 				if not desk.sim.heartbeat_active():
@@ -3631,7 +3648,7 @@ func _test_desk_death() -> void:
 		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 		desk._directive_chosen(d["options"][0]["id"])
 	check(deaths >= 2 and deaths_pre >= 1, "death UI: approve-all on seed 13 has deaths on the desk, one before the heartbeat level (%d, %d before)" % [deaths, deaths_pre])
-	check(gone_ok and gone_seen >= 1, "death UI: approving Mira after her years are gone keeps her grey, inks the dead mark, no chime, no second flatline (%d files)" % gone_seen)
+	check(gone_ok and gone_seen >= 1, "death UI: Mira's file after her years are gone arrives pre-stamped (grey, dead mark), cannot be stamped APPROVED (buttons, keys, _stamp), and moves on as a no-score 'concluded' entry with no chime and no second flatline (%d files)" % gone_seen)
 	check(mark_fits, "death UI: the dead mark (even at its slam scale) is no wider than the stamped file at 1280x720")
 	check(marks_ok, "death UI: the killing approval inks the dead mark (today's retired label) in grey (%s)" % detail)
 	check(chime_ok, "death UI: a death gets the thunk but no approval chime")
@@ -3658,6 +3675,116 @@ func _test_desk_death() -> void:
 	desk._stamp("approve")
 	check(desk._glass_portrait.visible and not desk._glass_portrait.dead and not desk._ghost_portrait.dead, "death UI: a new run's first approval of Mira shows her in colour again")
 	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+## Approve everything through shift 6 (sim only): Mira's years are spent by then (reachability sweep).
+func _approve_all_to(sim: ShiftSim, last_day: int) -> void:
+	while sim.day < last_day:
+		sim.start_shift()
+		for c: Dictionary in sim.cases:
+			if not sim.is_concluded(c):
+				sim.decide(c, "approve")
+		var d := Content.directive_by_id(sim.content, String(sim.shift["directive"]))
+		sim.choose_directive(d["options"][0]["id"])
+		sim.end_shift()
+
+
+## A death on the desk, slice 1b (sim): a file that arrives after its named citizen died is recorded by
+## ShiftSim.conclude as a no-score "concluded" entry: scores, citations, summary counts and the recap's
+## approved/denied counts are untouched; the status bar counts it as handled; the summary has her line.
+func _test_concluded_sim() -> void:
+	var sim := ShiftSim.new(content, 3)
+	var mira := String(content["citizens"]["named"][0]["id"])
+	check(sim.concluded_slot_line() == "", "concluded: no slot line while nobody is gone")
+	_approve_all_to(sim, 6)
+	check(sim.named_gone(mira), "concluded: approve-all spends Mira by shift 6 (seed 3)")
+	sim.start_shift()
+	var mc := {}
+	for c: Dictionary in sim.cases:
+		if bool(c["named"]):
+			mc = c
+	check(not mc.is_empty() and sim.is_concluded(mc) and is_zero_approx(sim.years_left(mc)), "concluded: Mira's day-7 file is dealt at 0 years and is_concluded")
+	var unnamed_ok := true
+	for c: Dictionary in sim.cases:
+		if not bool(c["named"]):
+			unnamed_ok = unnamed_ok and not sim.is_concluded(c)
+	check(unnamed_ok, "concluded: unnamed files are never concluded")
+	var before_scores := sim.scores.duplicate()
+	var before_recap := sim.recap()
+	var status_before := sim.status_line()
+	var e := sim.conclude(mc)
+	check(sim.scores == before_scores and sim.citation(e).is_empty() and sim.citations_on_day(sim.day) == 0, "concluded: no score change and no citation")
+	check(sim.recap()[0] == before_recap[0], "concluded: the recap's approved/denied counts are unchanged")
+	check(sim.status_line() != status_before, "concluded: the status bar counts her file as handled")
+	for c: Dictionary in sim.cases:
+		if not bool(c["named"]):
+			sim.decide(c, "approve")
+	var n_unnamed := sim.cases.size() - 1
+	var files_line := String(content["shifts"]["summary"]["files"]).replace("{approved}", str(n_unnamed)).replace("{total}", str(n_unnamed)).replace("{denied}", "0")
+	check(sim.shift_summary()[0] == files_line, "concluded: the summary counts only stamped files (%s)" % sim.shift_summary()[0])
+	var want := String(content["citizens"]["named"][0].get("summary_concluded", "")).replace("{name}", String(content["citizens"]["named"][0]["name"]))
+	check(want != "" and sim.named_summary_line(mira) == want, "concluded: the summary has her concluded line, not the denied one")
+	var slot := sim.concluded_slot_line()
+	check(slot.begins_with(String(sim.labels()["retired"])) and slot.find(String(content["citizens"]["named"][0]["name"])) >= 0, "concluded: the slot reads today's retired label and her name (%s)" % slot)
+	var gold := ShiftSim.new(content, 3)
+	_approve_all_to(gold, 6)
+	gold.start_shift()
+	for c: Dictionary in gold.cases:
+		if not bool(c["named"]):
+			gold.decide(c, "approve")
+	check(gold.scores == sim.scores, "concluded: concluding her file leaves the scores exactly as a run that never dealt with it")
+
+
+## A death on the desk, slice 1b (desk): her file after her death arrives pre-stamped (dead mark, grey
+## face, no stamp buttons), cannot be stamped, moves on by itself after its hold, and the Concluded slot
+## shows on the desk inside the window without touching the title; Start over hides it.
+func _test_desk_concluded() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	check(not desk._concluded_slot.visible, "concluded UI: no slot on a fresh run")
+	var sim := ShiftSim.new(content, 3)
+	_approve_all_to(sim, 6)
+	desk.sim = sim
+	desk._show_intro()
+	check(desk._concluded_slot.visible and desk._concluded_text.text == sim.concluded_slot_line(), "concluded UI: the slot shows on the next shift's desk")
+	desk._begin_cases()
+	while not bool(desk.sim.cases[desk.case_index]["named"]):
+		desk._stamp("deny")
+	await _settle()
+	var idx: int = desk.case_index
+	check(desk._approve.disabled and desk._deny.disabled and is_zero_approx(desk._stamps_row.modulate.a), "concluded UI: no stamp buttons on her pre-stamped file")
+	check(desk._file_mark.visible and desk._file_mark.text == sim.stamp_mark("dead") and desk._file_portrait.visible and desk._file_portrait.dead, "concluded UI: her file arrives with the dead mark and a grey face")
+	check(String(desk._file_text.text).find("[url=price]") < 0, "concluded UI: no heartbeat link on her price")
+	check(not desk.handle_key(KEY_A) and desk.case_index == idx, "concluded UI: A cannot stamp her file APPROVED")
+	var r: Rect2 = desk._concluded_slot.get_global_rect()
+	var t: Rect2 = desk._title.get_global_rect()
+	var title_w: float = desk._title.get_theme_font("font").get_string_size(desk._title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._title.get_theme_font_size("font_size")).x
+	check(Rect2(Vector2.ZERO, Vector2(1280, 720)).encloses(r) and r.position.x > t.position.x + title_w + 8.0, "concluded UI: the slot sits inside 1280x720, clear of the title (%s vs title end %s)" % [r, t.position.x + title_w])
+	await create_timer(desk.CONCLUDE_HOLD + desk.SLIDE_TIME + 0.3).timeout
+	check(desk.case_index == idx + 1 and String(desk.sim.history.back()["verdict"]) == "concluded", "concluded UI: her file moves on by itself after its hold")
+	check(not desk._file_mark.visible and is_equal_approx(desk._stamps_row.modulate.a, 1.0) and not desk._approve.disabled, "concluded UI: the next file is stampable again (mark gone, buttons back)")
+	# Start over while her pre-stamped file waits: the timer must not fire into the new run.
+	var sim2 := ShiftSim.new(content, 3)
+	_approve_all_to(sim2, 6)
+	desk.sim = sim2
+	desk._show_intro()
+	desk._begin_cases()
+	while not bool(desk.sim.cases[desk.case_index]["named"]):
+		desk._stamp("deny")
+	desk._show_ending()
+	var restart: Button = desk._overlay_buttons.get_child(desk._overlay_buttons.get_child_count() - 1)
+	restart.pressed.emit()
+	await create_timer(desk.CONCLUDE_HOLD + desk.SLIDE_TIME + 0.3).timeout
+	check(not desk._concluded_slot.visible and desk.sim.day == 1 and desk.sim.history.is_empty(), "concluded UI: Start over hides the slot and a pending move-on never reaches the new run")
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
