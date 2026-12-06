@@ -212,6 +212,9 @@ func play(seed_value: int, stamp_policy: String, directive_choices: Array, peek:
 		if peek:
 			sim.peek_glass()
 		for c in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)  # like the desk: her file after her death is never stamped
+				continue
 			var correct := Rules.correct_verdict(c, sim.shift["rules"])
 			var verdict := correct
 			if stamp_policy == "kind":
@@ -338,6 +341,9 @@ func _play_from(seed_value: int, stamp_policy: String, kind_from: int, directive
 	for d in SLICE_DAYS:
 		sim.start_shift()
 		for c in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)  # like the desk: her file after her death is never stamped
+				continue
 			var verdict := Rules.correct_verdict(c, sim.shift["rules"])
 			if stamp_policy == "approve_all":
 				verdict = "approve"
@@ -392,6 +398,9 @@ func _sweep_run(seed_value: int, stamp_policy: String, kind_from: int, directive
 		if peek:
 			sim.peek_glass()
 		for c in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)  # like the desk: her file after her death is never stamped
+				continue
 			var verdict := Rules.correct_verdict(c, sim.shift["rules"])
 			var after := float(c["years_left"]) - float(c["request"]["years_cost"])
 			if stamp_policy == "approve_all":
@@ -415,7 +424,7 @@ func _sweep_run(seed_value: int, stamp_policy: String, kind_from: int, directive
 func _test_reachability_sweep() -> void:
 	# Results over seeds 0-199 are recorded in docs/DAILY.md (2026-12-06, with each plan written out).
 	# Floors of 200 are outcomes that must always happen; the two Caretaker floors sit a little under the
-	# measured 185 and 70 so a small, intended rebalance does not trip them, but losing the ending does.
+	# measured 185 and 109 (was 70 before day 7 asked for the pod: denying it now earns +1 conscience) so a small, intended rebalance does not trip them, but losing the ending does.
 	# (Kind-from-5 with REFUSE + vents keeps its own >= 190 floor in _test_endings_honesty.)
 	const SEEDS := 200
 	var comply := ["comply", "comply", "comply", "comply", "comply", "comply", "comply"]
@@ -433,7 +442,7 @@ func _test_reachability_sweep() -> void:
 		["curious clerk (rules, peek every shift, broadcast on day 7)", "rules", 1, broadcast_late, true, "whistleblower", 200],
 		["quiet dissenter (rules, nod along, broadcast)", "rules", 1, nod_broadcast, false, "whistleblower", 200],
 		["converted after the reveal (kind from shift 5, comply, vents)", "kind", 5, vents_late, false, "caretaker", 170],
-		["protects Mira only (rules + deny Mira, comply, vents)", "mira_no", 1, vents_late, false, "caretaker", 50],
+		["protects Mira only (rules + deny Mira, comply, vents)", "mira_no", 1, vents_late, false, "caretaker", 90],
 	]
 	for st: Array in strategies:
 		var hits := 0
@@ -460,8 +469,16 @@ func _test_reachability_sweep() -> void:
 		if _sweep_run(s, "rules", 1, broadcast_late, false)["ending"] == "model_employee":
 			broadcast_no_peek += 1
 	check(broadcast_no_peek == 50, "reachability: known case, rules + broadcast on day 7 without peeking ends Model Employee today (seeds 0-49; got %d)" % broadcast_no_peek)
-	# Following the rules or protecting people never kills her.
-	for st: Array in [["rules", 1], ["kind", 1], ["kind", 5], ["deny_all", 1]]:
+	# Playtest #2 "Mira reaches more players" (2026-12-06; migrated from the never-kills list below, as the
+	# item asks): following the rules now spends her last years on the final shift (day 7 asks again for the
+	# trip shift 6's credits rule denied), so a rules-follower sees her die on the desk, on every seed.
+	var rules_day7 := 0
+	for s in SEEDS:
+		if int(_sweep_run(s, "rules", 1, comply, false)["mira_dead_day"]) == 7:
+			rules_day7 += 1
+	check(rules_day7 == SEEDS, "reachability: the rules-follower spends Mira's last years on shift 7 (alive through shift 6) on every seed (got %d of %d)" % [rules_day7, SEEDS])
+	# Protecting people never kills her.
+	for st: Array in [["kind", 1], ["kind", 5], ["deny_all", 1]]:
 		var deaths := 0
 		for s in 50:
 			if int(_sweep_run(s, st[0], st[1], comply, false)["mira_dead_day"]) != 0:
@@ -1214,9 +1231,19 @@ func _test_desk_heartbeat() -> void:
 			ok = ok and _check_soft(hbeat.plays == before + 2, "day %d: clicking the price plays it again" % desk.sim.day)
 			ok = ok and _check_soft(not desk._inspect_price("other"), "day %d: other links do not beat" % desk.sim.day)
 			# Stamping cuts the old file's heartbeat; the next price beats at its own pace.
+			# Since "Mira reaches more players" (2026-12-06) the rules-follower's day-7 approval of Mira kills
+			# her: then the flatline replaces the heartbeat (by design not cut by the next file), so that
+			# stamp asserts the flatline instead and the next-price check waits for the next shift.
+			var kills: bool = Rules.correct_verdict(c, desk.sim.shift["rules"]) == "approve" and desk.sim.approval_kills(c)
 			desk._stamp(Rules.correct_verdict(c, desk.sim.shift["rules"]))
-			ok = ok and _check_soft(not hbeat.is_beating(), "day %d: stamping stops the old file's heartbeat" % desk.sim.day)
-			if desk.case_index < desk.sim.cases.size():
+			if kills:
+				ok = ok and _check_soft(hbeat.is_flatlining() and hbeat.flatlines >= 1, "day %d: a killing stamp swaps the heartbeat for the flatline" % desk.sim.day)
+				if desk.case_index < desk.sim.cases.size():
+					desk._file_text.meta_hover_started.emit("price")
+					ok = ok and _check_soft(hbeat.is_flatlining(), "day %d: hovering the next price does not cut the flatline" % desk.sim.day)
+			else:
+				ok = ok and _check_soft(not hbeat.is_beating(), "day %d: stamping stops the old file's heartbeat" % desk.sim.day)
+			if not kills and desk.case_index < desk.sim.cases.size():
 				var c2: Dictionary = desk.sim.cases[desk.case_index]
 				desk._file_text.meta_hover_started.emit("price")
 				ok = ok and _check_soft(hbeat.plays == before + 3 and is_equal_approx(hbeat.last_bpm, desk.sim.heartbeat_bpm(float(c2["request"]["years_cost"]))), "day %d: the next price beats at its own bpm right away" % desk.sim.day)
