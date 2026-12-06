@@ -16,6 +16,7 @@ const CHIME_PARTIAL_GAIN := 0.08  ## a quiet octave above for a bell edge
 
 var plays := 0  ## test hook: how many stamp sounds started
 var last_verdict := ""  ## test hook
+var last_chime_hz := 0.0  ## test hook: the chime asked for by the last stamp (0 = none)
 
 
 func _init(volume_db := -8.0) -> void:
@@ -29,6 +30,7 @@ func play_stamp(verdict: String, chime_hz: float) -> bool:
 		return false
 	plays += 1
 	last_verdict = verdict
+	last_chime_hz = chime_hz
 	return true
 
 

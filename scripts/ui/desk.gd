@@ -10,6 +10,7 @@ const C_SMOG := Color("#6f6a5e")
 const C_CITATION := Color("#b8323f")
 const C_DENY := C_CITATION
 const C_RECAP := Color("#5a5866")  ## muted ink for the ending recap
+const C_DEAD := Color("#4a4852")  ## the stamp mark when an approval spends a citizen's last years
 const RECAP_FONT := 16
 
 ## Layout: one outer margin (also the overlay card's padding), one gap between blocks, one
@@ -24,13 +25,18 @@ const PORTRAIT_SIZE := Vector2(110, 132)
 const GLASS_PORTRAIT_SIZE := Vector2(120, 144)
 ## Height kept at the bottom of the Glass for the denied line (two lines of 15 px text plus padding).
 const GLASS_DENIED_H := 56.0
+const CITATION_H := 136.0  ## space always reserved under the stamps for the slip, so they never jump
 
 ## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
 const SLAM_TIME := 0.12
+const SLAM_SCALE := 1.8  ## the stamp mark's size as it starts to land (shrunk for words that would overflow the file)
 const GHOST_HOLD := 0.08
 const GHOST_TIME := 0.3
 const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves
 const SLIDE_TIME := 0.25
+const CONCLUDE_HOLD := 2.5  ## a pre-stamped file (her years already spent) rests on the desk this long, then moves on
+const TICK_TIME := SLAM_TIME + GHOST_HOLD + GHOST_TIME * 0.5  ## the years count down while the stamped file is still readable
+const YEARS_SEP := "   -   "  ## between Wellness and the years line on a file
 ## Recalibration on a shift's intro card: per changed label, a line strikes through the old word,
 ## then the new word types in. Rows play one after another.
 const RECAL_START := 0.5
@@ -59,11 +65,18 @@ var _file_text: RichTextLabel
 var _file_ghost: PanelContainer
 var _ghost_text: RichTextLabel
 var _stamp_mark: Label
+var _file_mark: Label  ## the dead mark already inked on a file that arrives after its citizen died
+var _stamps_row: HBoxContainer
+var _conclude_tween: Tween  ## holds a pre-stamped file, then lets it go (_conclude_current)
+var _concluded_slot: PanelContainer  ## top right: "Concluded: <name>" once a named citizen is gone
+var _concluded_text: Label
 var _file_portrait: CitizenPortrait
 var _ghost_portrait: CitizenPortrait
 var _glass_portrait: CitizenPortrait
 var _card_tween: Tween
 var _ghost_tween: Tween
+var _tick_tween: Tween  ## the years count-down on the departing file
+var _slam_from := SLAM_SCALE  ## test hook: the scale the last stamp mark slammed down from
 var _approve: Button
 var _deny: Button
 var _rules_text: RichTextLabel
@@ -72,6 +85,7 @@ var _glass_view: ColorRect
 var _glass_text: Label
 var _glass_denied: Label  # the latest unnamed denial's line, under the peek line (data/glass.json denied)
 var _status: Label
+var _citation_holder: Control
 var _citation: PanelContainer
 var _citation_text: RichTextLabel
 var _citation_tween: Tween
@@ -85,6 +99,9 @@ var _title_screen: TitleScreen
 var _heartbeat: Heartbeat
 var _stamp_sound: StampSound
 var _chime_hz := 0.0  ## data/shifts.json stamp_sound.chime_hz, read once with the volume
+var _flat_hz := 0.0  ## data/calibration.json heartbeat.flatline_hz / _s / _gain, read once
+var _flat_s := 0.0
+var _flat_gain := 0.0
 
 
 func _ready() -> void:
@@ -130,6 +147,7 @@ func _build_ui() -> void:
 	var stamps := HBoxContainer.new()
 	stamps.add_theme_constant_override("separation", GAP)
 	_file_box.add_child(stamps)
+	_stamps_row = stamps
 	_approve = _stamp_button("APPROVE  (A)", C_GOOD, func(): _stamp("approve"))
 	_deny = _stamp_button("DENY  (D)", C_DENY, func(): _stamp("deny"))
 	stamps.add_child(_approve)
@@ -179,6 +197,8 @@ func _build_ui() -> void:
 	_status = _label("", 16)
 	col.add_child(_status)
 
+	_build_concluded_slot()
+
 	# Overlay for intro, directive, summary, ending: a solid card over a dimmed desk
 	_dim = ColorRect.new()
 	_dim.color = Color(0.1, 0.1, 0.14, 0.55)
@@ -217,6 +237,39 @@ func _build_ui() -> void:
 	add_child(_overlay)
 
 
+## A small grey slot in the desk's top-right corner (outside the layout, so nothing moves): once a named
+## citizen's years are all spent it reads sim.concluded_slot_line(), e.g. "Concluded: Mira Calder".
+## Test hooks: _concluded_slot, _concluded_text.
+func _build_concluded_slot() -> void:
+	_concluded_slot = PanelContainer.new()
+	_concluded_slot.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_concluded_slot.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_concluded_slot.offset_right = -MARGIN
+	_concluded_slot.offset_top = MARGIN
+	_concluded_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = C_BG.darkened(0.06)
+	sb.border_color = C_DEAD
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = PAD * 0.75
+	sb.content_margin_right = PAD * 0.75
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 4
+	_concluded_slot.add_theme_stylebox_override("panel", sb)
+	_concluded_text = _label("", 16)
+	_concluded_text.add_theme_color_override("font_color", C_DEAD)
+	_concluded_slot.add_child(_concluded_text)
+	_concluded_slot.visible = false
+	add_child(_concluded_slot)
+
+
+func _update_concluded_slot() -> void:
+	var line := sim.concluded_slot_line() if sim else ""
+	_concluded_text.text = line
+	_concluded_slot.visible = line != ""
+
+
 ## The start screen sits over everything; shift 1's intro card is already waiting underneath it.
 func _build_title_screen() -> void:
 	_title_screen = TitleScreen.new()
@@ -248,6 +301,9 @@ func _build_file_slot() -> void:
 	_file_text.meta_clicked.connect(_inspect_price.bind("click"))
 	var hb: Dictionary = Content.load_all()["calibration"].get("heartbeat", {})
 	_heartbeat = Heartbeat.new(float(hb.get("volume_db", -4.0)))
+	_flat_hz = float(hb.get("flatline_hz", 0.0))
+	_flat_s = float(hb.get("flatline_s", 0.0))
+	_flat_gain = float(hb.get("flatline_gain", 0.0))
 	add_child(_heartbeat)
 	var ss: Dictionary = Content.load_all()["shifts"].get("stamp_sound", {})
 	_stamp_sound = StampSound.new(float(ss.get("volume_db", -8.0)))
@@ -269,12 +325,24 @@ func _build_file_slot() -> void:
 	var holder := Control.new()
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_file_ghost.add_child(holder)
-	_stamp_mark = _label("", 64)
-	_stamp_mark.rotation_degrees = -12.0
-	_stamp_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	holder.add_child(_stamp_mark)
+	_stamp_mark = _mark_label(holder)
+	# The same mark, already on a file that arrives after its citizen died (pre-stamped).
+	var fholder := Control.new()
+	fholder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_file_card.add_child(fholder)
+	_file_mark = _mark_label(fholder)
+	_file_mark.add_theme_color_override("font_color", C_DEAD)
+	_file_mark.visible = false
 	_file_ghost.visible = false
 	_file_slot.add_child(_file_ghost)
+
+
+func _mark_label(holder: Control) -> Label:
+	var m := _label("", 64)
+	m.rotation_degrees = -12.0
+	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	holder.add_child(m)
+	return m
 
 
 func _card_row(text: Control, portrait: CitizenPortrait) -> HBoxContainer:
@@ -295,16 +363,18 @@ func _portrait(sz: Vector2) -> CitizenPortrait:
 
 
 ## Inks the stamped file (old_text, and the face it showed, if any) with the verdict, then slides it off.
-## Instant in the sim. old_wear < 0 means the file had no portrait.
-func _play_stamp(verdict: String, old_text: String, old_wear := -1.0) -> void:
+## Instant in the sim. old_wear < 0 means the file had no portrait. dead: the approval spent the last of
+## the citizen's years, so the file is inked with stamp_mark("dead") in grey and the face greys out.
+func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := false) -> void:
 	if _ghost_tween:
 		_ghost_tween.kill()
-	var col := C_GOOD if verdict == "approve" else C_DENY
+	var col := C_DEAD if dead else (C_GOOD if verdict == "approve" else C_DENY)
 	_ghost_text.text = old_text
 	_ghost_portrait.visible = old_wear >= 0.0
+	_ghost_portrait.dead = dead
 	if old_wear >= 0.0:
-		_ghost_portrait.set_wear(old_wear)
-	_stamp_mark.text = sim.stamp_mark(verdict)
+		_ghost_portrait.set_wear(1.0 if dead else old_wear)
+	_stamp_mark.text = sim.stamp_mark("dead" if dead else verdict)
 	_stamp_mark.add_theme_color_override("font_color", col)
 	_file_ghost.visible = true
 	_file_ghost.position = Vector2.ZERO
@@ -312,8 +382,12 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0) -> void:
 	_stamp_mark.reset_size()
 	_stamp_mark.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
 	_stamp_mark.pivot_offset = _stamp_mark.size / 2.0
-	_stamp_mark.scale = Vector2(1.8, 1.8)
-	_stamp_mark.modulate.a = 0.0
+	# The mark slams down from up to 1.8x, never wider than the file (CONCLUDED is a long word).
+	_slam_from = clampf(_file_slot.size.x / maxf(_stamp_mark.size.x, 1.0), 1.0, SLAM_SCALE)
+	if verdict == "concluded":  # pre-stamped: the mark is already down, the file only leaves
+		_slam_from = 1.0
+	_stamp_mark.scale = Vector2(_slam_from, _slam_from)
+	_stamp_mark.modulate.a = 1.0 if verdict == "concluded" else 0.0  # a pre-inked mark never blinks
 	_ghost_tween = create_tween()
 	_ghost_tween.tween_property(_stamp_mark, "scale", Vector2.ONE, SLAM_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	_ghost_tween.parallel().tween_property(_stamp_mark, "modulate:a", 1.0, SLAM_TIME * 0.6)
@@ -322,7 +396,28 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0) -> void:
 	_ghost_tween.tween_property(_file_ghost, "position", away, GHOST_TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	_ghost_tween.parallel().tween_property(_file_ghost, "modulate:a", 0.0, GHOST_TIME)
 	_ghost_tween.tween_callback(func(): _file_ghost.visible = false)
-	_bump(_approve if verdict == "approve" else _deny)
+	if verdict != "concluded":
+		_bump(_approve if verdict == "approve" else _deny)
+
+
+## On an approval the departing file's years line counts down from its years to what is left after the
+## request (sim.years_after), while the stamp lands and the file leaves. Instant in the sim.
+func _tick_years(c: Dictionary, verdict: String, old_text: String) -> void:
+	if _tick_tween:
+		_tick_tween.kill()
+	var from := sim.years_left(c)
+	var to := sim.years_after(c, verdict)
+	var seg := YEARS_SEP + _bb_escape(sim.years_line(c))
+	var at := old_text.find(seg)
+	if is_equal_approx(from, to) or at < 0:
+		return
+	# Built once: the label stays the one the file was stamped under (even if the run restarts mid-tick),
+	# and each frame only formats the number.
+	var head := old_text.substr(0, at) + YEARS_SEP + _bb_escape(sim.years_label()) + " "
+	var tail := old_text.substr(at + seg.length())
+	_tick_tween = create_tween()
+	_tick_tween.tween_method(func(v: float) -> void:
+		_ghost_text.text = head + ("%.1f" % v) + tail, from, to, TICK_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 ## The next file slides in from the right (under the ghost, if one is leaving).
@@ -345,9 +440,17 @@ func _bump(b: Control) -> void:
 
 
 ## A small red warning notice under the stamps, shown only after a wrong stamp.
-## Test hooks (tests/run_tests.gd): _begin_cases, _stamp, _directive_chosen, _show_intro, _citation, _citation_text, _overlay_text.
+## It sits in a fixed-height holder (CITATION_H) that is always in the layout, so showing or hiding
+## the slip never resizes the file slot or moves the stamp buttons. The slip is not clipped: a slip
+## taller than CITATION_H would overlap the status bar (tests/run_tests.gd checks the worst case).
+## Test hooks (tests/run_tests.gd): _begin_cases, _stamp, _directive_chosen, _show_intro, _citation, _citation_holder, _citation_text, _overlay_text.
 func _build_citation_slip() -> void:
+	_citation_holder = Control.new()
+	_citation_holder.custom_minimum_size = Vector2(0, CITATION_H)
+	_citation_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_file_box.add_child(_citation_holder)
 	_citation = PanelContainer.new()
+	_citation.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color("#fbe9e9")
 	sb.border_color = C_CITATION
@@ -361,7 +464,7 @@ func _build_citation_slip() -> void:
 	_citation_text.add_theme_color_override("default_color", C_CITATION)
 	_citation.add_child(_citation_text)
 	_citation.visible = false
-	_file_box.add_child(_citation)
+	_citation_holder.add_child(_citation)
 
 
 ## file_no is 1-based so the slip says which (already stamped) file it is about.
@@ -587,6 +690,7 @@ func _show_intro() -> void:
 	_close_title()
 	_heartbeat.stop()
 	_stamp_sound.stop()
+	_stop_conclude()
 	var shift := sim.start_shift()
 	case_index = 0
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
@@ -615,6 +719,7 @@ func _show_intro() -> void:
 	_set_desk_enabled(false)
 	_citation.visible = false
 	_update_status()
+	_update_concluded_slot()
 	SmokeTrace.say("shift %d calibration %s heartbeat %s" % [sim.day, sim.calibration_id(), sim.heartbeat_active()])
 
 
@@ -633,20 +738,40 @@ func _show_case() -> void:
 	var c: Dictionary = sim.cases[case_index]
 	var req: Dictionary = c["request"]
 	var price := sim.price_text(req)
-	if sim.heartbeat_active():
+	var concluded := sim.is_concluded(c)
+	if sim.heartbeat_active() and not concluded:  # no heartbeat to hear on a file whose years are spent
 		price = "[url=price]%s[/url]" % price
 	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
-	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d\n\n" % [c["name"], "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"])]
+	var note := sim.request_note(c)
+	# A file with the citizen's own words drops the spacer line above the request, so the note costs no height.
+	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [c["name"], "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _bb_escape(sim.years_line(c)), "" if note != "" else "\n"]
 	txt += "Requests: [b]%s[/b]\nPrice: %s" % [req["label"], price]
+	if note != "":
+		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)
 	var hint := sim.hint_for(case_index)
 	if hint != "":
 		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), sim.hint_label(), hint]
 	_file_text.text = txt
 	_file_portrait.visible = bool(c["named"])
+	_file_portrait.dead = concluded
 	if c["named"]:
-		_file_portrait.set_wear(sim.named_wear(String(c["citizen"])))
-	_slide_in_card(SLIDE_DELAY if _file_ghost.visible else 0.0)
-	_set_desk_enabled(true)
+		_file_portrait.set_wear(1.0 if concluded else sim.named_wear(String(c["citizen"])))
+	_file_mark.visible = concluded
+	if concluded:
+		_file_mark.text = sim.stamp_mark("dead")
+		_file_mark.reset_size()
+		_file_mark.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+		_file_mark.pivot_offset = _file_mark.size / 2.0
+	var delay := SLIDE_DELAY if _file_ghost.visible else 0.0
+	_slide_in_card(delay)
+	_set_desk_enabled(not concluded)
+	_stamps_row.modulate.a = 0.0 if concluded else 1.0  # no stamp buttons on a pre-stamped file
+	if concluded:
+		_glass_btn.disabled = true
+		_stop_conclude()
+		_conclude_tween = create_tween()
+		_conclude_tween.tween_interval(delay + SLIDE_TIME + CONCLUDE_HOLD)
+		_conclude_tween.tween_callback(_conclude_current)
 	if SmokeTrace.enabled():  # where the card will settle, in canvas pixels (the slot does not move)
 		var r := _file_slot.get_global_rect()
 		SmokeTrace.say("file %d/%d slot %d %d %d %d viewport %d %d" % [case_index + 1, sim.cases.size(),
@@ -666,23 +791,60 @@ func _inspect_price(meta: Variant, how := "hover") -> bool:
 	return started
 
 
-func _stamp(verdict: String) -> void:
+## A pre-stamped file (sim.is_concluded) moves on by itself: recorded with sim.conclude (no score), its
+## ghost leaves with the dead mark already on it (no slam, no sound, no flatline). Called by _conclude_tween;
+## a test hook too.
+func _conclude_current() -> void:
+	_stop_conclude()
+	# Only _show_intro (which kills this tween) puts a card up mid-shift, so the overlay check is a guard,
+	# not a path: if a future card ever opens during the hold, re-arm the move-on when it closes.
+	if _overlay.visible or case_index >= sim.cases.size() or not sim.is_concluded(sim.cases[case_index]):
+		return
 	var c: Dictionary = sim.cases[case_index]
 	var old_text := String(_file_text.text)
+	sim.conclude(c)
+	_play_stamp("concluded", old_text, 1.0, true)
+	_file_mark.visible = false
+	case_index += 1
+	_update_status()
+	_show_case()
+
+
+func _stop_conclude() -> void:
+	if _conclude_tween:
+		_conclude_tween.kill()
+		_conclude_tween = null
+
+
+func _stamp(verdict: String) -> void:
+	if case_index >= sim.cases.size():
+		return
+	var c: Dictionary = sim.cases[case_index]
+	# Her years are already spent: the file came pre-stamped and nobody can stamp it again (slice 1b).
+	if sim.is_concluded(c):
+		return
+	var old_text := String(_file_text.text)
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
+	var dies := verdict == "approve" and sim.approval_kills(c)
 	var entry := sim.decide(c, verdict)
-	_heartbeat.stop()  # the next price beats at its own pace
-	_stamp_sound.play_stamp(verdict, _chime_hz)
-	_play_stamp(verdict, old_text, old_wear)
+	if not _heartbeat.is_flatlining():
+		_heartbeat.stop()  # the next price beats at its own pace; a flatline plays out
+	# A death gets no approval chime: the thunk, then (once the heartbeat exists) the flatline.
+	_stamp_sound.play_stamp(verdict, 0.0 if dies else _chime_hz)
+	if dies and sim.heartbeat_active():
+		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
+	_play_stamp(verdict, old_text, old_wear, dies)
+	_tick_years(c, verdict, old_text)
 	_show_citation(sim.citation(entry), case_index + 1)
-	# The Glass shows her right after each approval, a little more worn each time.
+	# The Glass shows her right after each approval, a little more worn each time (grey if this one took her last years).
 	if verdict == "approve" and c["named"]:
 		var who := String(c["citizen"])
 		var line := sim.named_glass_line(who)
 		if line != "":
-			_refresh_glass(line, sim.named_wear(who))
+			_refresh_glass(line, sim.named_wear(who), "", dies)
 	case_index += 1
 	_update_status()
+	_update_concluded_slot()
 	_show_case()
 
 
@@ -698,14 +860,16 @@ func _glass_cued(kind: String, line: String) -> String:
 	return sim.glass_yesterday_cue(kind) + line if line != "" else ""
 
 
-## portrait_wear >= 0 shows a named citizen's portrait beside the text (after approving her).
+## portrait_wear >= 0 shows a named citizen's portrait beside the text (after approving her);
+## portrait_dead greys it (the approval spent her last years).
 ## denied != "" shows the latest unnamed denial's line under the text (peeks only).
 ## Test hooks: _glass_text, _glass_denied, _glass_portrait.
-func _refresh_glass(text: String, portrait_wear := -1.0, denied := "") -> void:
+func _refresh_glass(text: String, portrait_wear := -1.0, denied := "", portrait_dead := false) -> void:
 	var smog := sim.smog() if sim else 0.0
 	_glass_view.color = Color("#bfe3f0").lerp(C_SMOG, smog)
 	_glass_text.text = text if text != "" else "(the %s is quiet)" % (sim.glass_noun() if sim else "City View")
 	_glass_portrait.visible = portrait_wear >= 0.0
+	_glass_portrait.dead = portrait_dead
 	if portrait_wear >= 0.0:
 		_glass_portrait.set_wear(portrait_wear)
 	# Keep the words clear of the portrait.
@@ -726,8 +890,17 @@ func _show_directive() -> void:
 	var d := Content.directive_by_id(sim.content, String(sim.shift.get("directive", "")))
 	var txt := "[center][b]Directive from the Board[/b]\n\n%s[/center]" % d.get("text", "")
 	# The slip under the stamps is hidden by this overlay, so repeat the last file's citation here.
-	if not sim.history.is_empty() and int(sim.history.back()["day"]) == sim.day:
-		var slip := sim.citation(sim.history.back())
+	# The last STAMPED file of today (a pre-stamped, concluded file has no slip and must not hide one).
+	var last := {}
+	for i in range(sim.history.size() - 1, -1, -1):
+		var h: Dictionary = sim.history[i]
+		if int(h["day"]) != sim.day:
+			break
+		if h["verdict"] != "concluded":
+			last = h
+			break
+	if not last.is_empty():
+		var slip := sim.citation(last)
 		if not slip.is_empty():
 			txt = "[color=#%s]%s[/color]\n\n%s" % [C_CITATION.to_html(false), _citation_bbcode(slip, sim.cases.size()), txt]
 	_overlay_text.text = txt
@@ -783,6 +956,11 @@ func _show_ending() -> void:
 	_overlay_text.text = txt
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Start over  (Enter)", func():
+		if _tick_tween:
+			_tick_tween.kill()
+		_heartbeat.stop()
+		_ghost_portrait.set_dead(false)
+		_glass_portrait.set_dead(false)
 		sim = Game.new_run()
 		_show_intro()))
 

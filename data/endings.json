@@ -3,7 +3,7 @@
   "recap": {
     "title": "Your record",
     "flag_lines": {
-      "robot_has_code": "You sent the robot its code. For one night, something outside the dome had a way in.",
+      "robot_has_code": "You sent the robot its code. For one night, the dome had a door that opened.",
       "code_copied": "You kept a copy of the code, folded small, where the Board never looked."
     },
     "files": "Files approved: {approved}. Files denied: {denied}.",

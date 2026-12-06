@@ -3,11 +3,17 @@ extends RefCounted
 ## Deterministic case generation. Same seed + day = same cases.
 
 
+const NAMED_LAST_SLOT := 1  ## 0-based: the named citizen's file is file 1 or file 2
+
+
 ## `rules` + `min_deny` (from the shift's data): if fewer than `min_deny` files should be denied,
 ## unnamed files are re-dealt, earliest first (so shift 1's full tip sits near the DENY), with the
 ## same seeded rng until enough match a rule. A re-deal draws extra numbers from the shared rng, so
 ## on those seeds every LATER shift deals differently too (golden plans may move if seeds change).
-static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNumberGenerator, named_years: Dictionary, rules: Array = [], min_deny: int = 0) -> Array:
+## The named citizen is moved to file 1 or 2 BEFORE the re-deal, so the re-dealt DENY is still the
+## earliest unnamed file (file 1 or 2, under shift 1's tips). `deny_under_tips` (data) then also puts
+## a DENY among files 1-2 on every seed: see _deny_under_tips (a swap, no rng draws).
+static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNumberGenerator, named_years: Dictionary, rules: Array = [], min_deny: int = 0, deny_under_tips: bool = false) -> Array:
 	var cit: Dictionary = content["citizens"]
 	var out := []
 	var named_slot := rng.randi_range(0, max(0, count - 1))
@@ -26,11 +32,77 @@ static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNum
 				"named": true,
 			}
 			c["request"] = _random_request(content, rng)
+			_apply_authored_day(content, n, c, day)
 		else:
 			c = _random_case(content, day, i, rng)
 		out.append(c)
+	_pin_named_early(out, named_slot, day)
 	_ensure_denials(content, day, out, rng, rules, min_deny)
+	if deny_under_tips and not rules.is_empty():
+		_deny_under_tips(out, rules, day)
 	return out
+
+
+## Shift 1's tips sit on files 1-2 and Mira (always APPROVE) takes one of those slots, so the tutorial
+## DENY could land on file 3-4, after the tips (playtest 2026-12-05, before this fix: 127/200 seeds had it under them).
+## If no file among 1-2 should be denied, the first later DENY swaps places with the first unnamed
+## file among 1-2. No rng draws, so the rest of the run deals exactly as before. Ids are renumbered.
+static func _deny_under_tips(cases: Array, rules: Array, day: int) -> void:
+	var early := mini(NAMED_LAST_SLOT + 1, cases.size())
+	var slot := -1
+	for i in early:
+		if Rules.correct_verdict(cases[i], rules) == "deny":
+			return
+		if slot < 0 and not bool(cases[i]["named"]):
+			slot = i
+	if slot < 0:
+		return
+	for j in range(early, cases.size()):
+		if not bool(cases[j]["named"]) and Rules.correct_verdict(cases[j], rules) == "deny":
+			var c: Dictionary = cases[slot]
+			cases[slot] = cases[j]
+			cases[j] = c
+			for i in cases.size():
+				if not bool(cases[i]["named"]):
+					cases[i]["id"] = "c_d%d_%d" % [day, i]
+			return
+
+
+## The named citizen (Mira) is always file 1 or 2, so a first-time tester meets her early in every
+## shift (playtest 2026-12-04). The rng draws are unchanged; her file moves forward to slot
+## named_slot % 2 and the others keep their order. Unnamed ids are renumbered to their new position
+## (c_d<day>_<index>), so they stay unique when _ensure_denials re-deals a slot.
+static func _pin_named_early(cases: Array, named_slot: int, day: int) -> void:
+	if named_slot <= NAMED_LAST_SLOT or named_slot >= cases.size() or not bool(cases[named_slot]["named"]):
+		return
+	var c: Dictionary = cases[named_slot]
+	cases.remove_at(named_slot)
+	cases.insert(named_slot % (NAMED_LAST_SLOT + 1), c)
+	for i in cases.size():
+		if not bool(cases[i]["named"]):
+			cases[i]["id"] = "c_d%d_%d" % [day, i]
+
+
+## A named citizen's authored visit for this day (data/citizens.json named[].requests_by_day, day 1
+## first): replaces the drawn request with the authored one (plus her own words in request.note) and,
+## when given, her wellness. Applied AFTER the rng draws, so every other file deals exactly as before.
+static func _apply_authored_day(content: Dictionary, n: Dictionary, c: Dictionary, day: int) -> void:
+	var by_day: Array = n.get("requests_by_day", [])
+	if day < 1 or day > by_day.size():
+		return
+	var a: Dictionary = by_day[day - 1]
+	var found := false
+	for r: Dictionary in content["requests"]["requests"]:
+		if String(r["id"]) == String(a.get("request", "")):
+			var req := r.duplicate()
+			req["note"] = String(a.get("note", ""))
+			c["request"] = req
+			found = true
+			break
+	if not found:
+		push_error("CaseGen: unknown request id '%s' in %s requests_by_day day %d" % [a.get("request", ""), n.get("id", ""), day])
+	if a.has("wellness"):
+		c["wellness"] = int(a["wellness"])
 
 
 static func _random_request(content: Dictionary, rng: RandomNumberGenerator) -> Dictionary:

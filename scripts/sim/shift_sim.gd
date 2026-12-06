@@ -38,7 +38,7 @@ func _init(p_content: Dictionary = {}, p_seed: int = 1) -> void:
 func start_shift() -> Dictionary:
 	day += 1
 	shift = Content.shift_for_day(content, day)
-	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)))
+	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)), bool(shift.get("deny_under_tips", false)))
 	peeked_this_shift = false
 	directive_done = false
 	shift_start_compliance = int(scores["compliance"])
@@ -122,7 +122,55 @@ func hint_label() -> String:
 ## The word inked on a file by the stamp animation, from data/shifts.json stamp_marks.
 func stamp_mark(verdict: String) -> String:
 	var marks: Dictionary = content["shifts"].get("stamp_marks", {})
-	return String(marks.get(verdict, verdict.to_upper()))
+	var label := String(labels().get("retired", ""))
+	return String(marks.get(verdict, verdict.to_upper())).replace("{retired}", label.to_upper())
+
+
+## True when approving this file spends the last of the citizen's years (a death on the desk): they had
+## years left and the request costs all of them. The desk inks stamp_mark("dead") instead of APPROVED,
+## greys the portrait and flatlines the heartbeat. Pure; the sim's scores are unchanged by it.
+func approval_kills(case: Dictionary) -> bool:
+	return years_left(case) > 0.0 and years_after(case, "approve") <= 0.0
+
+
+## True once a named citizen's years are all spent (she died on the desk). Pure.
+func named_gone(citizen_id: String) -> bool:
+	return named_years.has(citizen_id) and float(named_years[citizen_id]) <= 0.0
+
+
+## A file the desk can no longer stamp: a named citizen whose years were all spent on an earlier file.
+## Her file still comes (the sim deals it as before); the desk shows it pre-stamped and lets it go. Pure.
+func is_concluded(case: Dictionary) -> bool:
+	return bool(case.get("named", false)) and named_gone(String(case.get("citizen", "")))
+
+
+## The desk's record of a file that arrived after its citizen died (is_concluded): a history entry with
+## verdict "concluded" and NO score change (no compliance, planet, conscience; never a citation), so the
+## status bar counts it as handled while the sim's scores and the golden stay what the bots make them.
+## Counted neither as approved nor denied in the summary and the recap.
+func conclude(case: Dictionary) -> Dictionary:
+	assert(is_concluded(case))
+	var req: Dictionary = case.get("request", {})
+	var entry := {
+		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": "concluded", "correct": "concluded", "delta": {},
+		"request": String(req.get("id", "")), "named": true, "citizen": String(case.get("citizen", "")),
+		"cited": false, "broken": [],
+	}
+	history.append(entry)
+	return entry
+
+
+## The "Concluded" slot on the desk (data/shifts.json concluded_slot): today's retired label and the named
+## citizens whose years are all spent, e.g. "Concluded: Mira Calder"; "" while nobody is gone. Pure.
+func concluded_slot_line() -> String:
+	var names: Array[String] = []
+	for n: Dictionary in content["citizens"]["named"]:
+		if named_gone(String(n["id"])):
+			names.append(String(n["name"]))
+	if names.is_empty():
+		return ""
+	var fmt := String(content["shifts"].get("concluded_slot", "{retired}: {names}"))
+	return fmt.replace("{retired}", String(labels().get("retired", ""))).replace("{names}", ", ".join(names))
 
 
 ## How worn a named citizen looks: 0 = all their starting years left, 1 = none left. Eased (square
@@ -159,7 +207,7 @@ func shift_summary() -> Array[String]:
 	var approved := 0
 	var total := 0
 	for h: Dictionary in history:
-		if int(h["day"]) == day:
+		if int(h["day"]) == day and h["verdict"] != "concluded":
 			total += 1
 			if h["verdict"] == "approve":
 				approved += 1
@@ -167,7 +215,7 @@ func shift_summary() -> Array[String]:
 	out.append(files.replace("{approved}", str(approved)).replace("{total}", str(total)).replace("{denied}", str(total - approved)))
 	var cite_label := String(content["shifts"].get("citation_slip", {}).get("summary_label", "Citations"))
 	out.append("%s: %d" % [cite_label, citations_on_day(day)])
-	var mood := board_mood_line(int(scores["compliance"]) - shift_start_compliance, citations_on_day(day))
+	var mood := board_mood_line(int(scores["compliance"]) - shift_start_compliance, citations_on_day(day), total)
 	if mood != "":
 		out.append(mood)
 	return out
@@ -191,11 +239,16 @@ func summary_title() -> String:
 ## The Board's mood for a shift's compliance change and citations: the first data/shifts.json
 ## summary.board_mood band whose at_least the change reaches and whose max_citations (if any) the
 ## citations do not exceed; a band without at_least is the floor. "" when no band matches.
-func board_mood_line(change: int, citations: int = 0) -> String:
+## A band with at_least_files true needs max(at_least, files): files = the shift's file count, so a
+## perfect shift (+1 per file) pleases only if the directive was not refused.
+func board_mood_line(change: int, citations: int = 0, files: int = 0) -> String:
 	for band: Dictionary in content["shifts"].get("summary", {}).get("board_mood", []):
 		if band.has("max_citations") and citations > int(band["max_citations"]):
 			continue
-		if not band.has("at_least") or change >= int(band["at_least"]):
+		var need := int(band.get("at_least", 0))
+		if bool(band.get("at_least_files", false)):
+			need = maxi(need, files)
+		if not band.has("at_least") or change >= need:
 			return String(band.get("text", ""))
 	return ""
 
@@ -212,7 +265,9 @@ func named_summary_line(citizen_id: String) -> String:
 	for n: Dictionary in content["citizens"]["named"]:
 		if n["id"] == citizen_id:
 			var text := ""
-			if verdict == "approve":
+			if verdict == "concluded":
+				text = String(n.get("summary_concluded", ""))
+			elif verdict == "approve":
 				var lines: Array = n.get("summary_approved", [])
 				if not lines.is_empty():
 					text = String(lines[_wear_band(citizen_id, lines.size())])
@@ -361,6 +416,42 @@ func waiting_line() -> String:
 	return String(st.get("waiting_many", "{n} files are waiting.")).replace("{n}", str(n))
 
 
+## A file's years left before its request (every case has them; a named citizen's are her current
+## named_years at the deal). For the "Years left" line on the file (Playtest #2). Pure.
+func years_left(case: Dictionary) -> float:
+	return maxf(float(case.get("years_left", 0.0)), 0.0)
+
+
+## The years line on a file: the calibration's years_label (data/calibration.json, a neutral
+## word such as "Vitality" before level "years") and the number, e.g. "Vitality 12.0" / "Years left 9.0".
+## value < 0 = the file's own years_left; the desk passes in-between values while the number ticks down.
+func years_line(case: Dictionary, value := -1.0) -> String:
+	var v := years_left(case) if value < 0.0 else value
+	return "%s %.1f" % [years_label(), v]
+
+
+## The word before a file's years (data/calibration.json levels[].years_label for today's level).
+func years_label() -> String:
+	for lvl: Dictionary in content["calibration"]["levels"]:
+		if String(lvl["id"]) == calibration_id():
+			return String(lvl.get("years_label", ""))
+	return String(content["calibration"]["levels"][0].get("years_label", ""))
+
+
+## The years a file shows after its stamp: lower by the request's cost on an approval (never below 0),
+## unchanged on a denial. Pure.
+func years_after(case: Dictionary, verdict: String) -> float:
+	if verdict != "approve":
+		return years_left(case)
+	return maxf(years_left(case) - float(case.get("request", {}).get("years_cost", 0.0)), 0.0)
+
+
+## The citizen's own words with the request ("" for unnamed files): Mira's authored note for the day
+## (data/citizens.json requests_by_day). Pure.
+func request_note(case: Dictionary) -> String:
+	return String(case.get("request", {}).get("note", ""))
+
+
 ## The heartbeat's speed for a request's hidden years_cost; 0 when the heartbeat is not active yet.
 func heartbeat_bpm(years_cost: float) -> float:
 	if not heartbeat_active():
@@ -502,7 +593,7 @@ func recap() -> Array[String]:
 	for h: Dictionary in history:
 		if h["verdict"] == "approve":
 			approved += 1
-		else:
+		elif h["verdict"] == "deny":
 			denied += 1
 	out.append(String(rc.get("files", "")).replace("{approved}", str(approved)).replace("{denied}", str(denied)))
 	var refused := 0

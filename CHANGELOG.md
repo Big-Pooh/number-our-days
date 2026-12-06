@@ -1,6 +1,17 @@
 # Changelog
 
 ## Unreleased
+- After Mira dies, her next file still comes to the desk, already stamped (grey mark, grey face), with no stamp buttons; it rests a moment and leaves by itself. A small grey slot in the corner keeps her name ("Concluded: Mira Calder", "Dead: ..." once the desk tells the truth). The shift summary says her file came already stamped.
+- A death on the desk: when an approval spends the last of a citizen's years, the file is stamped RETIRED (later CONCLUDED, and DEAD once the desk tells the truth) in grey instead of APPROVED, with no chime; Mira's face goes grey on the file and in the Glass, and from shift 5 the heartbeat flatlines.
+- Tests: a 200-seed reachability sweep pins that approving everything spends Mira on shift 6 and that every ending is reached by a plausible way of playing (results table in docs/DAILY.md). No gameplay change.
+- Every file now shows how much the citizen has left: "Vitality 12.0" at first, "Years left" from shift 5, "Years of Life left" on shift 7. Approving a file makes the number count down as the file leaves the desk. Mira's own words now appear on her file.
+- Mira now asks for something of her own every shift, in her own words (her mother's balcony, a kinder dream, a window with something green...), and starts with fewer years: approving everything she asks spends her by shift 6. On shift 4 the Wellness rule denies her on the day she most needs help. (Her words appear on the file in the next UI slice.)
+- Tooling: the daily web smoke check now fails unless the first stamp sound plays out in the browser build. The headless suite no longer ends with an 'ObjectDB leaked' warning: it waits a quarter second for the audio server to let go of stopped sounds (the leak was only an exit-timing effect).
+- Tests: request names have a width budget (340 px as drawn); a name that long still fits every file at 1280x720, including the tip files, and a longer one fails the data check.
+- Tests: every file of every shift is also checked with a built worst-case file (longest name, widest request, dearest price at each calibration) at 1280x720, so no file can need scrolling.
+- Shift 1 always puts a file you should DENY under the tips (file 1 or 2), and both tips now say "Below 40? DENY.", so the tutorial shows both stamps in the first two files.
+- Mira now always comes in as the first or second file of the shift, so you meet her early. The red citation slip has its own space under the stamps, so the APPROVE and DENY buttons no longer jump when it appears.
+- Words pass: warmer truth-level denied Glass line, new robot-code recap line, shift-5 tip "Listen to its heartbeat", and the Board is pleased only when a perfect shift was not paired with a refused directive (threshold = the shift's file count).
 - The shift intro card takes its words from the same data as the status bar ("Shift 3", "8 files are waiting."), and says "1 file is waiting." for a single file.
 - The Glass marks last shift's citizens with "Yesterday: " on the first peek; the status bar counts the files left ("Shift 3 · 4 files left", "Desk clear").
 - The Glass now shows what happened to people you turned away: peek after denying a citizen and a second line tells where they went ("Tomas goes home without. The number above them holds."), in the Glass's words of the day.

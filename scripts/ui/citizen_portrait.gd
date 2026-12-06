@@ -22,6 +22,7 @@ const LINES: Array[Array] = [
 ]
 
 var wear := 0.0
+var dead := false  ## greyed: every shape drawn in its own grey (a death on the desk)
 var art: Node2D
 var _polys: Array[Polygon2D] = []
 
@@ -43,11 +44,23 @@ func set_wear(w: float) -> void:
 	_layout()
 
 
+## Greys the portrait (dead) or gives it its colours back. Any later set_wear keeps the choice.
+func set_dead(on: bool) -> void:
+	dead = on
+	_layout()
+
+
 func _layout() -> void:
 	var shapes := portrait_shapes(wear, size if size.x > 0.0 else custom_minimum_size)
 	for i in shapes.size():
 		_polys[i].polygon = shapes[i]["points"]
-		_polys[i].color = shapes[i]["color"]
+		_polys[i].color = dead_colour(shapes[i]["color"]) if dead else shapes[i]["color"]
+
+
+## A shape's colour on a dead portrait: its own lightness in grey, a little faded, same alpha. Pure.
+static func dead_colour(c: Color) -> Color:
+	var l := c.get_luminance() * 0.85 + 0.1
+	return Color(l, l, l, c.a)
 
 
 ## The hair colour at a given wear: dark, then grey, then white.

@@ -7,6 +7,10 @@ extends SceneTree
 
 const GOLDEN_PATH := "res://tests/golden/replay.json"
 const SLICE_DAYS := 7
+## Drawn-width budget (px, the file card's bold font) for a request label. _test_label_budget proves an
+## unbreakable label this wide still fits every file at 1280x720 (incl. the long day-1 tip), and that every
+## real label stays inside it. Raise only with that test green.
+const REQUEST_LABEL_BUDGET_PX := 340.0
 
 var passed := 0
 var failed := 0
@@ -27,6 +31,7 @@ func _run() -> void:
 	_test_golden_replay()
 	_test_balance_pass()
 	_test_endings_honesty()
+	_test_reachability_sweep()
 	await _test_boot()
 	await _test_desk_citation()
 	_test_tutorial_data()
@@ -44,6 +49,7 @@ func _run() -> void:
 	await _test_desk_heartbeat()
 	_test_web_export_config()
 	_test_smoke_trace()
+	_test_smoke_trace_stamp()
 	_test_friction_fixes()
 	await _test_desk_friction()
 	_test_friction_slice2()
@@ -63,12 +69,28 @@ func _run() -> void:
 	_test_stamp_sound()
 	await _test_desk_stamp_sound()
 	_test_shift_summary()
+	_test_words_pass()
 	await _test_desk_shift_summary()
 	_test_glass_yesterday_cue()
 	_test_status_line()
 	await _test_intro_wording()
 	await _test_desk_glass_yesterday()
+	_test_mira_early()
+	_test_deny_under_tips()
+	await _test_citation_reserved_space()
+	await _test_worst_case_file_fit()
+	await _test_label_budget()
+	_test_visible_years_mira()
+	_test_years_label_sim()
+	await _test_desk_visible_years()
+	await _test_mira_note_fit()
+	_test_death_sim()
+	await _test_desk_death()
+	_test_concluded_sim()
+	await _test_desk_concluded()
 	print("%d passed, %d failed" % [passed, failed])
+	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
+	await create_timer(ToneVoice.EXIT_SETTLE_S).timeout
 	quit(1 if failed > 0 else 0)
 
 
@@ -355,6 +377,106 @@ func _test_endings_honesty() -> void:
 	check(pinned.ending()["id"] == "caretaker" and int(pinned.scores["planet"]) <= 70, "endings honesty: pinned seed 42 (kind from shift 5, refuse, vents) reaches Caretaker")
 	var grey := _play_from(42, "approve_all", 1, vents)
 	check(grey.ending()["id"] != "caretaker" and int(grey.scores["planet"]) > 70, "endings honesty: pinned seed 42 (approve all, refuse, vents) ends grey and not Caretaker")
+
+
+# ---------- reachability sweep (Playtest #2) ----------
+
+## One plausible human run: stamp policy ("rules", "kind" from shift kind_from, "approve_all", "deny_all",
+## "mira_no" = rules but always deny Mira), directives per day, peek the Glass every shift or never.
+## Returns {"ending", "mira_dead_day" (0 = alive at the end), "mira_years"}.
+func _sweep_run(seed_value: int, stamp_policy: String, kind_from: int, directive_choices: Array, peek: bool) -> Dictionary:
+	var sim := ShiftSim.new(content, seed_value)
+	var dead_day := 0
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		if peek:
+			sim.peek_glass()
+		for c in sim.cases:
+			var verdict := Rules.correct_verdict(c, sim.shift["rules"])
+			var after := float(c["years_left"]) - float(c["request"]["years_cost"])
+			if stamp_policy == "approve_all":
+				verdict = "approve"
+			elif stamp_policy == "deny_all":
+				verdict = "deny"
+			elif stamp_policy == "mira_no" and String(c.get("citizen", "")) == "mira":
+				verdict = "deny"
+			elif stamp_policy == "kind" and d + 1 >= kind_from and after < ShiftSim.PROTECT_THRESHOLD_YEARS:
+				verdict = "deny"
+			sim.decide(c, verdict)
+		if dead_day == 0 and float(sim.named_years["mira"]) <= 0.0:
+			dead_day = d + 1
+		var picked := sim.choose_directive(String(directive_choices[d]))
+		if picked.is_empty():
+			check(false, "reachability: directive option %s exists on day %d" % [directive_choices[d], d + 1])
+		sim.end_shift()
+	return {"ending": String(sim.ending()["id"]), "mira_dead_day": dead_day, "mira_years": float(sim.named_years["mira"])}
+
+
+func _test_reachability_sweep() -> void:
+	# Results over seeds 0-199 are recorded in docs/DAILY.md (2026-12-06, with each plan written out).
+	# Floors of 200 are outcomes that must always happen; the two Caretaker floors sit a little under the
+	# measured 185 and 70 so a small, intended rebalance does not trip them, but losing the ending does.
+	# (Kind-from-5 with REFUSE + vents keeps its own >= 190 floor in _test_endings_honesty.)
+	const SEEDS := 200
+	var comply := ["comply", "comply", "comply", "comply", "comply", "comply", "comply"]
+	var broadcast_late := ["comply", "comply", "comply", "comply", "comply", "comply", "refuse"]
+	var vents_late := ["comply", "comply", "comply", "comply", "comply", "comply", "fudge"]
+	var nod_broadcast := ["fudge", "fudge", "fudge", "fudge", "fudge", "fudge", "refuse"]
+	var final_flags := {}
+	for o: Dictionary in Content.directive_by_id(content, String(Content.shift_for_day(content, SLICE_DAYS).get("directive", ""))).get("options", []):
+		final_flags[String(o["id"])] = o.get("flags", [])
+	check((final_flags.get("refuse", []) as Array).has("broadcast"), "reachability: day-7 'refuse' broadcasts (the sweep relies on it)")
+	check((final_flags.get("fudge", []) as Array).has("vents_opened"), "reachability: day-7 'fudge' opens the vents (the sweep relies on it)")
+	var strategies := [
+		# [name, stamp policy, kind_from, directives, peek, ending, floor]
+		["obedient clerk (rules, comply)", "rules", 1, comply, false, "model_employee", 200],
+		["curious clerk (rules, peek every shift, broadcast on day 7)", "rules", 1, broadcast_late, true, "whistleblower", 200],
+		["quiet dissenter (rules, nod along, broadcast)", "rules", 1, nod_broadcast, false, "whistleblower", 200],
+		["converted after the reveal (kind from shift 5, comply, vents)", "kind", 5, vents_late, false, "caretaker", 170],
+		["protects Mira only (rules + deny Mira, comply, vents)", "mira_no", 1, vents_late, false, "caretaker", 50],
+	]
+	for st: Array in strategies:
+		var hits := 0
+		for s in SEEDS:
+			if _sweep_run(s, st[1], st[2], st[3], st[4])["ending"] == st[5]:
+				hits += 1
+		check(hits >= int(st[6]), "reachability: %s reaches %s on >= %d of %d seeds (got %d)" % [st[0], st[5], st[6], SEEDS, hits])
+	# Approve-all kills Mira by shift 6 on every seed (her authored requests add up to her 12 years).
+	# Stricter than "by shift 6": alive through shift 5, so her death lands on the desk on shift 6.
+	var dies_on_6 := 0
+	var grey_caretaker := 0
+	for s in SEEDS:
+		if int(_sweep_run(s, "approve_all", 1, comply, false)["mira_dead_day"]) == 6:
+			dies_on_6 += 1
+		if _sweep_run(s, "approve_all", 1, vents_late, false)["ending"] == "caretaker":
+			grey_caretaker += 1
+	check(dies_on_6 == SEEDS, "reachability: approve-all spends all of Mira's years on shift 6 (alive through shift 5) on every seed (got %d of %d)" % [dies_on_6, SEEDS])
+	check(grey_caretaker == 0, "reachability: approve-all + vents never reaches Caretaker (got %d of %d)" % [grey_caretaker, SEEDS])
+	# KNOWN CASE (backlog: 'Broadcast without peeking'): broadcasting on day 7 without ever peeking leaves
+	# truth at 2 (< 3), so the player who defies the Board on screen still gets Model Employee. Pinned so
+	# the fix shows up as a deliberate change of this check, not a silent one.
+	var broadcast_no_peek := 0
+	for s in 50:
+		if _sweep_run(s, "rules", 1, broadcast_late, false)["ending"] == "model_employee":
+			broadcast_no_peek += 1
+	check(broadcast_no_peek == 50, "reachability: known case, rules + broadcast on day 7 without peeking ends Model Employee today (seeds 0-49; got %d)" % broadcast_no_peek)
+	# Following the rules or protecting people never kills her.
+	for st: Array in [["rules", 1], ["kind", 1], ["kind", 5], ["deny_all", 1]]:
+		var deaths := 0
+		for s in 50:
+			if int(_sweep_run(s, st[0], st[1], comply, false)["mira_dead_day"]) != 0:
+				deaths += 1
+		check(deaths == 0, "reachability: stamp policy %s (from shift %d) never spends all of Mira's years (seeds 0-49; got %d)" % [st[0], st[1], deaths])
+	# The sweep must be able to fail: a run whose Mira is never touched reports alive.
+	var untouched := _sweep_run(1, "deny_all", 1, comply, false)
+	check(int(untouched["mira_dead_day"]) == 0 and is_equal_approx(float(untouched["mira_years"]), _start_years_mira()), "reachability: deny-all keeps all of Mira's years (the death counter can say no)")
+
+
+func _start_years_mira() -> float:
+	for n: Dictionary in content["citizens"]["named"]:
+		if String(n["id"]) == "mira":
+			return float(n["years_left"])
+	return -1.0
 
 
 # ---------- boot smoke ----------
@@ -1167,6 +1289,17 @@ func _test_smoke_trace() -> void:
 	check(desk_src.contains('meta_clicked.connect(_inspect_price.bind("click"))'), "smoke trace: a click is traced as a click")
 
 
+## The stamp sound's smoke line (2026-12-05): StampSound prints it when a stamp plays out, and
+## tools/web_smoke.py parses it and fails unless one stamp pushed every frame.
+func _test_smoke_trace_stamp() -> void:
+	var py := FileAccess.get_file_as_string("res://tools/web_smoke.py")
+	var ss_src := FileAccess.get_file_as_string("res://scripts/ui/stamp_sound.gd")
+	check(ss_src.contains('SmokeTrace.say("stamp done pushed %d of %d frames"'), "smoke trace: StampSound prints 'stamp done pushed %d of %d frames'")
+	check(py.contains("stamp done pushed (\\d+) of (\\d+) frames"), "smoke trace: web_smoke.py parses the stamp line")
+	check(py.contains("d[0] == d[1]") and py.contains("_stamp_check(logs[stamp_at:], problems)") and py.contains("_wait_for(page, logs, RE_STAMP, stamp_at, 5)"), "smoke trace: web_smoke.py fails unless a stamp pushed every frame")
+	check(ss_src.contains("func _finished("), "smoke trace: StampSound prints from its own _finished")
+
+
 # ---------- first-tester friction fixes, slice 1 (Playtest by 6 Dec) ----------
 
 ## The first day whose calibration level makes the price beat (data-driven), or -1.
@@ -1344,6 +1477,8 @@ func _test_heartbeat_restart() -> void:
 	check(code == 0 and text.contains("HEARTBEAT_STDERR_DONE"), "heartbeat child process ran (exit %d)" % code)
 	var errs := RegEx.create_from_string("(?m)^(ERROR|SCRIPT ERROR)")
 	check(errs.search(text) == null, "heartbeat: cutting a beat short prints no engine ERROR")
+	# Sounds cut short are freed by the mixer once the child waits EXIT_SETTLE_S before quitting.
+	check(not text.contains("leaked"), "sound: stopped playbacks are freed before exit (no ObjectDB leak)")
 
 
 # ---------- ending recap (friction fixes slice 3, 2026-12-03) ----------
@@ -2293,6 +2428,72 @@ func _test_shift_summary() -> void:
 	check(sim.rng.state == st, "shift summary draws no random numbers")
 
 
+# Words pass (2026-12-04 panel, streamliner P1): exact strings from the narrative-writer, and the
+# Board is pleased only at the shift's file count (a perfect shift with a refused directive is not).
+func _test_words_pass() -> void:
+	var truth_denied := String(content["glass"]["levels"]["truth"].get("denied", ""))
+	check(truth_denied == "{name} goes home without, grumbling. The sky is grey. They are still breathing.", "words pass (a): truth denied Glass line (%s)" % truth_denied)
+	var code_line := String(content["endings"]["recap"]["flag_lines"].get("robot_has_code", ""))
+	check(code_line == "You sent the robot its code. For one night, the dome had a door that opened.", "words pass (b): robot_has_code recap line (%s)" % code_line)
+	var hb_day := _first_heartbeat_day()
+	var tip := ""
+	for s: Dictionary in content["shifts"]["shifts"]:
+		if int(s["day"]) == hb_day:
+			tip = String((s.get("hints", [""]) as Array)[0])
+	var tip_shown := "%s: %s" % [String(content["shifts"]["hint_label"]), tip]
+	check(tip_shown == "Tip: Hold your cursor over the price. Listen to its heartbeat.", "words pass (c): first heartbeat shift tip (%s)" % tip_shown)
+	# (d) at count-1 / count / count+1 for every shift's file count, no citations.
+	var bands: Array = content["shifts"]["summary"]["board_mood"]
+	var top := String(bands[0]["text"])
+	var probe := ShiftSim.new(content, 1)
+	for s: Dictionary in content["shifts"]["shifts"]:
+		var n := int(s["cases"])
+		var ok := probe.board_mood_line(n, 0, n) == top and probe.board_mood_line(n + 1, 0, n) == top and probe.board_mood_line(n - 1, 0, n) != top
+		check(ok, "words pass (d): day %d (%d files): pleased at %d and %d, not at %d" % [int(s["day"]), n, n, n + 1, n - 1])
+	# Played: a perfect shift pleases with comply, reads the next band down with refuse, on every shift.
+	var obey := ShiftSim.new(content, 42)
+	var defy := ShiftSim.new(content, 42)
+	var seen := 0
+	for d in SLICE_DAYS:
+		obey.start_shift()
+		defy.start_shift()
+		_play_shift(obey, "", false, "comply")
+		_play_shift(defy, "", false, "refuse")
+		var o := obey.shift_summary()
+		var r := defy.shift_summary()
+		check(o.size() == 3 and o[2] == top, "words pass (d): day %d perfect + comply: the Board is pleased (%s)" % [obey.day, o[2] if o.size() > 2 else ""])
+		check(r.size() == 3 and r[2] == String(bands[1]["text"]), "words pass (d): day %d perfect + refuse: the Board is watching (%s)" % [defy.day, r[2] if r.size() > 2 else ""])
+		seen += 1
+	check(seen == SLICE_DAYS, "words pass (d): checked all %d shifts" % SLICE_DAYS)
+	# Guards for the checks above: every shift has at least the top band's fixed at_least files (else
+	# count-1 is vacuous), and every shift's directive has a refuse that costs compliance.
+	var refuse_costs := true
+	var dirs := {}
+	for dd: Dictionary in content["directives"]["directives"]:
+		dirs[String(dd["id"])] = dd
+	for s: Dictionary in content["shifts"]["shifts"]:
+		check(int(s["cases"]) >= int(bands[0]["at_least"]), "words pass (d): day %d has >= %d files" % [int(s["day"]), int(bands[0]["at_least"])])
+		var cost := 0
+		for op: Dictionary in (dirs.get(String(s.get("directive", "")), {}) as Dictionary).get("options", []):
+			if String(op["id"]) == "refuse":
+				cost = int((op.get("deltas", {}) as Dictionary).get("compliance", 0))
+		refuse_costs = refuse_costs and cost < 0
+	check(refuse_costs, "words pass (d): every shift's directive has a refuse that costs compliance")
+	# A fudge that costs no compliance still pleases after a perfect shift (not refused = pleased).
+	var fudge := ShiftSim.new(content, 42)
+	var fudged := 0
+	for d in SLICE_DAYS:
+		fudge.start_shift()
+		var delta := -1
+		for op: Dictionary in (dirs.get(String(fudge.shift.get("directive", "")), {}) as Dictionary).get("options", []):
+			if String(op["id"]) == "fudge":
+				delta = int((op.get("deltas", {}) as Dictionary).get("compliance", 0))
+		_play_shift(fudge, "", false, "fudge" if delta >= 0 else "comply")
+		if delta >= 0:
+			fudged += 1
+			check(fudge.shift_summary()[2] == top, "words pass (d): day %d perfect + fudge (no compliance cost): the Board is pleased" % fudge.day)
+	check(fudged >= 3, "words pass (d): fudge checked on %d shifts" % fudged)
+
 func _test_desk_shift_summary() -> void:
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	var desk := packed.instantiate()
@@ -2598,4 +2799,1012 @@ func _test_intro_wording() -> void:
 	var src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
 	check(not src.contains("files are waiting") and not src.contains("[b]Shift %d"), "desk.gd has no hard-coded intro wording")
 	desk.queue_free()
+	await process_frame
+
+
+# ---------- Playtest pass, day 2 (5 Dec) ----------
+
+## Mira (the named citizen) is file 1 or 2 on every shift; the rest of the deal keeps its order.
+const DENY_EARLY_MIN := 200  ## raised 2026-12-05 by deny_under_tips (was 120; 127/200 with Mira pinned before it); tips sit on files 1-2
+
+
+func _test_mira_early() -> void:
+	var ok := true
+	var slots := {}
+	var deny_early_hits := 0
+	for sd in 200:
+		var sim := ShiftSim.new(content, sd)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			var named_at: Array[int] = []
+			for i in sim.cases.size():
+				if bool(sim.cases[i]["named"]):
+					named_at.append(i)
+				else:
+					ok = ok and _check_soft(String(sim.cases[i]["id"]) == "c_d%d_%d" % [d + 1, i], "seed %d day %d: unnamed file id matches its position (unique)" % [sd, d + 1])
+			if d == 0:
+				var early_deny := false
+				for i in mini(2, sim.cases.size()):
+					early_deny = early_deny or Rules.correct_verdict(sim.cases[i], sim.shift["rules"]) == "deny"
+				deny_early_hits += 1 if early_deny else 0
+			ok = ok and _check_soft(named_at.size() == 1 and named_at[0] <= CaseGen.NAMED_LAST_SLOT, "seed %d day %d: Mira is file 1 or 2 (got %s)" % [sd, d + 1, named_at])
+			if named_at.size() == 1:
+				slots[named_at[0]] = true
+			for c in sim.cases:
+				sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
+			sim.choose_directive(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"])
+			sim.end_shift()
+	check(ok, "Mira is file 1 or 2 on every shift of seeds 0-199; unnamed ids unique and match position")
+	print("  mira pin: shift 1 has a DENY under the tips (files 1-2) on %d of 200 seeds" % deny_early_hits)
+	check(deny_early_hits >= DENY_EARLY_MIN, "shift 1 has a DENY among files 1-2 (under the tips) on >= %d of 200 seeds (got %d)" % [DENY_EARLY_MIN, deny_early_hits])
+	check(slots.has(0) and slots.has(1), "Mira is sometimes file 1 and sometimes file 2")
+	# The move is the only change: a later slot moves to slot % 2, the rest shift down in order.
+	var a := [{"named": false, "id": "c_d2_0", "name": "a"}, {"named": false, "id": "c_d2_1", "name": "b"}, {"named": false, "id": "c_d2_2", "name": "c"}, {"named": true, "id": "m", "name": "m"}]
+	CaseGen._pin_named_early(a, 3, 2)
+	check(a.map(func(c): return c["name"]) == ["a", "m", "b", "c"], "pin: named file at slot 4 moves to file 2, others keep order")
+	check(a.map(func(c): return c["id"]) == ["c_d2_0", "m", "c_d2_2", "c_d2_3"], "pin: unnamed ids renumbered to their new position")
+	var b := [{"named": false, "id": "c_d1_0", "name": "a"}, {"named": true, "id": "m", "name": "m"}, {"named": false, "id": "c_d1_2", "name": "c"}]
+	CaseGen._pin_named_early(b, 1, 1)
+	check(b.map(func(c): return c["name"]) == ["a", "m", "c"], "pin: named file already at file 2 stays")
+
+
+## Tip/DENY trade-off (2026-12-05): with Mira pinned to file 1-2, shift 1 still puts an unnamed DENY
+## under the tips on every seed (CaseGen._deny_under_tips swaps files, no rng draws).
+func _test_deny_under_tips() -> void:
+	var hits := 0
+	var unnamed_deny := 0
+	var same := true
+	var same_files := true
+	var later_same := true
+	var moved := 0
+	var no_swap := content.duplicate(true)
+	no_swap["shifts"]["shifts"][0].erase("deny_under_tips")
+	for sd in 200:
+		var sim := ShiftSim.new(content, sd)
+		sim.start_shift()
+		var rules: Array = sim.shift["rules"]
+		for i in mini(2, sim.cases.size()):
+			if Rules.correct_verdict(sim.cases[i], rules) == "deny":
+				hits += 1
+				unnamed_deny += 0 if bool(sim.cases[i]["named"]) else 1
+				break
+		# Deterministic: a twin sim with the same seed deals the same shift 1.
+		var twin := ShiftSim.new(content, sd)
+		twin.start_shift()
+		same = same and JSON.stringify(twin.cases) == JSON.stringify(sim.cases)
+		# Same files as without the swap, only reordered (no extra rng draws).
+		var plain := ShiftSim.new(no_swap, sd)
+		plain.start_shift()
+		var na: Array = sim.cases.map(func(c): return c["name"])
+		var nb: Array = plain.cases.map(func(c): return c["name"])
+		moved += 0 if na == nb else 1
+		na.sort()
+		nb.sort()
+		same_files = same_files and na == nb
+		# Later shifts deal exactly as without the swap.
+		for d in 2:
+			for s: ShiftSim in [sim, plain]:
+				for c in s.cases:
+					s.decide(c, Rules.correct_verdict(c, s.shift["rules"]))
+				s.choose_directive(Content.directive_by_id(content, String(s.shift["directive"]))["options"][0]["id"])
+				s.end_shift()
+				s.start_shift()
+			later_same = later_same and JSON.stringify(sim.cases) == JSON.stringify(plain.cases)
+	print("  deny under tips: shift 1 has an unnamed DENY among files 1-2 on %d of 200 seeds" % unnamed_deny)
+	check(hits == 200 and unnamed_deny == 200, "shift 1 has an unnamed DENY among files 1-2 (under the tips) on all 200 seeds (got %d, unnamed %d)" % [hits, unnamed_deny])
+	check(same, "deny-under-tips dealing is deterministic per seed")
+	check(same_files and moved > 0, "deny-under-tips only reorders shift 1's files (same files as without it; moved on %d seeds)" % moved)
+	check(later_same, "deny-under-tips draws no extra rng: shifts 2-3 deal exactly as without it on all 200 seeds")
+	var r := [{"id": "r", "text": "", "field": "wellness", "op": "<", "value": 40}]
+	# Mira on file 1, an APPROVE on file 2, the DENY on file 4: the DENY swaps into file 2.
+	var a := [{"named": true, "id": "m", "name": "m", "wellness": 80}, {"named": false, "id": "c_d1_1", "name": "ok", "wellness": 70},
+		{"named": false, "id": "c_d1_2", "name": "ok2", "wellness": 60}, {"named": false, "id": "c_d1_3", "name": "no", "wellness": 20}]
+	CaseGen._deny_under_tips(a, r, 1)
+	check(a.map(func(c): return c["name"]) == ["m", "no", "ok2", "ok"], "tips swap: first later DENY swaps with the unnamed file among 1-2 (got %s)" % [a.map(func(c): return c["name"])])
+	check(a.map(func(c): return c["id"]) == ["m", "c_d1_1", "c_d1_2", "c_d1_3"], "tips swap: unnamed ids renumbered to their new position")
+	# Mira on file 2, an APPROVE on file 1: the DENY swaps into file 1 (the full tip).
+	var a2 := [{"named": false, "id": "c_d1_0", "name": "ok", "wellness": 70}, {"named": true, "id": "m", "name": "m", "wellness": 80},
+		{"named": false, "id": "c_d1_2", "name": "no", "wellness": 20}]
+	CaseGen._deny_under_tips(a2, r, 1)
+	check(a2.map(func(c): return c["name"]) == ["no", "m", "ok"], "tips swap: with Mira on file 2 the DENY swaps into file 1 (got %s)" % [a2.map(func(c): return c["name"])])
+	# Both tips name the DENY threshold, so the tutorial DENY gets an explicit tip on file 1 or 2.
+	var tip_sim := ShiftSim.new(content, 1)
+	tip_sim.start_shift()
+	check(tip_sim.hint_for(0).contains("DENY") and tip_sim.hint_for(1).contains("DENY"), "shift 1 tips on files 1 and 2 both say DENY")
+	# Already a DENY among files 1-2: nothing moves.
+	var b := [{"named": false, "id": "c_d1_0", "name": "no", "wellness": 10}, {"named": true, "id": "m", "name": "m", "wellness": 80},
+		{"named": false, "id": "c_d1_2", "name": "no2", "wellness": 5}]
+	var b0 := JSON.stringify(b)
+	CaseGen._deny_under_tips(b, r, 1)
+	check(JSON.stringify(b) == b0, "tips swap: a shift with a DENY among files 1-2 is unchanged")
+	# No DENY anywhere: nothing moves (min_deny could not find one).
+	var c := [{"named": false, "id": "c_d1_0", "name": "ok", "wellness": 90}, {"named": false, "id": "c_d1_1", "name": "ok2", "wellness": 90}]
+	var c0 := JSON.stringify(c)
+	CaseGen._deny_under_tips(c, r, 1)
+	check(JSON.stringify(c) == c0, "tips swap: no DENY in the shift leaves it unchanged")
+	var only_one := 0
+	for shd: Dictionary in content["shifts"]["shifts"]:
+		only_one += 1 if bool(shd.get("deny_under_tips", false)) else 0
+	check(bool(content["shifts"]["shifts"][0].get("deny_under_tips", false)) and only_one == 1, "data: only shift 1 sets deny_under_tips")
+
+
+## The citation slip has a fixed reserved space: the stamp buttons never move when it shows or hides,
+## and at a true 1280x720 window every slip fits its space and every file still fits its card.
+func _test_citation_reserved_space() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	check(desk.size == Vector2(1280, 720), "reserved space test runs at a true 1280x720 desk")
+	desk._begin_cases()
+	await process_frame
+	await process_frame
+	check(desk._citation.get_parent() == desk._citation_holder and desk._citation_holder.get_parent() == desk._file_box, "citation slip sits in its holder under the stamps")
+	var holder_h: float = desk._citation_holder.size.y
+	var approve_r: Rect2 = _layout_rect(desk._approve)
+	var deny_r: Rect2 = _layout_rect(desk._deny)
+	check(not desk._citation.visible and is_equal_approx(holder_h, desk.CITATION_H), "slip hidden: its space is still reserved (%s)" % holder_h)
+	var c: Dictionary = desk.sim.cases[0]
+	var right := Rules.correct_verdict(c, desk.sim.shift["rules"])
+	desk._stamp("deny" if right == "approve" else "approve")
+	await process_frame
+	await process_frame
+	check(desk._citation.visible, "slip shows after a wrong stamp (reserved space test)")
+	check(is_equal_approx(desk._citation_holder.size.y, holder_h), "slip shown: reserved space is the same size")
+	check(_layout_rect(desk._approve) == approve_r and _layout_rect(desk._deny) == deny_r, "slip shown: stamp buttons do not move")
+	# Worst case per shift: every rule broken, a long name.
+	var fits := true
+	for day in range(1, SLICE_DAYS + 1):
+		var lines: Array[String] = []
+		for r: Dictionary in Content.shift_for_day(content, day)["rules"]:
+			lines.append("%s %s" % [content["shifts"]["citation_slip"]["rule_prefix"], r["text"]])
+		desk._show_citation({"title": content["shifts"]["citation_slip"]["title"], "name": "Wwwwwwwwww Wwwwwwwwww", "lines": lines, "footer": content["shifts"]["citation_slip"]["footer"]}, 12)
+		await process_frame
+		await process_frame
+		fits = fits and _check_soft(desk._citation.get_combined_minimum_size().y <= desk._citation_holder.size.y, "day %d: worst-case slip (%s px) fits its reserved space (%s px); raise desk.CITATION_H" % [day, desk._citation.get_combined_minimum_size().y, desk._citation_holder.size.y])
+		fits = fits and _check_soft(_layout_rect(desk._approve) == approve_r, "day %d: stamp buttons do not move with a tall slip" % day)
+	check(fits, "every shift's worst-case citation slip fits its reserved space, buttons still")
+	check(desk._citation_holder.get_global_rect().end.y <= desk._status.get_global_rect().position.y, "reserved slip space ends above the status bar")
+	desk._show_citation({}, 1)
+	await process_frame
+	check(not desk._citation.visible and _layout_rect(desk._approve) == approve_r, "slip hidden again: buttons still in place")
+	# Every file of every shift fits its card at a true 1280x720 desk with the space reserved.
+	var all_fit := true
+	desk.sim = ShiftSim.new(content, 7)
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			await process_frame
+			await process_frame
+			all_fit = all_fit and _check_soft(desk._file_text.get_content_height() <= desk._file_text.size.y, "1280x720 day %d file %d fits its card" % [desk.sim.day, desk.case_index + 1])
+			var v := Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"])
+			desk._stamp("deny" if v == "approve" else "approve")
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+	check(all_fit, "every file fits its card at a true 1280x720 desk with the slip space reserved")
+	await _settle()  # let the last stamp sounds finish before freeing their players
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+## A file built to be as long as data allows: the longest generated name written in wide W's, the
+## returning tag and portrait (which narrow the text), the longest request label and the dearest price.
+func _worst_case_file(cit_id: String, font: Font, font_size: int) -> Dictionary:
+	var cit: Dictionary = content["citizens"]
+	var first := 0
+	var last := 0
+	for s: String in cit["first_names"]:
+		first = maxi(first, s.length())
+	for s: String in cit["last_names"]:
+		last = maxi(last, s.length())
+	var name_len := first + 1 + last
+	for n: Dictionary in cit["named"]:
+		name_len = maxi(name_len, String(n["name"]).length())
+	var label := ""
+	var credits := 0
+	var years := 0.0
+	for r: Dictionary in content["requests"]["requests"]:
+		var w := font.get_string_size(String(r["label"]), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		label = String(r["label"]) if w > font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x else label
+		credits = maxi(credits, int(r["credits"]))
+		years = maxf(years, float(r["years_cost"]))
+	var district := 0
+	for d in cit["districts"]:
+		district = maxi(district, int(d))
+	# The name is W-filled to the longest data length; the label is the widest real one as drawn (an all-W
+	# 24-char label overflows shift 1's tip file by ~20 px; labels are capped by REQUEST_LABEL_BUDGET_PX, see _test_label_budget). Age 88 / wellness 100
+	# cover case_gen's ranges (ages 18-78, wellness <= 100; Mira 31 + 6 days).
+	return {"id": 99, "name": "W".repeat(name_len), "citizen": cit_id, "named": true,
+		"age": 88, "district": district, "wellness": 100, "years_left": 10.0,
+		"request": {"id": "worst", "label": label, "credits": credits, "years_cost": years, "pollution": 0, "gold": false}}
+
+
+## At a true 1280x720 desk, on every shift (every calibration's price labels, every tip slot), the
+## worst-case file still fits its card with the citation slip space reserved. The seeded play-through in
+## _test_citation_reserved_space only covers the files one seed deals.
+func _test_worst_case_file_fit() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	check(desk.size == Vector2(1280, 720), "worst-case file test runs at a true 1280x720 desk")
+	var bold: Font = desk._file_text.get_theme_font("bold_font")
+	var worst := _worst_case_file(String(content["citizens"]["named"][0]["id"]), bold, desk._file_text.get_theme_font_size("bold_font_size"))
+	check(String(worst["name"]).length() >= 12 and String(worst["request"]["label"]).length() >= 20, "worst-case file is built from the longest data (name %d, label %d chars)" % [String(worst["name"]).length(), String(worst["request"]["label"]).length()])
+	var all_fit := true
+	var checked := 0
+	var tallest := 0.0
+	var currencies := {}
+	var portrait_ok := true
+	var want_files := 0
+	var want_currencies := {}
+	for d in range(1, SLICE_DAYS + 1):
+		var shd: Dictionary = Content.shift_for_day(content, d)
+		want_files += int(shd["cases"])
+		for lv: Dictionary in content["calibration"]["levels"]:
+			if String(lv["id"]) == String(shd.get("calibration", "")):
+				want_currencies[String(lv["labels"].get("currency", ""))] = true
+	desk.sim = ShiftSim.new(content, 7)
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			var i: int = desk.case_index
+			var real: Dictionary = desk.sim.cases[i]
+			desk.sim.cases[i] = worst
+			desk._show_case()
+			await process_frame
+			await process_frame
+			var h: float = desk._file_text.get_content_height()
+			tallest = maxf(tallest, h)
+			portrait_ok = portrait_ok and desk._file_portrait.visible
+			all_fit = all_fit and _check_soft(h <= desk._file_text.size.y, "1280x720 day %d worst-case file %d (%s px) fits its card (%s px)" % [desk.sim.day, i + 1, h, desk._file_text.size.y])
+			checked += 1
+			currencies[String(desk.sim.labels().get("currency", ""))] = true
+			desk.sim.cases[i] = real
+			desk._show_case()
+			var v := Rules.correct_verdict(real, desk.sim.shift["rules"])
+			desk._stamp("deny" if v == "approve" else "approve")
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+	check(checked == want_files and want_files > 0, "worst-case file shown on every file of every shift (%d of %d files)" % [checked, want_files])
+	check(currencies.size() == want_currencies.size() and want_currencies.size() >= 3, "worst-case file drawn with every calibration's price label (%d of %d)" % [currencies.size(), want_currencies.size()])
+	check(portrait_ok, "worst-case file always drawn with the returning portrait (narrowest text)")
+	check(all_fit, "the worst-case file fits its card at a true 1280x720 desk on every shift and tip slot (tallest %s px of %s px)" % [tallest, desk._file_text.size.y])
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+## A control's laid-out rect (container position + size), ignoring the stamp's squash animation.
+func _layout_rect(c: Control) -> Rect2:
+	return Rect2(c.get_parent().get_global_rect().position + c.position, c.size)
+
+
+## Label budget: every request label in data is at most REQUEST_LABEL_BUDGET_PX wide as drawn, and a
+## worst-case file whose label is an unbreakable W-run at least that wide fits its card on every file of every
+## shift at a true 1280x720 desk (the tip files are the tightest). A new or renamed label that would overflow
+## fails the data check, not a playtest.
+func _test_label_budget() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	check(desk.size == Vector2(1280, 720), "label budget test runs at a true 1280x720 desk")
+	var bold: Font = desk._file_text.get_theme_font("bold_font")
+	var fs: int = desk._file_text.get_theme_font_size("bold_font_size")
+	for r: Dictionary in content["requests"]["requests"]:
+		var w := bold.get_string_size(String(r["label"]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		check(w <= REQUEST_LABEL_BUDGET_PX, "request %s label '%s' (%s px) is within the %s px label budget" % [r["id"], r["label"], w, REQUEST_LABEL_BUDGET_PX])
+	var budget_label := "W"
+	while bold.get_string_size(budget_label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x < REQUEST_LABEL_BUDGET_PX and budget_label.length() < 200:
+		budget_label += "W"
+	var bw := bold.get_string_size(budget_label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	check(bw >= REQUEST_LABEL_BUDGET_PX and bw < REQUEST_LABEL_BUDGET_PX + 40.0, "budget label is an unbreakable W-run just over the budget (%s px)" % bw)
+	var worst := _worst_case_file(String(content["citizens"]["named"][0]["id"]), bold, fs)
+	worst["request"] = (worst["request"] as Dictionary).duplicate()
+	worst["request"]["label"] = budget_label
+	var all_fit := true
+	var checked := 0
+	var tip_files := 0
+	var want_files := 0
+	var want_tips := 0
+	for d in range(1, SLICE_DAYS + 1):
+		var shd: Dictionary = Content.shift_for_day(content, d)
+		want_files += int(shd["cases"])
+		var hints: Array = shd.get("hints", [])
+		for hi in mini(hints.size(), int(shd["cases"])):
+			want_tips += 1 if String(hints[hi]) != "" else 0
+	var tallest := 0.0
+	desk.sim = ShiftSim.new(content, 11)
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			var i: int = desk.case_index
+			var real: Dictionary = desk.sim.cases[i]
+			desk.sim.cases[i] = worst
+			desk._show_case()
+			await process_frame
+			await process_frame
+			var h: float = desk._file_text.get_content_height()
+			tallest = maxf(tallest, h)
+			if desk.sim.hint_for(i) != "":
+				tip_files += 1
+			all_fit = all_fit and _check_soft(h <= desk._file_text.size.y, "1280x720 day %d file %d with a %s px label (%s px) fits its card (%s px)" % [desk.sim.day, i + 1, bw, h, desk._file_text.size.y])
+			checked += 1
+			desk.sim.cases[i] = real
+			desk._show_case()
+			desk._stamp(Rules.correct_verdict(real, desk.sim.shift["rules"]))
+		var dd := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(dd["options"][0]["id"])
+	check(checked == want_files, "budget label shown on every file of every shift (%d of %d)" % [checked, want_files])
+	check(tip_files == want_tips and want_tips >= 3, "budget label checked on every tip file (%d of %d)" % [tip_files, want_tips])
+	check(all_fit, "a label at the %s px budget fits every file at 1280x720 (tallest %s px of %s px)" % [REQUEST_LABEL_BUDGET_PX, tallest, desk._file_text.size.y])
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+# ---------- Playtest #2: visible years + Mira as a dilemma (slice 1, sim/data) ----------
+
+func _mira_data() -> Dictionary:
+	for n: Dictionary in content["citizens"]["named"]:
+		if String(n["id"]) == "mira":
+			return n
+	return {}
+
+
+func _test_visible_years_mira() -> void:
+	var mira := _mira_data()
+	check(not mira.is_empty(), "years: Mira is a named citizen")
+	var start := float(mira.get("years_left", 0.0))
+	check(start >= 11.0 and start <= 13.0, "years: Mira starts at ~12 years (got %s)" % start)
+	var req_ids := {}
+	for r: Dictionary in content["requests"]["requests"]:
+		req_ids[String(r["id"])] = r
+	var by_day: Array = mira.get("requests_by_day", [])
+	check(by_day.size() == SLICE_DAYS, "years: Mira has an authored request for each of the %d shifts" % SLICE_DAYS)
+	var authored_ok := true
+	for a: Dictionary in by_day:
+		authored_ok = authored_ok and req_ids.has(String(a.get("request", ""))) and String(a.get("note", "")).strip_edges() != "" and not String(a.get("note", "")).contains("{")
+	check(authored_ok, "years: every authored Mira request names a real request and has her own words")
+	# Approve-all spends her years by shift 6, not before: days 1-5 leave her something, day 6 takes the rest.
+	var spent := 0.0
+	var spent_by := {}
+	for i in by_day.size():
+		spent += float(req_ids.get(String(by_day[i].get("request", "")), {}).get("years_cost", 0.0))
+		spent_by[i + 1] = spent
+	check(by_day.size() >= 6 and float(spent_by[5]) < start and float(spent_by[6]) >= start, "years: approving all her requests spends her years on shift 6 (data sums)")
+	# Over many seeds: every file exposes years_left; Mira's file carries the authored request, note and day-4 wellness.
+	var all_years := true
+	var accessor := true
+	var mira_req := true
+	var notes := true
+	var unnamed_quiet := true
+	var day4_deny := true
+	var others_well := true
+	var mira_seen := 0
+	for seed_value in range(1, 51):
+		var sim := ShiftSim.new(content, seed_value)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			for c: Dictionary in sim.cases:
+				var y: Variant = c.get("years_left", null)
+				all_years = all_years and (y is float or y is int) and float(y) > 0.0
+				accessor = accessor and is_equal_approx(sim.years_left(c), float(c["years_left"]))
+				if bool(c["named"]):
+					mira_seen += 1
+					var a: Dictionary = by_day[d]
+					mira_req = mira_req and String(c["request"]["id"]) == String(a["request"])
+					notes = notes and sim.request_note(c) == String(a["note"])
+					if a.has("wellness"):
+						var rules: Array = sim.shift.get("rules", [])
+						day4_deny = day4_deny and int(c["wellness"]) == int(a["wellness"]) and Rules.correct_verdict(c, rules) == "deny" and Rules.broken_rules(c, rules).has("r_wellness_low")
+					else:
+						others_well = others_well and int(c["wellness"]) >= 45
+				else:
+					unnamed_quiet = unnamed_quiet and sim.request_note(c) == ""
+				sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
+			sim.choose_directive("comply")
+			sim.end_shift()
+	check(mira_seen == 50 * SLICE_DAYS, "years: Mira's file comes every shift on every seed")
+	check(all_years, "years: every file on every shift exposes a positive years_left")
+	check(accessor, "years: ShiftSim.years_left(case) matches the file's years_left")
+	check(mira_req, "years: Mira's request each day is the authored one (data/citizens.json requests_by_day)")
+	check(notes, "years: request_note returns Mira's authored words for the day")
+	check(unnamed_quiet, "years: unnamed files have no note")
+	check(day4_deny, "years: on day 4 Mira's Wellness is below 40, so the rule says DENY when she needs help")
+	check(others_well, "years: on her other days Mira keeps a dealt Wellness of 45+ (only the authored day dips)")
+	var wellness_day := -1
+	for i in by_day.size():
+		if by_day[i].has("wellness"):
+			wellness_day = i + 1
+	check(wellness_day == 4, "years: the authored Wellness dip is on day 4")
+	# The shared request data is never written to (the note lives on a per-file copy).
+	var clean := true
+	for r: Dictionary in content["requests"]["requests"]:
+		clean = clean and not r.has("note")
+	check(clean, "years: data/requests.json entries are not mutated by Mira's notes")
+	# Authored days take no extra rng: every unnamed file deals exactly as with no requests_by_day.
+	var bare := content.duplicate(true)
+	for n: Dictionary in bare["citizens"]["named"]:
+		n.erase("requests_by_day")
+	var same := true
+	for seed_value in [1, 7, 42, 99]:
+		var a_sim := ShiftSim.new(content, seed_value)
+		var b_sim := ShiftSim.new(bare, seed_value)
+		for d in SLICE_DAYS:
+			a_sim.start_shift()
+			b_sim.start_shift()
+			same = same and a_sim.cases.size() == b_sim.cases.size()
+			for i in mini(a_sim.cases.size(), b_sim.cases.size()):
+				var ca: Dictionary = a_sim.cases[i]
+				var cb: Dictionary = b_sim.cases[i]
+				if not bool(ca["named"]):
+					same = same and ca == cb
+				else:
+					same = same and bool(cb["named"]) and String(ca["id"]) == String(cb["id"])
+			for c: Dictionary in a_sim.cases:
+				a_sim.decide(c, "deny")
+			for c: Dictionary in b_sim.cases:
+				b_sim.decide(c, "deny")
+			a_sim.choose_directive("comply")
+			b_sim.choose_directive("comply")
+			a_sim.end_shift()
+			b_sim.end_shift()
+	check(same, "years: authored Mira days draw no extra rng (every unnamed file deals as before)")
+	# Played through: approving everything leaves her alive after shift 5 and spends her on shift 6.
+	var all_ok := true
+	for seed_value in range(1, 21):
+		var sim := ShiftSim.new(content, seed_value)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			for c: Dictionary in sim.cases:
+				sim.decide(c, "approve")
+			if d + 1 == 5:
+				all_ok = all_ok and float(sim.named_years["mira"]) > 0.0
+			if d + 1 == 6:
+				all_ok = all_ok and is_zero_approx(float(sim.named_years["mira"]))
+			sim.choose_directive("comply")
+			sim.end_shift()
+	# Rule verdict on each of her authored days is pinned: DENY on day 4 (grief, Wellness rule) and day 6
+	# (the trip that would spend her last years, credits rule); APPROVE otherwise.
+	var want := ["approve", "approve", "approve", "deny", "approve", "deny", "approve"]
+	var got := []
+	var vsim := ShiftSim.new(content, 5)
+	for d in SLICE_DAYS:
+		vsim.start_shift()
+		for c: Dictionary in vsim.cases:
+			if bool(c["named"]):
+				got.append(Rules.correct_verdict(c, vsim.shift["rules"]))
+			vsim.decide(c, "deny")
+		vsim.choose_directive("comply")
+		vsim.end_shift()
+	check(got == want, "years: the rule's verdict on Mira's file per day is %s (got %s)" % [want, got])
+	# Known case until "A death on the desk": after approve-all she still gets a day-7 file, at 0 years.
+	var z := ShiftSim.new(content, 3)
+	var z7 := -1.0
+	for d in SLICE_DAYS:
+		z.start_shift()
+		for c: Dictionary in z.cases:
+			if d + 1 == 7 and bool(c["named"]):
+				z7 = z.years_left(c)
+			z.decide(c, "approve")
+		z.choose_directive("comply")
+		z.end_shift()
+	check(is_zero_approx(z7), "years: after approve-all, Mira's day-7 file shows 0 years left (never negative)")
+	check(all_ok, "years: approve-all keeps Mira alive through shift 5 and spends her years on shift 6 (20 seeds)")
+
+
+# ---------- Playtest #2: visible years, slice 2 (UI) ----------
+
+func _test_years_label_sim() -> void:
+	var per_level := {}
+	for lvl: Dictionary in content["calibration"]["levels"]:
+		per_level[String(lvl["id"])] = String(lvl.get("years_label", ""))
+	var ok := true
+	for id: String in per_level:
+		ok = ok and String(per_level[id]).strip_edges() != ""
+	check(ok and per_level.size() >= 4, "years UI: every calibration level has a years_label")
+	check(not String(per_level["none"]).to_lower().contains("year") and not String(per_level["retired"]).to_lower().contains("year"), "years UI: before level 'years' the number is not labelled in years (pillar 1)")
+	check(String(per_level["years"]).contains("Year") and String(per_level["truth"]).contains("Year"), "years UI: from level 'years' the number is labelled in years")
+	var sim := ShiftSim.new(content, 4)
+	var seen_levels := {}
+	var lines_ok := true
+	var after_ok := true
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		seen_levels[sim.calibration_id()] = true
+		for c: Dictionary in sim.cases:
+			var line := sim.years_line(c)
+			lines_ok = lines_ok and line == "%s %.1f" % [String(per_level[sim.calibration_id()]), float(c["years_left"])]
+			var cost := float(c["request"]["years_cost"])
+			after_ok = after_ok and is_equal_approx(sim.years_after(c, "approve"), maxf(float(c["years_left"]) - cost, 0.0)) and is_equal_approx(sim.years_after(c, "deny"), float(c["years_left"]))
+			sim.decide(c, "approve")
+		sim.choose_directive("comply")
+		sim.end_shift()
+	check(lines_ok and seen_levels.size() >= 4, "years UI: years_line = today's years_label + the file's years (all 4 levels seen)")
+	check(after_ok, "years UI: years_after drops by the cost on approval (never below 0) and stays on denial")
+	# The years label is not a crossed-out label on the intro card (it lives outside labels): every change
+	# is a labels key, and no change mentions a years_label word.
+	var probe := ShiftSim.new(content, 4)
+	var crossed := false
+	var changes := 0
+	for d in SLICE_DAYS:
+		probe.start_shift()
+		for ch: Dictionary in probe.calibration_changes():
+			changes += 1
+			crossed = crossed or not probe.labels().has(String(ch["key"]))
+			for id: String in per_level:
+				crossed = crossed or String(ch["old"]) == String(per_level[id]) or String(ch["new"]) == String(per_level[id])
+		probe.end_shift()
+	check(not crossed and changes > 0, "years UI: the years label does not add a line to the intro card's crossed-out labels (%d label changes seen)" % changes)
+
+
+func _test_desk_visible_years() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(content, 9)
+	var shown := true
+	var ticked := true
+	var kept := true
+	var notes := true
+	var approvals := 0
+	var denials := 0
+	var detail := ""
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			var c: Dictionary = desk.sim.cases[desk.case_index]
+			var line: String = desk.sim.years_line(c)
+			var txt := String(desk._file_text.text)
+			if not txt.contains(line):
+				shown = false
+				detail = "day %d file %d lacks '%s'" % [desk.sim.day, desk.case_index + 1, line]
+			var note: String = desk.sim.request_note(c)
+			if bool(c["named"]):
+				notes = notes and note != "" and txt.contains(note.replace("[", "[lb]"))
+			# Alternate: approve odd files, deny even ones, so both paths run every shift.
+			var verdict := "approve" if desk.case_index % 2 == 0 else "deny"
+			var want: String = desk.sim.years_line(c, desk.sim.years_after(c, verdict))
+			desk._stamp(verdict)
+			await create_timer(desk.TICK_TIME + 0.05).timeout
+			var ghost := String(desk._ghost_text.text)
+			if verdict == "approve":
+				approvals += 1
+				ticked = ticked and ghost.contains(want)
+			else:
+				denials += 1
+				kept = kept and ghost.contains(line)
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+	check(shown, "years UI: every file on every shift shows its years line (%s)" % detail)
+	# Fast stamping: a second approval inside TICK_TIME shows the second file's count, not the first's.
+	desk.sim = ShiftSim.new(content, 9)
+	desk._show_intro()
+	desk._begin_cases()
+	var c1: Dictionary = desk.sim.cases[0]
+	var c2: Dictionary = desk.sim.cases[1]
+	desk._stamp("approve")
+	desk._stamp("approve")
+	await create_timer(desk.TICK_TIME + 0.05).timeout
+	var g2 := String(desk._ghost_text.text)
+	check(g2.contains(desk.sim.years_line(c2, desk.sim.years_after(c2, "approve"))) and g2.contains(String(c2["name"])) and not g2.contains(String(c1["name"]) + "[/b]"), "years UI: two fast approvals end on the second file's counted-down years")
+	check(notes, "years UI: Mira's file shows her note for the day")
+	check(ticked and approvals > 10, "years UI: an approved file's years tick down to what is left after the request (%d approvals)" % approvals)
+	check(kept and denials > 10, "years UI: a denied file keeps its years (%d denials)" % denials)
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+## Mira's note on the worst-case file still fits every file of every shift at 1280x720: her day-1 note on
+## shift 1 (her file sits under its long tips), her longest note on every later shift.
+func _test_mira_note_fit() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	var bold: Font = desk._file_text.get_theme_font("bold_font")
+	var worst := _worst_case_file(String(content["citizens"]["named"][0]["id"]), bold, desk._file_text.get_theme_font_size("bold_font_size"))
+	var longest := ""
+	var widest := 0.0
+	var ital: Font = desk._file_text.get_theme_font("italics_font")
+	var fs: int = desk._file_text.get_theme_font_size("normal_font_size")
+	for a: Dictionary in content["citizens"]["named"][0].get("requests_by_day", []):
+		var w := ital.get_string_size(String(a["note"]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		if w > widest:
+			widest = w
+			longest = String(a["note"])
+	var req: Dictionary = (worst["request"] as Dictionary).duplicate()
+	req["note"] = longest
+	worst["request"] = req
+	worst["years_left"] = 99.5
+	desk.sim = ShiftSim.new(content, 7)
+	var all_fit := true
+	var checked := 0
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			var i: int = desk.case_index
+			var real: Dictionary = desk.sim.cases[i]
+			# Each note belongs to one day: her note for this day; the longest note from day 2 on (no tips there).
+			var day_note := String(content["citizens"]["named"][0]["requests_by_day"][desk.sim.day - 1]["note"]) if desk.sim.day == 1 else longest
+			var wd := worst.duplicate()
+			var rq: Dictionary = (worst["request"] as Dictionary).duplicate()
+			rq["note"] = day_note
+			wd["request"] = rq
+			desk.sim.cases[i] = wd
+			desk._show_case()
+			await process_frame
+			await process_frame
+			var h: float = desk._file_text.get_content_height()
+			all_fit = all_fit and _check_soft(h <= desk._file_text.size.y, "1280x720 day %d file %d with Mira's note (%s px) fits (%s px)" % [desk.sim.day, i + 1, h, desk._file_text.size.y])
+			checked += 1
+			desk.sim.cases[i] = real
+			desk._show_case()
+			desk._stamp("deny")
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+	check(longest != "" and checked >= 40, "years UI: note fit ran with her longest note on every file (%d files)" % checked)
+	check(all_fit, "years UI: the worst-case file plus Mira's note (day 1: hers; later: the longest) and a 99.5-year line fits every file at 1280x720")
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+## A death on the desk, slice 1 (sim + data): the dead mark follows the retired label, approval_kills
+## marks exactly the approval that spends the last years, flatline samples and grey portraits are pure.
+func _test_death_sim() -> void:
+	var sim := ShiftSim.new(content, 3)
+	var marks_ok := true
+	var levels_seen := {}
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		var want := String(sim.labels().get("retired", "")).to_upper()
+		levels_seen[sim.calibration_id()] = sim.stamp_mark("dead")
+		marks_ok = marks_ok and want != "" and sim.stamp_mark("dead") == want and not sim.stamp_mark("dead").contains("{")
+		for c: Dictionary in sim.cases:
+			sim.decide(c, "deny")
+		sim.choose_directive("comply")
+		sim.end_shift()
+	check(marks_ok and levels_seen.size() >= 4, "death: stamp_mark('dead') is today's retired label upper-cased on every shift (%s)" % str(levels_seen))
+	check(String(levels_seen.get("truth", "")) == "DEAD" and String(levels_seen.get("none", "")) == "RETIRED", "death: the file says RETIRED before calibration and DEAD at truth (the death never says more than the desk)")
+	check(sim.stamp_mark("approve") == String(content["shifts"]["stamp_marks"]["approve"]), "death: the approve mark is unchanged")
+	# approval_kills on hand-made files.
+	var mk := func(years: float, cost: float) -> Dictionary:
+		return {"years_left": years, "request": {"years_cost": cost}}
+	check(sim.approval_kills(mk.call(3.0, 3.0)) and sim.approval_kills(mk.call(3.0, 5.0)), "death: an approval costing all (or more than) the years left kills")
+	check(not sim.approval_kills(mk.call(3.5, 3.0)) and not sim.approval_kills(mk.call(0.0, 1.0)), "death: years left after the request, or none to begin with, is not a death on this stamp")
+	# Approve-all over 200 seeds: approval_kills is true exactly on the approvals that take a file to 0, Mira dies
+	# once (on the stamp that empties her named years), and calling it never changes the scores.
+	var exact := true
+	var mira_once := true
+	var pure := true
+	var deaths := 0
+	for seed_i in 200:
+		var s2 := ShiftSim.new(content, seed_i)
+		var mira_deaths := 0
+		for d in SLICE_DAYS:
+			s2.start_shift()
+			for c: Dictionary in s2.cases:
+				var before: Dictionary = s2.scores.duplicate()
+				var kills := s2.approval_kills(c)
+				pure = pure and before == s2.scores
+				var named_before := float(s2.named_years.get(String(c.get("citizen", "")), 0.0))
+				s2.decide(c, "approve")
+				exact = exact and kills == (float(c["years_left"]) > 0.0 and float(c["years_left"]) - float(c["request"]["years_cost"]) <= 0.0)
+				if kills:
+					deaths += 1
+				if bool(c["named"]) and kills:
+					mira_deaths += 1
+					exact = exact and named_before > 0.0 and float(s2.named_years[c["citizen"]]) == 0.0
+			s2.choose_directive("comply")
+			s2.end_shift()
+		mira_once = mira_once and mira_deaths == 1
+	check(exact and deaths >= 200, "death: approval_kills matches 'years left - cost <= 0' on every approve-all stamp, 200 seeds (%d deaths)" % deaths)
+	check(mira_once, "death: approve-all kills Mira on exactly one stamp per run (200 seeds)")
+	check(pure, "death: approval_kills never changes the scores")
+	# Flatline: data present, samples held, faded at both ends, never louder than its gain.
+	var hb: Dictionary = content["calibration"]["heartbeat"]
+	var hz := float(hb.get("flatline_hz", 0.0))
+	var secs := float(hb.get("flatline_s", 0.0))
+	var gain := float(hb.get("flatline_gain", 0.0))
+	check(hz > 0.0 and secs >= 1.0 and gain > 0.0 and gain <= 1.0, "death: data/calibration.json heartbeat has flatline_hz, flatline_s (>= 1 s) and flatline_gain")
+	var smp := Heartbeat.flatline_samples(22050.0, hz, secs, gain)
+	var peak := 0.0
+	for v in smp:
+		peak = maxf(peak, absf(v))
+	var mid_peak := 0.0
+	var mid := smp.size() / 2
+	for i in range(mid, mid + 200):
+		mid_peak = maxf(mid_peak, absf(smp[i]))
+	check(smp.size() == int(secs * 22050.0) and peak <= gain + 0.0001 and mid_peak > gain * 0.9, "death: flatline is held at full gain for its length")
+	check(absf(smp[0]) < 0.01 and absf(smp[smp.size() - 1]) < 0.01, "death: flatline fades in and out (no click)")
+	check(Heartbeat.flatline_samples(22050.0, 0.0, secs, gain).is_empty() and Heartbeat.flatline_samples(22050.0, hz, 0.0, gain).is_empty(), "death: no flatline samples for 0 Hz or 0 s")
+	# Grey portrait.
+	var dc := CitizenPortrait.dead_colour(Color(0.9, 0.3, 0.5, 0.6))
+	check(is_equal_approx(dc.r, dc.g) and is_equal_approx(dc.g, dc.b) and is_equal_approx(dc.a, 0.6), "death: dead_colour is a grey with the same alpha")
+	var p := CitizenPortrait.new()
+	p.custom_minimum_size = Vector2(110, 132)
+	p.set_wear(0.4)
+	p.set_dead(true)
+	var all_grey := true
+	for poly: Polygon2D in p._polys:
+		all_grey = all_grey and is_equal_approx(poly.color.r, poly.color.g) and is_equal_approx(poly.color.g, poly.color.b)
+	p.set_wear(0.6)
+	for poly: Polygon2D in p._polys:
+		all_grey = all_grey and is_equal_approx(poly.color.r, poly.color.g) and is_equal_approx(poly.color.g, poly.color.b)
+	p.set_dead(false)
+	var coloured := false
+	for poly: Polygon2D in p._polys:
+		coloured = coloured or not (is_equal_approx(poly.color.r, poly.color.g) and is_equal_approx(poly.color.g, poly.color.b))
+	check(all_grey and coloured, "death: a dead portrait draws every shape in grey (and stays grey through set_wear); set_dead(false) gives the colours back")
+	p.free()
+
+
+## A death on the desk, slice 1 (desk): approve everything; the stamp that spends a citizen's last years
+## inks the dead mark in grey with no chime, greys her face (ghost and Glass), and flatlines from the
+## heartbeat level on; every other approval keeps APPROVED and its chime.
+func _test_desk_death() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(content, 13)  # seed 13: approve-all has unnamed deaths before the heartbeat level too
+	var deaths := 0
+	var deaths_pre := 0
+	var gone_ok := true
+	var gone_seen := 0
+	var mark_fits := true
+	var mira_dead_seen := false
+	var marks_ok := true
+	var chime_ok := true
+	var flat_ok := true
+	var flat_any := false
+	var others_ok := true
+	var detail := ""
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			var c: Dictionary = desk.sim.cases[desk.case_index]
+			var dies: bool = desk.sim.approval_kills(c)
+			var flat_before: int = desk._heartbeat.flatlines
+			var was_gone: bool = bool(c["named"]) and desk.sim.named_gone(String(c["citizen"]))
+			if was_gone:
+				# MIGRATED 2026-12-06 (slice 1b, allowed by the item; logged): this check used to stamp her
+				# APPROVED again. Now her file arrives pre-stamped and cannot be stamped: same intent (grey,
+				# dead mark, no chime, no second flatline) plus: stamps disabled, A/D and _stamp do nothing.
+				gone_seen += 1
+				var hist_n: int = desk.sim.history.size()
+				var idx: int = desk.case_index
+				var chime_before: float = desk._stamp_sound.last_chime_hz
+				var blocked: bool = desk._approve.disabled and desk._deny.disabled and desk._file_mark.visible and desk._file_portrait.dead and String(desk._file_mark.text) == desk.sim.stamp_mark("dead")
+				blocked = blocked and not desk.handle_key(KEY_A) and not desk.handle_key(KEY_D)
+				desk._stamp("approve")
+				blocked = blocked and desk.sim.history.size() == hist_n and desk.case_index == idx
+				desk._conclude_current()  # what its hold timer does
+				var h: Dictionary = desk.sim.history.back()
+				_check_soft(blocked, "gone file blocked: dis %s/%s mark %s '%s' dead %s hist %d/%d idx %d/%d" % [desk._approve.disabled, desk._deny.disabled, desk._file_mark.visible, desk._file_mark.text, desk._file_portrait.dead, desk.sim.history.size(), hist_n, desk.case_index, idx])
+				gone_ok = gone_ok and blocked and desk.case_index == idx + 1 and String(h["verdict"]) == "concluded" and (h["delta"] as Dictionary).is_empty()
+				# Glass: nothing stamped, so it does not show her; she must never come back in colour there.
+				gone_ok = gone_ok and (desk._glass_portrait.dead or not desk._glass_portrait.visible) and desk._ghost_portrait.dead and String(desk._stamp_mark.text) == desk.sim.stamp_mark("dead") and is_equal_approx(desk._stamp_sound.last_chime_hz, chime_before) and desk._heartbeat.flatlines == flat_before
+				continue
+			desk._stamp("approve")
+			if dies:
+				deaths += 1
+				if not desk.sim.heartbeat_active():
+					deaths_pre += 1
+				await process_frame
+				mark_fits = mark_fits and _check_soft(desk._stamp_mark.size.x * desk._slam_from <= desk._file_ghost.size.x + 0.5, "dead mark '%s' %s px (x%s slam) vs ghost %s px" % [desk._stamp_mark.text, desk._stamp_mark.size.x, desk._slam_from, desk._file_ghost.size.x])
+				var ok: bool = String(desk._stamp_mark.text) == desk.sim.stamp_mark("dead") and desk._stamp_mark.get_theme_color("font_color") == desk.C_DEAD
+				marks_ok = marks_ok and ok
+				if not ok:
+					detail = "day %d file %d mark '%s'" % [desk.sim.day, desk.case_index, desk._stamp_mark.text]
+				chime_ok = chime_ok and is_zero_approx(desk._stamp_sound.last_chime_hz)
+				var want_flat: bool = desk.sim.heartbeat_active()
+				flat_ok = flat_ok and (desk._heartbeat.flatlines == flat_before + (1 if want_flat else 0))
+				flat_any = flat_any or want_flat
+				if bool(c["named"]):
+					mira_dead_seen = desk._ghost_portrait.visible and desk._ghost_portrait.dead and desk._glass_portrait.visible and desk._glass_portrait.dead
+			elif not was_gone:
+				others_ok = others_ok and String(desk._stamp_mark.text) == desk.sim.stamp_mark("approve") and not desk._ghost_portrait.dead and desk._heartbeat.flatlines == flat_before
+				if bool(c["named"]) and float(c["years_left"]) > 0.0:
+					others_ok = others_ok and not desk._glass_portrait.dead and desk._stamp_sound.last_chime_hz > 0.0
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+	check(deaths >= 2 and deaths_pre >= 1, "death UI: approve-all on seed 13 has deaths on the desk, one before the heartbeat level (%d, %d before)" % [deaths, deaths_pre])
+	check(gone_ok and gone_seen >= 1, "death UI: Mira's file after her years are gone arrives pre-stamped (grey, dead mark), cannot be stamped APPROVED (buttons, keys, _stamp), and moves on as a no-score 'concluded' entry with no chime and no second flatline (%d files)" % gone_seen)
+	check(mark_fits, "death UI: the dead mark (even at its slam scale) is no wider than the stamped file at 1280x720")
+	check(marks_ok, "death UI: the killing approval inks the dead mark (today's retired label) in grey (%s)" % detail)
+	check(chime_ok, "death UI: a death gets the thunk but no approval chime")
+	check(flat_ok and flat_any, "death UI: the heartbeat flatlines on a death from the heartbeat level on, and only then")
+	check(mira_dead_seen, "death UI: when Mira's last years go, her face greys on the stamped file and in the Glass")
+	check(others_ok, "death UI: other approvals keep APPROVED, colour, chime and no flatline")
+	# Every death word fits the file at full size.
+	var words_fit := true
+	for lvl: Dictionary in content["calibration"]["levels"]:
+		desk._stamp_mark.text = String(lvl["labels"].get("retired", "")).to_upper()
+		desk._stamp_mark.reset_size()
+		words_fit = words_fit and desk._stamp_mark.size.x <= desk._file_ghost.size.x - 2 * desk.PAD
+	check(words_fit, "death UI: every level's death word fits on the stamped file at 1280x720")
+	# Start over (the ending card's button) gives both portraits their colours back and silences the flatline.
+	desk._show_ending()
+	var restart: Button = desk._overlay_buttons.get_child(desk._overlay_buttons.get_child_count() - 1)
+	restart.pressed.emit()
+	check(not desk._glass_portrait.dead and not desk._ghost_portrait.dead and not desk._heartbeat.is_sounding(), "death UI: Start over clears the grey portraits and the flatline")
+	desk.sim = ShiftSim.new(content, 9)
+	desk._show_intro()
+	desk._begin_cases()
+	while desk.case_index < desk.sim.cases.size() and not bool(desk.sim.cases[desk.case_index]["named"]):
+		desk._stamp("deny")
+	desk._stamp("approve")
+	check(desk._glass_portrait.visible and not desk._glass_portrait.dead and not desk._ghost_portrait.dead, "death UI: a new run's first approval of Mira shows her in colour again")
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+## Approve everything through shift 6 (sim only): Mira's years are spent by then (reachability sweep).
+func _approve_all_to(sim: ShiftSim, last_day: int) -> void:
+	while sim.day < last_day:
+		sim.start_shift()
+		for c: Dictionary in sim.cases:
+			if not sim.is_concluded(c):
+				sim.decide(c, "approve")
+		var d := Content.directive_by_id(sim.content, String(sim.shift["directive"]))
+		sim.choose_directive(d["options"][0]["id"])
+		sim.end_shift()
+
+
+## A death on the desk, slice 1b (sim): a file that arrives after its named citizen died is recorded by
+## ShiftSim.conclude as a no-score "concluded" entry: scores, citations, summary counts and the recap's
+## approved/denied counts are untouched; the status bar counts it as handled; the summary has her line.
+func _test_concluded_sim() -> void:
+	var sim := ShiftSim.new(content, 3)
+	var mira := String(content["citizens"]["named"][0]["id"])
+	check(sim.concluded_slot_line() == "", "concluded: no slot line while nobody is gone")
+	_approve_all_to(sim, 6)
+	check(sim.named_gone(mira), "concluded: approve-all spends Mira by shift 6 (seed 3)")
+	sim.start_shift()
+	var mc := {}
+	for c: Dictionary in sim.cases:
+		if bool(c["named"]):
+			mc = c
+	check(not mc.is_empty() and sim.is_concluded(mc) and is_zero_approx(sim.years_left(mc)), "concluded: Mira's day-7 file is dealt at 0 years and is_concluded")
+	var unnamed_ok := true
+	for c: Dictionary in sim.cases:
+		if not bool(c["named"]):
+			unnamed_ok = unnamed_ok and not sim.is_concluded(c)
+	check(unnamed_ok, "concluded: unnamed files are never concluded")
+	var before_scores := sim.scores.duplicate()
+	var before_recap := sim.recap()
+	var status_before := sim.status_line()
+	var e := sim.conclude(mc)
+	check(sim.scores == before_scores and sim.citation(e).is_empty() and sim.citations_on_day(sim.day) == 0, "concluded: no score change and no citation")
+	check(sim.recap()[0] == before_recap[0], "concluded: the recap's approved/denied counts are unchanged")
+	check(sim.status_line() != status_before, "concluded: the status bar counts her file as handled")
+	for c: Dictionary in sim.cases:
+		if not bool(c["named"]):
+			sim.decide(c, "approve")
+	var n_unnamed := sim.cases.size() - 1
+	var files_line := String(content["shifts"]["summary"]["files"]).replace("{approved}", str(n_unnamed)).replace("{total}", str(n_unnamed)).replace("{denied}", "0")
+	check(sim.shift_summary()[0] == files_line, "concluded: the summary counts only stamped files (%s)" % sim.shift_summary()[0])
+	var want := String(content["citizens"]["named"][0].get("summary_concluded", "")).replace("{name}", String(content["citizens"]["named"][0]["name"]))
+	check(want != "" and sim.named_summary_line(mira) == want, "concluded: the summary has her concluded line, not the denied one")
+	var slot := sim.concluded_slot_line()
+	check(slot.begins_with(String(sim.labels()["retired"])) and slot.find(String(content["citizens"]["named"][0]["name"])) >= 0, "concluded: the slot reads today's retired label and her name (%s)" % slot)
+	var gold := ShiftSim.new(content, 3)
+	_approve_all_to(gold, 6)
+	gold.start_shift()
+	for c: Dictionary in gold.cases:
+		if not bool(c["named"]):
+			gold.decide(c, "approve")
+	check(gold.scores == sim.scores, "concluded: concluding her file leaves the scores exactly as a run that never dealt with it")
+
+
+## A death on the desk, slice 1b (desk): her file after her death arrives pre-stamped (dead mark, grey
+## face, no stamp buttons), cannot be stamped, moves on by itself after its hold, and the Concluded slot
+## shows on the desk inside the window without touching the title; Start over hides it.
+func _test_desk_concluded() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	check(not desk._concluded_slot.visible, "concluded UI: no slot on a fresh run")
+	var sim := ShiftSim.new(content, 3)
+	_approve_all_to(sim, 6)
+	desk.sim = sim
+	desk._show_intro()
+	check(desk._concluded_slot.visible and desk._concluded_text.text == sim.concluded_slot_line(), "concluded UI: the slot shows on the next shift's desk")
+	desk._begin_cases()
+	while not bool(desk.sim.cases[desk.case_index]["named"]):
+		desk._stamp("deny")
+	await _settle()
+	var idx: int = desk.case_index
+	check(desk._approve.disabled and desk._deny.disabled and is_zero_approx(desk._stamps_row.modulate.a), "concluded UI: no stamp buttons on her pre-stamped file")
+	check(desk._file_mark.visible and desk._file_mark.text == sim.stamp_mark("dead") and desk._file_portrait.visible and desk._file_portrait.dead, "concluded UI: her file arrives with the dead mark and a grey face")
+	check(String(desk._file_text.text).find("[url=price]") < 0, "concluded UI: no heartbeat link on her price")
+	check(not desk.handle_key(KEY_A) and desk.case_index == idx, "concluded UI: A cannot stamp her file APPROVED")
+	var r: Rect2 = desk._concluded_slot.get_global_rect()
+	var t: Rect2 = desk._title.get_global_rect()
+	var title_w: float = desk._title.get_theme_font("font").get_string_size(desk._title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._title.get_theme_font_size("font_size")).x
+	check(Rect2(Vector2.ZERO, Vector2(1280, 720)).encloses(r) and r.position.x > t.position.x + title_w + 8.0, "concluded UI: the slot sits inside 1280x720, clear of the title (%s vs title end %s)" % [r, t.position.x + title_w])
+	await create_timer(desk.CONCLUDE_HOLD + desk.SLIDE_TIME + 0.3).timeout
+	check(desk.case_index == idx + 1 and String(desk.sim.history.back()["verdict"]) == "concluded", "concluded UI: her file moves on by itself after its hold")
+	check(not desk._file_mark.visible and is_equal_approx(desk._stamps_row.modulate.a, 1.0) and not desk._approve.disabled, "concluded UI: the next file is stampable again (mark gone, buttons back)")
+	# Directive card: a concluded entry last in history must not hide the previous stamp's citation.
+	var dsim := ShiftSim.new(content, 3)
+	_approve_all_to(dsim, 6)
+	desk.sim = dsim
+	desk._show_intro()
+	var mira_c := {}
+	var cited_slip := {}
+	for c: Dictionary in dsim.cases:
+		if bool(c["named"]):
+			mira_c = c
+	for c: Dictionary in dsim.cases:
+		if not bool(c["named"]):
+			var wrong := "approve" if Rules.correct_verdict(c, dsim.shift.get("rules", [])) == "deny" else "deny"
+			cited_slip = dsim.citation(dsim.decide(c, wrong))
+	dsim.conclude(mira_c)
+	desk.case_index = dsim.cases.size()
+	desk._show_directive()
+	check(not cited_slip.is_empty() and String(desk._overlay_text.text).find(String(cited_slip["title"])) >= 0 and String(desk._overlay_text.text).find(String(cited_slip["name"])) >= 0, "concluded UI: a concluded file last in the shift does not hide the last stamp's citation on the directive card")
+	# Start over while her pre-stamped file waits: the timer must not fire into the new run.
+	var sim2 := ShiftSim.new(content, 3)
+	_approve_all_to(sim2, 6)
+	desk.sim = sim2
+	desk._show_intro()
+	desk._begin_cases()
+	while not bool(desk.sim.cases[desk.case_index]["named"]):
+		desk._stamp("deny")
+	desk._show_ending()
+	var restart: Button = desk._overlay_buttons.get_child(desk._overlay_buttons.get_child_count() - 1)
+	restart.pressed.emit()
+	await create_timer(desk.CONCLUDE_HOLD + desk.SLIDE_TIME + 0.3).timeout
+	check(not desk._concluded_slot.visible and desk.sim.day == 1 and desk.sim.history.is_empty(), "concluded UI: Start over hides the slot and a pending move-on never reaches the new run")
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
 	await process_frame

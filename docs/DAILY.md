@@ -2,6 +2,51 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-06 — merged dev → main (1370 tests passing; web: OK)
+
+### Changelog (what a tester will notice, since the 12-04 merge)
+- Every file shows the citizen's years ("Vitality 12.0", later "Years left", "Years of Life left"); approving counts the number down as the file leaves.
+- Mira starts with 12 years and asks for something of her own every shift, in her own words; the rules deny her on day 4 (Wellness 34) and day 6 (90 credits). Approving everything she asks spends her on shift 6.
+- Deaths on the desk: the approval that spends someone's last years stamps RETIRED / CONCLUDED / DEAD (by calibration) in grey, no chime; her face greys; from the heartbeat shift the heartbeat flatlines.
+- After Mira dies her next file arrives already stamped, with no stamp buttons, and leaves by itself; a grey slot in the corner keeps her name ("Dead: Mira Calder" on day 7).
+- Tests: 200-seed reachability sweep (table below): all three endings reachable by plausible plans.
+
+### Panel summary (full notes: docs/panel/2026-12-06.md)
+- Designer: "nobody seen dying" is answered; biggest gap: only approve-all kills Mira, most players never see it. Keep the early RETIRED tell; keep the Concluded label (add her grey portrait later).
+- First-time player: would finish; Mira lands for careless approvers only (rules-follower leaves her 2.5 years). Hold on her pre-stamped file raised to 2.5 s.
+- Balance: conclude is score-neutral; golden bots still approve dead Mira on day 7 (fix later with a golden update); close the deny-all brake.
+- Narrative: words land; extra wear lines and a shorter day-6 note queued in slice 2.
+- GTM: Mira's death + pre-stamped day 7 is the strongest clip (streamers, not trailer).
+- Streamliner: P1 merged duplicate hygiene items (applied); P2 close deny-all brake (waits for the designer's yes); P3 new top item "Mira reaches more players", refactors moved below the Playtest #2 build (applied).
+
+## 2026-12-06 — Reachability sweep (Playtest #2, seeds 0-199)
+Test-only run; pinned in tests/run_tests.gd `_test_reachability_sweep`. Stamp policies: rules = follow today's rule; kind from N = rules, but from shift N deny any file that would leave the citizen under 10 years; deny Mira only = rules, but always deny Mira. Directives: comply / refuse / fudge per day (day 7: refuse = broadcast, fudge = open the vents).
+
+| Plan | Ending (of 200) | Mira |
+|---|---|---|
+| Approve everything, any directives | never Caretaker; Whistleblower only with broadcast + truth | alive through shift 5, dead on shift 6, 200/200 |
+| Obedient: rules, comply every day | Model Employee 200 | 2.5 years left |
+| Curious: rules, peek every shift, comply 1-6, broadcast | Whistleblower 200 | 2.5 |
+| Quiet dissenter: rules, nod along (fudge) 1-6, broadcast | Whistleblower 200 | 2.5 |
+| Rules, refuse 1-6, broadcast | Whistleblower 200 | 2.5 |
+| Converted after the reveal: kind from shift 5, comply 1-6, vents | Caretaker 185, Model Employee 15 | 7.0 |
+| Kind from shift 5, refuse 1-6, vents (endings-honesty plan) | Caretaker 200 | 7.0 |
+| Kind from shift 1, comply 1-6, vents | Caretaker 200 | 10.0 |
+| Rules, deny Mira only, comply 1-6, vents | Caretaker 70 | 12.0 |
+| Rules, refuse 1-6, vents | Caretaker 109 | 2.5 |
+| Deny everything + vents | Caretaker 200 (known; deny-all brake BLOCKED for the panel) | 12.0 |
+| **Rules, comply 1-6, broadcast WITHOUT peeking** | **Model Employee 200** (truth 2 < 3) | 2.5 |
+
+- All three in-slice endings are reachable by plausible human plans; approve-all kills Mira on shift 6 on every seed, as designed.
+- Flag (new backlog item "Broadcast without peeking"): a player who broadcasts on day 7 but never peeked gets "a seat on the Board". Peeking is the difference (each peek is +1 truth).
+- The 185 (comply + vents) is a different plan from the panel's 190/200 condition (refuse + vents, still 200/200), not a regression.
+
+## 2026-12-05 — Owner playtest #1 and decisions
+- Owner played the web build (dev bcaee5a). Feedback: understood quickly; core stamp not fun, little consequence; did not care about Mira; no visible trade-off or deaths; ending anticlimactic.
+- Panel (6 agents + Streamliner) analysed it; owner approved the plan now at the top of BACKLOG.md ("Playtest #2").
+- Owner decisions: 2D with a Balatro-like feel (style reference only), not 3D; no downloaded pixel font; test-contract migration allowed for that one item; core stamp rule-check unchanged for now (clerk stake explored as a design doc only).
+- Loop paused by the owner from 2026-12-05 ~19:50 Bucharest until 2026-12-06 12:00 Prague (13:00 Bucharest).
+
 ## 2026-12-04 — merged dev → main (1186 tests passing; web: OK)
 
 ### Changelog (what a tester will notice)
