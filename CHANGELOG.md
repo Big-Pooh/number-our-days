@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Mira now asks for something of her own every shift, in her own words (her mother's balcony, a kinder dream, a window with something green...), and starts with fewer years: approving everything she asks spends her by shift 6. On shift 4 the Wellness rule denies her on the day she most needs help. (Her words appear on the file in the next UI slice.)
 - Tooling: the daily web smoke check now fails unless the first stamp sound plays out in the browser build. The headless suite no longer ends with an 'ObjectDB leaked' warning: it waits a quarter second for the audio server to let go of stopped sounds (the leak was only an exit-timing effect).
 - Tests: request names have a width budget (340 px as drawn); a name that long still fits every file at 1280x720, including the tip files, and a longer one fails the data check.
 - Tests: every file of every shift is also checked with a built worst-case file (longest name, widest request, dearest price at each calibration) at 1280x720, so no file can need scrolling.

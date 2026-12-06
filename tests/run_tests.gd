@@ -3176,4 +3176,30 @@ func _test_visible_years_mira() -> void:
 				all_ok = all_ok and is_zero_approx(float(sim.named_years["mira"]))
 			sim.choose_directive("comply")
 			sim.end_shift()
+	# Rule verdict on each of her authored days is pinned: DENY on day 4 (grief, Wellness rule) and day 6
+	# (the trip that would spend her last years, credits rule); APPROVE otherwise.
+	var want := ["approve", "approve", "approve", "deny", "approve", "deny", "approve"]
+	var got := []
+	var vsim := ShiftSim.new(content, 5)
+	for d in SLICE_DAYS:
+		vsim.start_shift()
+		for c: Dictionary in vsim.cases:
+			if bool(c["named"]):
+				got.append(Rules.correct_verdict(c, vsim.shift["rules"]))
+			vsim.decide(c, "deny")
+		vsim.choose_directive("comply")
+		vsim.end_shift()
+	check(got == want, "years: the rule's verdict on Mira's file per day is %s (got %s)" % [want, got])
+	# Known case until "A death on the desk": after approve-all she still gets a day-7 file, at 0 years.
+	var z := ShiftSim.new(content, 3)
+	var z7 := -1.0
+	for d in SLICE_DAYS:
+		z.start_shift()
+		for c: Dictionary in z.cases:
+			if d + 1 == 7 and bool(c["named"]):
+				z7 = z.years_left(c)
+			z.decide(c, "approve")
+		z.choose_directive("comply")
+		z.end_shift()
+	check(is_zero_approx(z7), "years: after approve-all, Mira's day-7 file shows 0 years left (never negative)")
 	check(all_ok, "years: approve-all keeps Mira alive through shift 5 and spends her years on shift 6 (20 seeds)")

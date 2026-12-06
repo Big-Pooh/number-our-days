@@ -91,12 +91,16 @@ static func _apply_authored_day(content: Dictionary, n: Dictionary, c: Dictionar
 	if day < 1 or day > by_day.size():
 		return
 	var a: Dictionary = by_day[day - 1]
+	var found := false
 	for r: Dictionary in content["requests"]["requests"]:
 		if String(r["id"]) == String(a.get("request", "")):
 			var req := r.duplicate()
 			req["note"] = String(a.get("note", ""))
 			c["request"] = req
+			found = true
 			break
+	if not found:
+		push_error("CaseGen: unknown request id '%s' in %s requests_by_day day %d" % [a.get("request", ""), n.get("id", ""), day])
 	if a.has("wellness"):
 		c["wellness"] = int(a["wellness"])
 
