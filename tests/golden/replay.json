@@ -3,9 +3,9 @@
         "ending": "model_employee",
         "scores": {
             "clock": 1,
-            "compliance": -3,
-            "conscience": -14,
-            "planet": 103,
+            "compliance": -4,
+            "conscience": -13,
+            "planet": 102,
             "truth": -1
         }
     },
@@ -25,7 +25,7 @@
             "clock": 1,
             "compliance": 57,
             "conscience": -9,
-            "planet": 54,
+            "planet": 57,
             "truth": -1
         }
     }
