@@ -34,7 +34,7 @@ const GHOST_HOLD := 0.08
 const GHOST_TIME := 0.3
 const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves
 const SLIDE_TIME := 0.25
-const CONCLUDE_HOLD := 1.4  ## a pre-stamped file (her years already spent) rests on the desk this long, then moves on
+const CONCLUDE_HOLD := 2.5  ## a pre-stamped file (her years already spent) rests on the desk this long, then moves on
 const TICK_TIME := SLAM_TIME + GHOST_HOLD + GHOST_TIME * 0.5  ## the years count down while the stamped file is still readable
 const YEARS_SEP := "   -   "  ## between Wellness and the years line on a file
 ## Recalibration on a shift's intro card: per changed label, a line strikes through the old word,
@@ -387,7 +387,7 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 	if verdict == "concluded":  # pre-stamped: the mark is already down, the file only leaves
 		_slam_from = 1.0
 	_stamp_mark.scale = Vector2(_slam_from, _slam_from)
-	_stamp_mark.modulate.a = 0.0
+	_stamp_mark.modulate.a = 1.0 if verdict == "concluded" else 0.0  # a pre-inked mark never blinks
 	_ghost_tween = create_tween()
 	_ghost_tween.tween_property(_stamp_mark, "scale", Vector2.ONE, SLAM_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	_ghost_tween.parallel().tween_property(_stamp_mark, "modulate:a", 1.0, SLAM_TIME * 0.6)
@@ -796,6 +796,8 @@ func _inspect_price(meta: Variant, how := "hover") -> bool:
 ## a test hook too.
 func _conclude_current() -> void:
 	_stop_conclude()
+	# Only _show_intro (which kills this tween) puts a card up mid-shift, so the overlay check is a guard,
+	# not a path: if a future card ever opens during the hold, re-arm the move-on when it closes.
 	if _overlay.visible or case_index >= sim.cases.size() or not sim.is_concluded(sim.cases[case_index]):
 		return
 	var c: Dictionary = sim.cases[case_index]
@@ -888,8 +890,17 @@ func _show_directive() -> void:
 	var d := Content.directive_by_id(sim.content, String(sim.shift.get("directive", "")))
 	var txt := "[center][b]Directive from the Board[/b]\n\n%s[/center]" % d.get("text", "")
 	# The slip under the stamps is hidden by this overlay, so repeat the last file's citation here.
-	if not sim.history.is_empty() and int(sim.history.back()["day"]) == sim.day:
-		var slip := sim.citation(sim.history.back())
+	# The last STAMPED file of today (a pre-stamped, concluded file has no slip and must not hide one).
+	var last := {}
+	for i in range(sim.history.size() - 1, -1, -1):
+		var h: Dictionary = sim.history[i]
+		if int(h["day"]) != sim.day:
+			break
+		if h["verdict"] != "concluded":
+			last = h
+			break
+	if not last.is_empty():
+		var slip := sim.citation(last)
 		if not slip.is_empty():
 			txt = "[color=#%s]%s[/color]\n\n%s" % [C_CITATION.to_html(false), _citation_bbcode(slip, sim.cases.size()), txt]
 	_overlay_text.text = txt

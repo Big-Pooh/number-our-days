@@ -3772,6 +3772,24 @@ func _test_desk_concluded() -> void:
 	await create_timer(desk.CONCLUDE_HOLD + desk.SLIDE_TIME + 0.3).timeout
 	check(desk.case_index == idx + 1 and String(desk.sim.history.back()["verdict"]) == "concluded", "concluded UI: her file moves on by itself after its hold")
 	check(not desk._file_mark.visible and is_equal_approx(desk._stamps_row.modulate.a, 1.0) and not desk._approve.disabled, "concluded UI: the next file is stampable again (mark gone, buttons back)")
+	# Directive card: a concluded entry last in history must not hide the previous stamp's citation.
+	var dsim := ShiftSim.new(content, 3)
+	_approve_all_to(dsim, 6)
+	desk.sim = dsim
+	desk._show_intro()
+	var mira_c := {}
+	var cited_slip := {}
+	for c: Dictionary in dsim.cases:
+		if bool(c["named"]):
+			mira_c = c
+	for c: Dictionary in dsim.cases:
+		if not bool(c["named"]):
+			var wrong := "approve" if Rules.correct_verdict(c, dsim.shift.get("rules", [])) == "deny" else "deny"
+			cited_slip = dsim.citation(dsim.decide(c, wrong))
+	dsim.conclude(mira_c)
+	desk.case_index = dsim.cases.size()
+	desk._show_directive()
+	check(not cited_slip.is_empty() and String(desk._overlay_text.text).find(String(cited_slip["title"])) >= 0 and String(desk._overlay_text.text).find(String(cited_slip["name"])) >= 0, "concluded UI: a concluded file last in the shift does not hide the last stamp's citation on the directive card")
 	# Start over while her pre-stamped file waits: the timer must not fire into the new run.
 	var sim2 := ShiftSim.new(content, 3)
 	_approve_all_to(sim2, 6)

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- After Mira dies, her next file still comes to the desk, already stamped (grey mark, grey face), with no stamp buttons; it rests a moment and leaves by itself. A small grey slot in the corner keeps her name ("Concluded: Mira Calder", "Dead: ..." once the desk tells the truth). The shift summary says her file came already stamped.
 - A death on the desk: when an approval spends the last of a citizen's years, the file is stamped RETIRED (later CONCLUDED, and DEAD once the desk tells the truth) in grey instead of APPROVED, with no chime; Mira's face goes grey on the file and in the Glass, and from shift 5 the heartbeat flatlines.
 - Tests: a 200-seed reachability sweep pins that approving everything spends Mira on shift 6 and that every ending is reached by a plausible way of playing (results table in docs/DAILY.md). No gameplay change.
 - Every file now shows how much the citizen has left: "Vitality 12.0" at first, "Years left" from shift 5, "Years of Life left" on shift 7. Approving a file makes the number count down as the file leaves the desk. Mira's own words now appear on her file.
