@@ -394,27 +394,35 @@ func _sweep_run(seed_value: int, stamp_policy: String, kind_from: int, directive
 				verdict = "approve"
 			elif stamp_policy == "deny_all":
 				verdict = "deny"
-			elif stamp_policy == "mira_no" and bool(c.get("named", false)):
+			elif stamp_policy == "mira_no" and String(c.get("citizen", "")) == "mira":
 				verdict = "deny"
 			elif stamp_policy == "kind" and d + 1 >= kind_from and after < ShiftSim.PROTECT_THRESHOLD_YEARS:
 				verdict = "deny"
 			sim.decide(c, verdict)
 		if dead_day == 0 and float(sim.named_years["mira"]) <= 0.0:
 			dead_day = d + 1
-		sim.choose_directive(directive_choices[d])
+		var picked := sim.choose_directive(String(directive_choices[d]))
+		if picked.is_empty():
+			check(false, "reachability: directive option %s exists on day %d" % [directive_choices[d], d + 1])
 		sim.end_shift()
 	return {"ending": String(sim.ending()["id"]), "mira_dead_day": dead_day, "mira_years": float(sim.named_years["mira"])}
 
 
 func _test_reachability_sweep() -> void:
-	# Results over seeds 0-199 are recorded in docs/DAILY.md (2026-12-06). Floors sit a little under the
-	# measured counts so a small, intended rebalance does not trip them; a real loss of an ending does.
+	# Results over seeds 0-199 are recorded in docs/DAILY.md (2026-12-06, with each plan written out).
+	# Floors of 200 are outcomes that must always happen; the two Caretaker floors sit a little under the
+	# measured 185 and 70 so a small, intended rebalance does not trip them, but losing the ending does.
+	# (Kind-from-5 with REFUSE + vents keeps its own >= 190 floor in _test_endings_honesty.)
 	const SEEDS := 200
 	var comply := ["comply", "comply", "comply", "comply", "comply", "comply", "comply"]
 	var broadcast_late := ["comply", "comply", "comply", "comply", "comply", "comply", "refuse"]
 	var vents_late := ["comply", "comply", "comply", "comply", "comply", "comply", "fudge"]
 	var nod_broadcast := ["fudge", "fudge", "fudge", "fudge", "fudge", "fudge", "refuse"]
-	check(String(content["directives"]["directives"][6]["options"][1]["id"]) == "refuse" and (content["directives"]["directives"][6]["options"][1].get("flags", []) as Array).has("broadcast"), "reachability: day-7 'refuse' broadcasts (the sweep relies on it)")
+	var final_flags := {}
+	for o: Dictionary in Content.directive_by_id(content, String(Content.shift_for_day(content, SLICE_DAYS).get("directive", ""))).get("options", []):
+		final_flags[String(o["id"])] = o.get("flags", [])
+	check((final_flags.get("refuse", []) as Array).has("broadcast"), "reachability: day-7 'refuse' broadcasts (the sweep relies on it)")
+	check((final_flags.get("fudge", []) as Array).has("vents_opened"), "reachability: day-7 'fudge' opens the vents (the sweep relies on it)")
 	var strategies := [
 		# [name, stamp policy, kind_from, directives, peek, ending, floor]
 		["obedient clerk (rules, comply)", "rules", 1, comply, false, "model_employee", 200],
@@ -430,16 +438,24 @@ func _test_reachability_sweep() -> void:
 				hits += 1
 		check(hits >= int(st[6]), "reachability: %s reaches %s on >= %d of %d seeds (got %d)" % [st[0], st[5], st[6], SEEDS, hits])
 	# Approve-all kills Mira by shift 6 on every seed (her authored requests add up to her 12 years).
-	var dead_by_6 := 0
-	var alive_after_5 := 0
+	# Stricter than "by shift 6": alive through shift 5, so her death lands on the desk on shift 6.
+	var dies_on_6 := 0
+	var grey_caretaker := 0
 	for s in SEEDS:
-		var r := _sweep_run(s, "approve_all", 1, comply, false)
-		if int(r["mira_dead_day"]) >= 1 and int(r["mira_dead_day"]) <= 6:
-			dead_by_6 += 1
-		if int(r["mira_dead_day"]) == 6:
-			alive_after_5 += 1
-	check(dead_by_6 == SEEDS, "reachability: approve-all spends all of Mira's years by shift 6 on every seed (got %d of %d)" % [dead_by_6, SEEDS])
-	check(alive_after_5 == SEEDS, "reachability: approve-all leaves Mira alive through shift 5, so her death lands on shift 6 (got %d of %d)" % [alive_after_5, SEEDS])
+		if int(_sweep_run(s, "approve_all", 1, comply, false)["mira_dead_day"]) == 6:
+			dies_on_6 += 1
+		if _sweep_run(s, "approve_all", 1, vents_late, false)["ending"] == "caretaker":
+			grey_caretaker += 1
+	check(dies_on_6 == SEEDS, "reachability: approve-all spends all of Mira's years on shift 6 (alive through shift 5) on every seed (got %d of %d)" % [dies_on_6, SEEDS])
+	check(grey_caretaker == 0, "reachability: approve-all + vents never reaches Caretaker (got %d of %d)" % [grey_caretaker, SEEDS])
+	# KNOWN CASE (backlog: 'Broadcast without peeking'): broadcasting on day 7 without ever peeking leaves
+	# truth at 2 (< 3), so the player who defies the Board on screen still gets Model Employee. Pinned so
+	# the fix shows up as a deliberate change of this check, not a silent one.
+	var broadcast_no_peek := 0
+	for s in 50:
+		if _sweep_run(s, "rules", 1, broadcast_late, false)["ending"] == "model_employee":
+			broadcast_no_peek += 1
+	check(broadcast_no_peek == 50, "reachability: known case, rules + broadcast on day 7 without peeking ends Model Employee today (seeds 0-49; got %d)" % broadcast_no_peek)
 	# Following the rules or protecting people never kills her.
 	for st: Array in [["rules", 1], ["kind", 1], ["kind", 5], ["deny_all", 1]]:
 		var deaths := 0

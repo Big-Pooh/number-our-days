@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Tests: a 200-seed reachability sweep pins that approving everything spends Mira on shift 6 and that every ending is reached by a plausible way of playing (results table in docs/DAILY.md). No gameplay change.
 - Every file now shows how much the citizen has left: "Vitality 12.0" at first, "Years left" from shift 5, "Years of Life left" on shift 7. Approving a file makes the number count down as the file leaves the desk. Mira's own words now appear on her file.
 - Mira now asks for something of her own every shift, in her own words (her mother's balcony, a kinder dream, a window with something green...), and starts with fewer years: approving everything she asks spends her by shift 6. On shift 4 the Wellness rule denies her on the day she most needs help. (Her words appear on the file in the next UI slice.)
 - Tooling: the daily web smoke check now fails unless the first stamp sound plays out in the browser build. The headless suite no longer ends with an 'ObjectDB leaked' warning: it waits a quarter second for the audio server to let go of stopped sounds (the leak was only an exit-timing effect).
