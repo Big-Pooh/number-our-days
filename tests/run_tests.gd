@@ -55,9 +55,11 @@ func _run() -> void:
 	_test_friction_slice2()
 	_test_glass_vignettes()
 	_test_glass_denials()
+	_test_consequence_lines()
 	await _test_playtest_pass_1()
 	await _test_desk_glass_vignette()
 	await _test_desk_glass_denial()
+	await _test_desk_consequence()
 	await _test_desk_status_bar()
 	_test_friction_slice4_text()
 	await _test_heartbeat_restart()
@@ -1897,6 +1899,185 @@ func _test_glass_vignettes() -> void:
 	fb.start_shift()
 	fb.decide(fb.cases[0], "approve")
 	check(fb.glass_peek_line() == String(content["calibration"]["levels"][0]["glass_peek"]), "no glass.json: the level's glass_peek still shows")
+
+
+## A death on the desk, slice 2a (2026-12-07): ShiftSim.consequence_line(entry) says what each stamp did;
+## unnamed deaths get data/glass.json levels.*.died; Mira's last Glass/summary line is her death line,
+## never shown while she lives; history entries carry "killed"; narrative's extra wear lines + day-6 note.
+func _test_consequence_lines() -> void:
+	var levels: Dictionary = content["glass"]["levels"]
+	var twist := RegEx.create_from_string("\\b(dead|die[sd]?|comes? back|never return|returns?|empty)\\b")
+	var digit := RegEx.create_from_string("[0-9]")
+	for lv: Dictionary in content["calibration"]["levels"]:
+		var id := String(lv["id"])
+		var line := String(levels.get(id, {}).get("died", ""))
+		check(line.contains("{name}") and not line.replace("{name}", "").replace("{glass}", "").contains("{") and digit.search(line) == null, "level %s has a died line naming the citizen, known placeholders, no number" % id)
+		if id == "none" or id == "retired":
+			check(twist.search(line.to_lower()) == null, "level %s died line does not state the twist: %s" % [id, line])
+	var mira: Dictionary = content["citizens"]["named"][0]
+	var g_lines: Array = mira["glass_after_approval"]
+	var s_lines: Array = mira["summary_approved"]
+	check(g_lines.size() >= 6 and s_lines.size() >= 6, "Mira has >= 6 Glass and summary lines (narrative 12-06 extra wear lines)")
+	check(String(mira["requests_by_day"][5]["note"]) == "One trip outside the dome. I want to see Mother's river.", "day-6 note is the narrative's shorter one")
+	# Her last (death) line never shows while she has any years left; it shows once they are all spent.
+	var probe := ShiftSim.new(content, 3)
+	probe.start_shift()
+	var last_g := String(g_lines.back()).replace("{name}", String(mira["name"])).replace("{glass}", probe.glass_noun())
+	var alive_ok := true
+	var seen := {}
+	for k in 120:
+		probe.named_years["mira"] = 12.0 - k * 0.1
+		if float(probe.named_years["mira"]) <= 0.0:
+			continue
+		var l := probe.named_glass_line("mira")
+		alive_ok = alive_ok and l != last_g
+		seen[l] = true
+	check(alive_ok, "a living Mira never gets her last (death) Glass line")
+	check(seen.size() == g_lines.size() - 1, "while she lives every other Glass line is reachable (%d of %d)" % [seen.size(), g_lines.size() - 1])
+	probe.named_years["mira"] = 0.0
+	check(probe.named_glass_line("mira") == last_g, "years all spent: her death Glass line")
+	# Every stamp of a correct-verdict run (seed 42) has a consequence line; it is the right one.
+	var sim := ShiftSim.new(content, 42)
+	var all_ok := true
+	var unnamed_seen := 0
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		var vg: Dictionary = levels[sim.calibration_id()]
+		for c: Dictionary in sim.cases:
+			if sim.is_concluded(c):
+				all_ok = _check_soft(sim.consequence_line(sim.conclude(c)) == "", "day %d: a concluded file has no consequence line" % sim.day) and all_ok
+				continue
+			var v := Rules.correct_verdict(c, sim.shift["rules"])
+			var e := sim.decide(c, v)
+			var got := sim.consequence_line(e)
+			var want := ""
+			if c["named"]:
+				want = sim.named_glass_line("mira") if v == "approve" else String(mira["summary_denied"]).replace("{name}", String(mira["name"]))
+			else:
+				unnamed_seen += 1
+				var raw := String(vg["died"]) if bool(e["killed"]) else (String(vg["approved"][e["request"]]) if v == "approve" else String(vg["denied"]))
+				want = raw.replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
+				all_ok = _check_soft(got.contains(String(c["name"])), "day %d: unnamed consequence names %s" % [sim.day, c["name"]]) and all_ok
+			all_ok = _check_soft(got != "" and got == want and not got.contains("{"), "day %d %s %s: consequence line '%s'" % [sim.day, c["id"], v, got.left(40)]) and all_ok
+		sim.choose_directive("comply")
+		sim.end_shift()
+	check(all_ok and unnamed_seen >= 20, "every stamp of a 7-shift run has its own filled consequence line (%d unnamed files)" % unnamed_seen)
+	# Approve-all: "killed" marks exactly the approvals that spent the last years; unnamed deaths read died.
+	var unnamed_deaths := 0
+	var mira_deaths := 0
+	var kill_ok := true
+	for seed_value in 20:
+		var a := ShiftSim.new(content, seed_value)
+		for d in SLICE_DAYS:
+			a.start_shift()
+			var vg: Dictionary = levels[a.calibration_id()]
+			for c: Dictionary in a.cases:
+				if a.is_concluded(c):
+					a.conclude(c)
+					continue
+				var expect_kill := a.years_left(c) > 0.0 and a.years_after(c, "approve") <= 0.0
+				var e := a.decide(c, "approve")
+				kill_ok = kill_ok and bool(e["killed"]) == expect_kill
+				if bool(e["killed"]):
+					if c["named"]:
+						mira_deaths += 1
+						kill_ok = _check_soft(a.calibration_id() != "none" and a.calibration_id() != "retired", "seed %d: Mira dies at level years or later (her death lines may say 'empty')" % seed_value) and kill_ok
+						kill_ok = _check_soft(a.consequence_line(e) == String(g_lines.back()).replace("{name}", String(mira["name"])).replace("{glass}", a.glass_noun()), "seed %d: Mira's killing approval shows her death line" % seed_value) and kill_ok
+					else:
+						unnamed_deaths += 1
+						var died_line := String(vg["died"]).replace("{name}", String(c["name"])).replace("{glass}", a.glass_noun())
+						kill_ok = _check_soft(a.consequence_line(e) == died_line, "seed %d day %d: unnamed death shows the died line" % [seed_value, a.day]) and kill_ok
+						kill_ok = _check_soft(a.glass_peek_line() == died_line, "seed %d day %d: a peek after an unnamed death shows the died line too" % [seed_value, a.day]) and kill_ok
+			a.choose_directive("comply")
+			a.end_shift()
+	check(kill_ok and mira_deaths == 20 and unnamed_deaths > 0, "approve-all, 20 seeds: 'killed' = the approval spent the last years; Mira dies once per run (%d), %d unnamed deaths show the died line" % [mira_deaths, unnamed_deaths])
+	# Rules-follower (deferred a, 12-06): she dies on shift 7; that shift's summary line is her death line,
+	# never "said thank you twice" about a woman who just died; earlier shifts never use it.
+	var r := ShiftSim.new(content, 42)
+	var last_s := String(s_lines.back()).replace("{name}", String(mira["name"]))
+	var early_ok := true
+	for d in SLICE_DAYS:
+		r.start_shift()
+		_play_shift(r, "", false, "comply")
+		if r.day < SLICE_DAYS:
+			early_ok = early_ok and not r.named_gone("mira") and r.named_summary_line("mira") != last_s
+	check(r.named_gone("mira") and early_ok, "rules-follower: Mira alive through shift 6, gone after shift 7")
+	check(r.named_summary_line("mira") == last_s, "rules-follower: shift 7's summary line is her death line")
+
+
+## Death slice 2b (2026-12-07): right after each stamp the status bar's right side shows what it did
+## (ShiftSim.consequence_line); cleared on a new shift; every possible line fits on one line at 1280x720.
+func _test_desk_consequence() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	check(desk.size == Vector2(1280, 720), "consequence test runs at a true 1280x720 desk")
+	desk._begin_cases()
+	await process_frame
+	check(desk._consequence.text == "", "no consequence line before the first stamp")
+	var status_y: float = desk._status.get_global_rect().position.y
+	var ok := true
+	var stamped := 0
+	while desk.case_index < desk.sim.cases.size() and stamped < 4:
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		var v := "approve" if stamped % 2 == 0 else "deny"
+		desk._stamp(v)
+		stamped += 1
+		var want: String = desk.sim.consequence_line(desk.sim.history.back())
+		if v == "approve" and c["named"]:
+			ok = _check_soft(desk._consequence.text == "" and desk._glass_text.text == want, "Mira approved: her line in the Glass, not repeated in the status bar") and ok
+			continue
+		ok = _check_soft(want != "" and desk._consequence.text == want, "stamp %d (%s %s): consequence shown '%s'" % [stamped, v, c["name"], String(desk._consequence.text).left(40)]) and ok
+	check(ok and stamped == 4, "each stamp puts its own consequence line on the desk")
+	await process_frame
+	check(is_equal_approx(desk._status.get_global_rect().position.y, status_y), "the consequence line does not move the status bar")
+	# Fit: the widest status text plus every possible line with the longest name, on one line.
+	var avail: float = desk._consequence.size.x
+	var font: Font = desk._consequence.get_theme_font("font")
+	var fsize: int = desk.CONSEQUENCE_FONT
+	var status_font: Font = desk._status.get_theme_font("font")
+	var widest_status := 0.0
+	var probe := ShiftSim.new(content, 42)
+	for d in SLICE_DAYS:
+		probe.start_shift()
+		widest_status = maxf(widest_status, status_font.get_string_size(probe.status_line(), HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x)
+		probe.end_shift()
+	var row_w: float = (desk._status.get_parent() as Control).size.x
+	var sep: int = (desk._status.get_parent() as HBoxContainer).get_theme_constant("separation")
+	avail = minf(avail, row_w - widest_status - sep)
+	var long_name := ""
+	for f: String in content["citizens"]["first_names"]:
+		for l: String in content["citizens"]["last_names"]:
+			if font.get_string_size(f + " " + l, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x > font.get_string_size(long_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x:
+				long_name = f + " " + l
+	var lines: Array[String] = []
+	for lv: String in content["glass"]["levels"]:
+		var vg: Dictionary = content["glass"]["levels"][lv]
+		for r: String in vg["approved"]:
+			lines.append(String(vg["approved"][r]).replace("{name}", long_name))
+		lines.append(String(vg["denied"]).replace("{name}", long_name))
+		lines.append(String(vg["died"]).replace("{name}", long_name))
+	var mira: Dictionary = content["citizens"]["named"][0]
+	for l: Variant in (mira["glass_after_approval"] as Array) + [mira["summary_denied"]]:
+		lines.append(String(l).replace("{name}", String(mira["name"])))
+	var worst := 0.0
+	var worst_line := ""
+	for l: String in lines:
+		for g: Dictionary in content["calibration"]["levels"]:
+			var t := l.replace("{glass}", String(g["labels"]["glass"]).trim_prefix("The "))
+			var w := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x
+			if w > worst:
+				worst = w
+				worst_line = t
+	check(avail > 0.0 and worst <= avail, "every consequence line fits one line beside the widest status at 1280x720 (%d of %d px: %s)" % [worst, avail, worst_line.left(40)])
+	# A new shift clears it.
+	desk._show_intro()
+	check(desk._consequence.text == "", "a new shift clears the consequence line")
+	frame.queue_free()
+	await process_frame
 
 
 ## Glass outcomes for denials: a second line under the peek line when the latest unnamed decision

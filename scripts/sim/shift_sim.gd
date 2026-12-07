@@ -154,7 +154,7 @@ func conclude(case: Dictionary) -> Dictionary:
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": "concluded", "correct": "concluded", "delta": {},
 		"request": String(req.get("id", "")), "named": true, "citizen": String(case.get("citizen", "")),
-		"cited": false, "broken": [],
+		"cited": false, "broken": [], "killed": false,
 	}
 	history.append(entry)
 	return entry
@@ -194,8 +194,16 @@ func named_glass_line(citizen_id: String) -> String:
 
 
 ## Index 0..count-1 of a line banded by how worn a named citizen looks (named_wear), for data line lists.
+## The LAST line is kept for when her years are all spent (named_gone: her death line, Playtest #2 death
+## slice 2); while she lives the bands spread over the others, so a living Mira never gets it. Banded on
+## wear^1.5 (the share of years spent ^0.75): with 6 living lines her first small approval stays on line 0
+## and approving every authored request moves her one or more lines on each shift.
 func _wear_band(citizen_id: String, count: int) -> int:
-	return clampi(int(named_wear(citizen_id) * count), 0, maxi(count - 1, 0))
+	if count <= 1:
+		return 0
+	if named_gone(citizen_id):
+		return count - 1
+	return clampi(int(pow(named_wear(citizen_id), 1.5) * (count - 1)), 0, count - 2)
 
 
 ## The end-of-shift card's lines (data/shifts.json summary), for the shift just played: files approved
@@ -320,7 +328,10 @@ func glass_peek_line() -> String:
 	# shift's stamp did, worded at TODAY's calibration level); older shifts never carry over.
 	var h := _glass_approved_entry()
 	if not h.is_empty():
-		return String(outcomes[h["request"]]).replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
+		# An approval that spent their last years shows the level's died line, as the consequence line did.
+		var died := String(vg.get("died", ""))
+		var text := died if bool(h.get("killed", false)) and died != "" else String(outcomes[h["request"]])
+		return text.replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
 	var idle: Array[String] = []
 	for lv: Dictionary in content["calibration"]["levels"]:
 		if lv["id"] == calibration_id() and String(lv.get("glass_peek", "")) != "":
@@ -330,6 +341,34 @@ func glass_peek_line() -> String:
 	if idle.is_empty():
 		return ""
 	return idle[maxi(day - 1, 0) % idle.size()].replace("{glass}", glass_noun())
+
+
+## What a stamp just did, one line for the departing file (Playtest #2 death slice 2: every stamp shows
+## its consequence). entry = a decide() history entry of TODAY. Named: her Glass line after an approval
+## (named_glass_line; her death line once the approval spent her last years), her summary_denied line
+## after a denial. Unnamed: data/glass.json levels.<today>.approved[request] after an approval, .died when
+## that approval spent their last years (entry.killed; worded no further than the stamp mark), .denied
+## after a denial. "" for a concluded file or missing data. Pure, no rng. Reads today's level and her
+## current wear, so call it right after decide() (as the desk does).
+func consequence_line(entry: Dictionary) -> String:
+	var verdict := String(entry.get("verdict", ""))
+	var who_name := String(entry.get("name", ""))
+	if bool(entry.get("named", false)):
+		var who := String(entry.get("citizen", ""))
+		if verdict == "approve":
+			return named_glass_line(who)
+		if verdict == "deny":
+			for n: Dictionary in content["citizens"]["named"]:
+				if n["id"] == who:
+					return String(n.get("summary_denied", "")).replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
+		return ""
+	var vg: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {})
+	var line := ""
+	if verdict == "approve":
+		line = String(vg.get("died", "")) if bool(entry.get("killed", false)) else String(vg.get("approved", {}).get(String(entry.get("request", "")), ""))
+	elif verdict == "deny":
+		line = String(vg.get("denied", ""))
+	return line.replace("{name}", who_name).replace("{glass}", glass_noun())
 
 
 ## The second Glass line (data/glass.json levels.<level>.denied): when the latest unnamed citizen decided this
@@ -493,6 +532,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	var cost := float(req["years_cost"])
 	var after := float(case["years_left"]) - cost
 	var delta := {"compliance": compliance_delta(verdict, correct)}
+	var killed := verdict == "approve" and approval_kills(case)  # read before named_years drops
 	if verdict == "approve":
 		delta["planet"] = int(req["pollution"])
 		if after < PROTECT_THRESHOLD_YEARS:
@@ -505,7 +545,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
 		"request": String(req.get("id", "")), "named": bool(case.get("named", false)), "citizen": String(case.get("citizen", "")),
-		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules),
+		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed,
 	}
 	history.append(entry)
 	return entry
