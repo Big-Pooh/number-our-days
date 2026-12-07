@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Text from the game data (names, rules, requests, directives, endings, the end-of-game recap) can no longer turn into formatting by accident: a "[" always shows as a "[" (groundwork for the ending roll call).
 - Tests: tools/test.sh now says which step it is on (import, suite), never waits on keyboard input, and stops any step that runs past 10 minutes with a clear "TIMED OUT" failure instead of hanging.
 - Tests: the headless suite now has a watchdog: if it ever runs past 5 minutes it stops with "SUITE HANG" and the name of the last check instead of hanging silently, and prints its run time. Two suites running at once no longer break each other's tool self-test.
 - Every stamp now shows what it did: right after you stamp a file, a line beside the status bar says what became of that citizen (a new lamp, going home without, or the Garden tram when the approval spent their last years). When Mira dies, the Glass and the end-of-shift card now say so instead of describing her alive; she gets more lines as she ages, and a shorter day-6 note.
