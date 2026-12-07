@@ -4730,6 +4730,8 @@ func _test_desk_roll_reveal() -> void:
 		var shown := parsed.substr(0, marks[k])
 		marks_ok = marks_ok and _check_soft(shown.contains(dead_lines[k]) and (k + 1 == marks.size() or not shown.contains(dead_lines[k + 1])), "reveal mark %d shows dead name %d only" % [k, k])
 	check(marks_ok, "reveal: the roll call opens on its title, then one more dead name per step")
+	check(desk._roll_text.get_total_character_count() == parsed.length(), "reveal: visible_characters counts the parsed text (table cells add no separator) %d vs %d" % [desk._roll_text.get_total_character_count(), parsed.length()])
+	check(desk._ending_button.text == desk.START_OVER_TEXT, "reveal: while the sky is alone the button still starts over")
 	check(is_zero_approx(desk._roll_named.self_modulate.a) and is_zero_approx(desk._overlay_text.self_modulate.a) and is_zero_approx(desk._roll_payoff.self_modulate.a), "reveal: Mira, the payoffs and the ending title wait their turn")
 	check(desk._reveal_total() <= desk.REVEAL_MAX, "reveal: %.1f s <= %.0f s" % [desk._reveal_total(), desk.REVEAL_MAX])
 	# Enter while the sky is alone still starts over (protected behaviour), so step past the sky first.
@@ -4738,14 +4740,14 @@ func _test_desk_roll_reveal() -> void:
 	check(desk._roll_text.visible_characters == marks[0] and desk._heartbeat.plays == plays0 + 1, "reveal: the first dead name appears with one beat")
 	tw.custom_step(desk._reveal_dead_step() * 1.0)
 	check(desk._roll_text.visible_characters == marks[1], "reveal: then the next dead name")
-	check(desk._reveal_skippable(), "reveal: skippable once the sky has settled")
+	check(desk._reveal_skippable() and desk._ending_button.text == desk.SKIP_TEXT, "reveal: skippable once the sky has settled, and the button says Skip")
 	# Enter mid-sequence: everything shows at once, still on the ending card; the roll-up follows.
 	check(desk.handle_key(KEY_ENTER), "reveal: Enter skips the reveal")
 	var all_in: bool = not tw.is_valid() and desk._roll_text.visible_characters == -1 and desk._overlay.anchor_left == 0.0 and is_zero_approx(desk._ending_sky.strength)
 	for t: Control in desk._ending_words():
 		all_in = all_in and is_equal_approx(t.modulate.a, 1.0) and is_equal_approx(t.self_modulate.a, 1.0)
 	check(all_in and String(desk._overlay_text.get_parsed_text()).contains(String(sim.ending()["title"])), "reveal: after the skip the whole ending card shows")
-	check(desk._roll_tween != null and desk._roll_tween.is_valid(), "reveal: after the skip the roll-up is still pending")
+	check(desk._roll_tween != null and desk._roll_tween.is_valid() and desk._ending_button.text == desk.START_OVER_TEXT, "reveal: after the skip the roll-up is still pending, the button says Start over")
 	check(not desk._reveal_skippable() and desk.handle_key(KEY_ENTER) and desk._overlay.anchor_left == 0.5, "reveal: the next Enter starts over")
 	await process_frame
 	# Full sequence, stepped: Mira (dead: flatline) before the silence, the title last, total <= REVEAL_MAX.
@@ -4764,7 +4766,7 @@ func _test_desk_roll_reveal() -> void:
 	tw.custom_step(desk.REVEAL_SILENCE)
 	check(desk._overlay_text.self_modulate.a > 0.0 and desk._overlay_text.self_modulate.a < 1.0, "reveal: the ending title fades in after the silence")
 	tw.custom_step(desk.REVEAL_FADE)
-	check(is_equal_approx(desk._overlay_text.self_modulate.a, 1.0) and not tw.is_running(), "reveal: done at %.1f s" % total)
+	check(is_equal_approx(desk._overlay_text.self_modulate.a, 1.0) and not tw.is_running() and desk._ending_button.text == desk.START_OVER_TEXT, "reveal: done at %.1f s, the button says Start over" % total)
 	# Worst case: every approved name dead stays within REVEAL_MAX.
 	var s3 := play(9, "approve_all", _all("comply"), true)
 	for h: Dictionary in s3.history:
@@ -4772,8 +4774,11 @@ func _test_desk_roll_reveal() -> void:
 	desk.sim = s3
 	desk._show_ending()
 	check(desk._reveal_marks.size() > 15 and desk._reveal_total() <= desk.REVEAL_MAX, "reveal worst case: %d dead names in %.1f s" % [desk._reveal_marks.size(), desk._reveal_total()])
-	# Start over (the button) mid-sequence stops every ending tween and sound and restores the text.
+	# A click mid-sequence skips like Enter (the mouse can do what the key does); the next click starts over,
+	# stopping every ending tween and sound and restoring the intro text.
 	desk._sky_tween.custom_step(desk.SKY_REVEAL + 1.0)
+	desk._overlay_buttons.get_child(0).pressed.emit()
+	check(not desk._sky_tween.is_valid() and desk._overlay.anchor_left == 0.0 and desk._roll_text.visible_characters == -1, "reveal: a click on Skip shows the whole card")
 	desk._overlay_buttons.get_child(0).pressed.emit()
 	await process_frame
 	var back: bool = not desk._ending_sky.visible and desk._roll_text.visible_characters == -1 and not desk._heartbeat.is_beating() and (desk._roll_tween == null or not desk._roll_tween.is_valid())

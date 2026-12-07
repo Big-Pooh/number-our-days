@@ -67,6 +67,8 @@ const REVEAL_FADE := 0.8
 const REVEAL_SILENCE := 2.0  ## after Mira, before the ending title
 const REVEAL_MAX := 30.0
 const REVEAL_BPM := 72.0  ## the soft beat under each dead name (one lub-dub, ~0.8 s)
+const START_OVER_TEXT := "Start over  (Enter)"
+const SKIP_TEXT := "Skip  (Enter)"
 const C_ROLL_DEAD := C_INK  ## dead names stand out from the muted living ones
 
 ## Keyboard shortcuts. Each key presses the matching on-screen button, so a key can never do
@@ -126,6 +128,7 @@ var _sky_tween: Tween  ## THE ending tween: the final sky, then the roll-call re
 var _reveal_marks: Array[int] = []  ## _roll_text.visible_characters after each dead name (test hook)
 var _reveal_named_dead := false  ## Mira's line is a death: the reveal flatlines on it
 var _reveal_living := 0  ## the "others" count shown after the dead
+var _ending_button: Button  ## the ending card's only button: "Skip" during the names reveal, else "Start over"
 var _overlay_buttons: BoxContainer
 var _recal_box: VBoxContainer
 var _recal_tween: Tween
@@ -736,10 +739,6 @@ func handle_key(keycode: Key) -> bool:
 	if _overlay.visible:
 		var buttons := _overlay_buttons.get_children()
 		if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
-			# Ending: Enter skips the names reveal (after the sky has settled), then starts over.
-			if _reveal_skippable():
-				_finish_reveal()
-				return true
 			return buttons.size() == 1 and _press(buttons[0])
 		var n := int(keycode) - int(KEY_1)
 		if keycode >= KEY_KP_1 and keycode <= KEY_KP_9:
@@ -1092,14 +1091,18 @@ func _show_ending() -> void:
 		txt += "\n[center][color=#%s][font_size=%d]%s%s[/font_size][/color][/center]" % [C_RECAP.to_html(false), RECAP_FONT, ("[b]%s[/b]\n" % _bb_escape(title)) if title != "" else "", _bb_escape("\n".join(lines))]
 	_overlay_text.text = txt
 	_clear_overlay_buttons()
-	_overlay_buttons.add_child(_button("Start over  (Enter)", func():
+	_ending_button = _button(START_OVER_TEXT, func():
+		if _reveal_skippable():  # during the names reveal the button reads "Skip" and shows the card at once
+			_finish_reveal()
+			return
 		if _tick_tween:
 			_tick_tween.kill()
 		_heartbeat.stop()
 		_ghost_portrait.set_dead(false)
 		_glass_portrait.set_dead(false)
 		sim = Game.new_run()
-		_show_intro()))
+		_show_intro())
+	_overlay_buttons.add_child(_ending_button)
 	_show_final_sky()  # last: its tween reveals what is built above
 
 
@@ -1131,18 +1134,30 @@ func _add_reveal(tw: Tween) -> void:
 	for t: Control in [_roll_payoff, _roll_named, _overlay_text]:
 		t.self_modulate.a = 0.0
 	var step := _reveal_dead_step()
+	tw.tween_callback(_set_skip_label.bind(true))
 	for i in _reveal_marks.size():
 		tw.tween_callback(_reveal_dead_name.bind(i))
 		tw.tween_interval(step)
 	tw.tween_callback(func() -> void: _roll_text.visible_characters = -1)
 	if _reveal_living > 0:
 		tw.tween_interval(REVEAL_OTHERS_HOLD)
-	if _roll_payoff.visible:
+	if _has_payoffs():
 		tw.tween_property(_roll_payoff, "self_modulate:a", 1.0, REVEAL_FADE)
 	tw.tween_callback(_reveal_named)
 	tw.tween_property(_roll_named, "self_modulate:a", 1.0, REVEAL_FADE)
 	tw.tween_interval(REVEAL_SILENCE)
 	tw.tween_property(_overlay_text, "self_modulate:a", 1.0, REVEAL_FADE)
+	tw.tween_callback(_set_skip_label.bind(false))
+
+
+func _has_payoffs() -> bool:
+	return not _roll_payoff.text.is_empty()
+
+
+## The ending button says what a click (or Enter) does now: skip the reveal, or start over.
+func _set_skip_label(skip: bool) -> void:
+	if is_instance_valid(_ending_button):
+		_ending_button.text = SKIP_TEXT if skip else START_OVER_TEXT
 
 
 func _reveal_dead_step() -> float:
@@ -1153,12 +1168,13 @@ func _reveal_dead_step() -> float:
 func _reveal_total() -> float:
 	var t := SKY_REVEAL + _reveal_marks.size() * _reveal_dead_step()
 	t += REVEAL_OTHERS_HOLD if _reveal_living > 0 else 0.0
-	t += REVEAL_FADE if not _roll_payoff.text.is_empty() else 0.0
+	t += REVEAL_FADE if _has_payoffs() else 0.0
 	return t + REVEAL_FADE + REVEAL_SILENCE + REVEAL_FADE
 
 
 func _reveal_dead_name(i: int) -> void:
 	_roll_text.visible_characters = _reveal_marks[i]
+	_roll_text.scroll_to_line(_roll_text.get_character_line(_reveal_marks[i] - 1))  # a long list: keep the new name in view
 	_heartbeat.stop()  # each name gets its own beat, even when the names come faster than one beat
 	_heartbeat.play(REVEAL_BPM, 1)
 
@@ -1184,6 +1200,7 @@ func _finish_reveal() -> void:
 		t.modulate.a = 1.0
 		t.self_modulate.a = 1.0
 	_roll_text.visible_characters = -1
+	_set_skip_label(false)
 	if not _heartbeat.is_flatlining():
 		_heartbeat.stop()
 	if _roll_tween and _roll_tween.is_valid():
@@ -1253,7 +1270,7 @@ func _show_roll_call(rc: Dictionary) -> void:
 		at = f + l.length()
 		_reveal_marks.append(at)
 	var nd: Array = rc.get("named_dead", [])
-	_reveal_named_dead = not nd.is_empty() and bool(nd[-1])
+	_reveal_named_dead = not nd.is_empty() and bool(nd[-1])  # one named citizen (Mira) today; revisit for a second
 	var payoffs: Array[String] = rc.get("payoffs", [] as Array[String])
 	_roll_payoff.text = "[center][i]%s[/i][/center]" % _bb_escape("\n".join(payoffs)) if not payoffs.is_empty() else ""
 	_roll_payoff.visible = not payoffs.is_empty()
