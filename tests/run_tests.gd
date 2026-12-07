@@ -104,6 +104,7 @@ func _run() -> void:
 	await _test_desk_death()
 	_test_concluded_sim()
 	await _test_desk_concluded()
+	await _test_bb_escape_everywhere()
 	await _test_suite_watchdog()
 	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
 	print("%d passed, %d failed" % [passed, failed])
@@ -4090,4 +4091,95 @@ func _test_suite_watchdog() -> void:
 	check(code != 0 and not text.contains("WATCHDOG_CHILD_NOT_KILLED"), "watchdog: a blocked main thread is killed (exit %d after %.1f s)" % [code, secs])
 	check(text.contains("SUITE HANG after 1 s; last check: watchdog child check"), "watchdog: the hang line names the last check")
 	check(secs < 12.0, "watchdog: the kill comes well before the child's 15 s block ends (%.1f s)" % secs)
+	await process_frame
+
+
+# ---------- Small hygiene: one BBCode escape helper (Playtest #2, 2026-12-07) ----------
+
+const BB_MARK := "[u]zq[/u]"  ## shown literally only if escaped; unescaped it would underline "zq"
+
+
+## Every data string the desk puts into a BBCode RichTextLabel goes through desk._bb_escape: a marker
+## planted in each source must come out LITERALLY in the label's parsed (visible) text.
+func _test_bb_escape_everywhere() -> void:
+	var alt := Content.load_all().duplicate(true)  # load_all is cached: never mutate it
+	var sh: Dictionary = alt["shifts"]
+	sh["intro_line"] = "Intro " + BB_MARK
+	sh["hint_label"] = "Tip " + BB_MARK
+	sh["citation_slip"]["file_label"] = "File " + BB_MARK
+	for s: Dictionary in sh["shifts"]:
+		for r: Dictionary in s.get("rules", []):
+			r["text"] = String(r["text"]) + " " + BB_MARK
+	var s1: Dictionary = sh["shifts"][0]
+	s1["welcome"] = "Welcome " + BB_MARK
+	s1["hints"] = ["Hint " + BB_MARK]
+	var first: Array = alt["citizens"]["first_names"]
+	for i in first.size():
+		first[i] = String(first[i]) + BB_MARK
+	for r: Dictionary in alt["requests"]["requests"]:
+		r["label"] = String(r["label"]) + " " + BB_MARK
+	for d: Dictionary in alt["directives"]["directives"]:
+		d["text"] = String(d["text"]) + " " + BB_MARK
+	var en: Dictionary = alt["endings"]
+	for e: Dictionary in en["endings"]:
+		e["title"] = String(e["title"]) + " " + BB_MARK
+		e["text"] = String(e["text"]) + " " + BB_MARK
+	en["recap"]["title"] = "Recap " + BB_MARK
+	en["recap"]["files"] = String(en["recap"]["files"]) + " " + BB_MARK
+	for f: String in en["recap"]["flag_lines"]:
+		en["recap"]["flag_lines"][f] = String(en["recap"]["flag_lines"][f]) + " " + BB_MARK
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(alt, 42)
+	desk._show_intro()
+	await process_frame
+	var card := String(desk._overlay_text.get_parsed_text())
+	check(card.contains("Welcome " + BB_MARK), "bb escape: shift welcome shown literally: %s" % card)
+	var rules := String(desk._rules_text.get_parsed_text())
+	check(rules.contains(BB_MARK), "bb escape: rule text shown literally: %s" % rules)
+	desk._begin_cases()
+	await process_frame
+	var file := String(desk._file_text.get_parsed_text())
+	check(file.contains("Hint " + BB_MARK) and file.contains("Tip " + BB_MARK), "bb escape: hint + hint label shown literally: %s" % file)
+	check(file.contains("Requests: ") and file.contains(" " + BB_MARK), "bb escape: request label shown literally")
+	var unnamed := -1
+	for i in desk.sim.cases.size():
+		if not bool(desk.sim.cases[i]["named"]):
+			unnamed = i
+			break
+	check(unnamed >= 0, "bb escape: shift 1 deals an unnamed file")
+	if unnamed >= 0:
+		desk.case_index = unnamed
+		desk._show_case()
+		await process_frame
+		var nm := String(desk.sim.cases[unnamed]["name"])
+		check(String(desk._file_text.get_parsed_text()).contains(nm), "bb escape: citizen name shown literally (%s)" % nm)
+	# The citation slip: data title/footer/file label and the sim's name/lines.
+	var slip := {"title": "Cite " + BB_MARK, "name": "Name " + BB_MARK, "lines": ["Line " + BB_MARK], "footer": "Foot " + BB_MARK}
+	desk._show_citation(slip, 1)
+	await process_frame
+	var cit := String(desk._citation_text.get_parsed_text())
+	for part in ["Cite ", "Name ", "Line ", "Foot ", "File "]:
+		check(cit.contains(part + BB_MARK), "bb escape: citation slip '%s' shown literally: %s" % [part, cit])
+	# The directive card.
+	desk.case_index = desk.sim.cases.size()
+	desk._show_directive()
+	await process_frame
+	var dtxt := String(desk._overlay_text.get_parsed_text())
+	check(dtxt.contains(BB_MARK), "bb escape: directive text shown literally: %s" % dtxt)
+	# The ending card: title, text, recap title, recap lines, story flag lines.
+	desk.sim.flags["robot_has_code"] = true
+	desk._show_ending()
+	await process_frame
+	var etxt := String(desk._overlay_text.get_parsed_text())
+	var e: Dictionary = desk.sim.ending()
+	check(etxt.contains(String(e["title"])) and etxt.contains(String(e["text"])), "bb escape: ending title + text shown literally: %s" % etxt)
+	check(etxt.contains("Recap " + BB_MARK), "bb escape: recap title shown literally")
+	check(etxt.count(BB_MARK) >= 5, "bb escape: recap files + flag line shown literally (%d markers)" % etxt.count(BB_MARK))
+	# One helper: desk.gd escapes only through _bb_escape (no stray inline replace).
+	var src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	check(src.count(".replace(\"[\", \"[lb]\")") == 1, "bb escape: desk.gd has exactly one '[' escape (in _bb_escape)")
+	desk.queue_free()
 	await process_frame

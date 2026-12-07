@@ -485,10 +485,10 @@ func _build_citation_slip() -> void:
 ## file_no is 1-based so the slip says which (already stamped) file it is about.
 func _citation_bbcode(slip: Dictionary, file_no: int) -> String:
 	var file_label := String(sim.content["shifts"]["citation_slip"].get("file_label", "File"))
-	var txt := "[b]%s  -  %s %d: %s[/b]\n" % [slip["title"], file_label, file_no, slip["name"]]
+	var txt := "[b]%s  -  %s %d: %s[/b]\n" % [_bb_escape(String(slip["title"])), _bb_escape(file_label), file_no, _bb_escape(String(slip["name"]))]
 	for line: String in slip["lines"]:
-		txt += "%s\n" % line
-	txt += "[i]%s[/i]" % slip["footer"]
+		txt += "%s\n" % _bb_escape(line)
+	txt += "[i]%s[/i]" % _bb_escape(String(slip["footer"]))
 	return txt
 
 
@@ -713,18 +713,18 @@ func _show_intro() -> void:
 	_refresh_glass("")
 	var rules_txt := "[b]Today's rules[/b]\n"
 	for r in shift.get("rules", []):
-		rules_txt += "- %s\n" % r["text"]
+		rules_txt += "- %s\n" % _bb_escape(String(r["text"]))
 	_rules_text.text = rules_txt
 	var changes_txt := ""
 	var change_lines := sim.rule_change_lines()
 	if not change_lines.is_empty():  # tell the player what changed on the rules panel the card covers
-		changes_txt = "\n\n[color=#%s]%s[/color]" % [C_ACCENT.darkened(0.25).to_html(false), "\n".join(change_lines).replace("[", "[lb]")]
+		changes_txt = "\n\n[color=#%s]%s[/color]" % [C_ACCENT.darkened(0.25).to_html(false), _bb_escape("\n".join(change_lines))]
 	var recal := sim.calibration_changes()
 	# On a recalibration day the card is full: the rule changes replace the SHARED intro line (it fits on day 5).
 	# A shift's own welcome is never dropped.
 	var has_welcome := String(sim.shift.get("welcome", "")) != ""
 	var intro := sim.intro_line() if changes_txt == "" or recal.is_empty() or has_welcome else ""
-	var body := intro + changes_txt if intro != "" else changes_txt.trim_prefix("\n\n")
+	var body := _bb_escape(intro) + changes_txt if intro != "" else changes_txt.trim_prefix("\n\n")
 	_overlay_text.text = "[center][b]%s[/b]\n\n%s\n\n%s[/center]" % [_bb_escape(sim.shift_title()), body, _bb_escape(sim.waiting_line())]
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Begin shift  (Enter)", _begin_cases))
@@ -756,17 +756,19 @@ func _show_case() -> void:
 	var price := sim.price_text(req)
 	var concluded := sim.is_concluded(c)
 	if sim.heartbeat_active() and not concluded:  # no heartbeat to hear on a file whose years are spent
-		price = "[url=price]%s[/url]" % price
+		price = "[url=price]%s[/url]" % _bb_escape(price)
+	else:
+		price = _bb_escape(price)
 	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
 	var note := sim.request_note(c)
 	# A file with the citizen's own words drops the spacer line above the request, so the note costs no height.
-	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [c["name"], "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _bb_escape(sim.years_line(c)), "" if note != "" else "\n"]
-	txt += "Requests: [b]%s[/b]\nPrice: %s" % [req["label"], price]
+	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _bb_escape(sim.years_line(c)), "" if note != "" else "\n"]
+	txt += "Requests: [b]%s[/b]\nPrice: %s" % [_bb_escape(String(req["label"])), price]
 	if note != "":
 		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)
 	var hint := sim.hint_for(case_index)
 	if hint != "":
-		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), sim.hint_label(), hint]
+		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), _bb_escape(sim.hint_label()), _bb_escape(hint)]
 	_file_text.text = txt
 	_file_portrait.visible = bool(c["named"])
 	_file_portrait.dead = concluded
@@ -918,7 +920,7 @@ func _show_directive() -> void:
 		_card_tween.kill()
 	_file_card.modulate.a = 0.0
 	var d := Content.directive_by_id(sim.content, String(sim.shift.get("directive", "")))
-	var txt := "[center][b]Directive from the Board[/b]\n\n%s[/center]" % d.get("text", "")
+	var txt := "[center][b]Directive from the Board[/b]\n\n%s[/center]" % _bb_escape(String(d.get("text", "")))
 	# The slip under the stamps is hidden by this overlay, so repeat the last file's citation here.
 	# The last STAMPED file of today (a pre-stamped, concluded file has no slip and must not hide one).
 	var last := {}
@@ -969,20 +971,22 @@ func _show_summary() -> void:
 	_update_status()
 
 
-## Data text shown inside BBCode: a literal "[" must not open a tag.
+## THE one escape helper: every piece of data text (data/*.json, names, sim lines) that goes into a
+## BBCode RichTextLabel passes through here, so a literal "[" never opens a tag. Markup is added by
+## desk.gd around the escaped text, never inside data.
 static func _bb_escape(t: String) -> String:
 	return t.replace("[", "[lb]")
 
 
 func _show_ending() -> void:
 	var e := sim.ending()
-	var txt := "[center][b]%s[/b]\n\n%s[/center]" % [e["title"], e["text"]]
+	var txt := "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(String(e["title"])), _bb_escape(String(e["text"]))]
 	# "Your choices": what the clerk did, so the ending reads as a consequence (data/endings.json recap).
 	var lines := sim.recap()
 	lines.append_array(sim.flag_recap())
 	if not lines.is_empty():
 		var title := String(sim.content["endings"].get("recap", {}).get("title", ""))
-		txt += "\n[center][color=#%s][font_size=%d]%s%s[/font_size][/color][/center]" % [C_RECAP.to_html(false), RECAP_FONT, ("[b]%s[/b]\n" % title) if title != "" else "", "\n".join(lines)]
+		txt += "\n[center][color=#%s][font_size=%d]%s%s[/font_size][/color][/center]" % [C_RECAP.to_html(false), RECAP_FONT, ("[b]%s[/b]\n" % _bb_escape(title)) if title != "" else "", _bb_escape("\n".join(lines))]
 	_overlay_text.text = txt
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Start over  (Enter)", func():
