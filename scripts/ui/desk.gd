@@ -25,6 +25,7 @@ const PORTRAIT_SIZE := Vector2(110, 132)
 const GLASS_PORTRAIT_SIZE := Vector2(120, 144)
 ## Height kept at the bottom of the Glass for the denied line (two lines of 15 px text plus padding).
 const GLASS_DENIED_H := 56.0
+const CONSEQUENCE_FONT := 15
 const CITATION_H := 136.0  ## space always reserved under the stamps for the slip, so they never jump
 
 ## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
@@ -85,6 +86,8 @@ var _glass_view: ColorRect
 var _glass_text: Label
 var _glass_denied: Label  # the latest unnamed denial's line, under the peek line (data/glass.json denied)
 var _status: Label
+var _consequence: Label  ## what the last stamp did, right of the status bar (test hook)
+var _consequence_tween: Tween
 var _citation_holder: Control
 var _citation: PanelContainer
 var _citation_text: RichTextLabel
@@ -194,8 +197,20 @@ func _build_ui() -> void:
 	_glass_btn = _button("Look into the City View", _peek)
 	right.add_child(_glass_btn)
 
+	# The status bar row: the shift and files left on the left; on the right, what the last stamp did
+	# (ShiftSim.consequence_line), one line, so every stamp shows its consequence without costing height.
+	var status_row := HBoxContainer.new()
+	status_row.add_theme_constant_override("separation", GAP * 2)
+	col.add_child(status_row)
 	_status = _label("", 16)
-	col.add_child(_status)
+	status_row.add_child(_status)
+	_consequence = _label("", CONSEQUENCE_FONT)
+	_consequence.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_consequence.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_consequence.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS  # a guard; tests keep every line inside
+	_consequence.clip_text = true
+	_consequence.add_theme_color_override("font_color", C_RECAP)
+	status_row.add_child(_consequence)
 
 	_build_concluded_slot()
 
@@ -718,6 +733,7 @@ func _show_intro() -> void:
 	_dim.visible = true
 	_set_desk_enabled(false)
 	_citation.visible = false
+	_show_consequence("")
 	_update_status()
 	_update_concluded_slot()
 	SmokeTrace.say("shift %d calibration %s heartbeat %s" % [sim.day, sim.calibration_id(), sim.heartbeat_active()])
@@ -802,7 +818,7 @@ func _conclude_current() -> void:
 		return
 	var c: Dictionary = sim.cases[case_index]
 	var old_text := String(_file_text.text)
-	sim.conclude(c)
+	_show_consequence(sim.consequence_line(sim.conclude(c)))  # nobody stamped it: clears the line
 	_play_stamp("concluded", old_text, 1.0, true)
 	_file_mark.visible = false
 	case_index += 1
@@ -836,6 +852,7 @@ func _stamp(verdict: String) -> void:
 	_play_stamp(verdict, old_text, old_wear, dies)
 	_tick_years(c, verdict, old_text)
 	_show_citation(sim.citation(entry), case_index + 1)
+	_show_consequence(sim.consequence_line(entry))
 	# The Glass shows her right after each approval, a little more worn each time (grey if this one took her last years).
 	if verdict == "approve" and c["named"]:
 		var who := String(c["citizen"])
@@ -846,6 +863,18 @@ func _stamp(verdict: String) -> void:
 	_update_status()
 	_update_concluded_slot()
 	_show_case()
+
+
+## Fades in the last stamp's consequence line ("" clears it), in muted ink: a report, not an order.
+func _show_consequence(line: String) -> void:
+	if _consequence_tween:
+		_consequence_tween.kill()
+	_consequence.text = line
+	_consequence.modulate.a = 0.0
+	if line == "":
+		return
+	_consequence_tween = create_tween()
+	_consequence_tween.tween_property(_consequence, "modulate:a", 0.85, 0.3).set_delay(SLAM_TIME)
 
 
 func _peek() -> void:
