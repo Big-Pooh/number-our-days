@@ -1981,10 +1981,13 @@ func _test_consequence_lines() -> void:
 				if bool(e["killed"]):
 					if c["named"]:
 						mira_deaths += 1
+						kill_ok = _check_soft(a.calibration_id() != "none" and a.calibration_id() != "retired", "seed %d: Mira dies at level years or later (her death lines may say 'empty')" % seed_value) and kill_ok
 						kill_ok = _check_soft(a.consequence_line(e) == String(g_lines.back()).replace("{name}", String(mira["name"])).replace("{glass}", a.glass_noun()), "seed %d: Mira's killing approval shows her death line" % seed_value) and kill_ok
 					else:
 						unnamed_deaths += 1
-						kill_ok = _check_soft(a.consequence_line(e) == String(vg["died"]).replace("{name}", String(c["name"])).replace("{glass}", a.glass_noun()), "seed %d day %d: unnamed death shows the died line" % [seed_value, a.day]) and kill_ok
+						var died_line := String(vg["died"]).replace("{name}", String(c["name"])).replace("{glass}", a.glass_noun())
+						kill_ok = _check_soft(a.consequence_line(e) == died_line, "seed %d day %d: unnamed death shows the died line" % [seed_value, a.day]) and kill_ok
+						kill_ok = _check_soft(a.glass_peek_line() == died_line, "seed %d day %d: a peek after an unnamed death shows the died line too" % [seed_value, a.day]) and kill_ok
 			a.choose_directive("comply")
 			a.end_shift()
 	check(kill_ok and mira_deaths == 20 and unnamed_deaths > 0, "approve-all, 20 seeds: 'killed' = the approval spent the last years; Mira dies once per run (%d), %d unnamed deaths show the died line" % [mira_deaths, unnamed_deaths])
@@ -2024,6 +2027,9 @@ func _test_desk_consequence() -> void:
 		desk._stamp(v)
 		stamped += 1
 		var want: String = desk.sim.consequence_line(desk.sim.history.back())
+		if v == "approve" and c["named"]:
+			ok = _check_soft(desk._consequence.text == "" and desk._glass_text.text == want, "Mira approved: her line in the Glass, not repeated in the status bar") and ok
+			continue
 		ok = _check_soft(want != "" and desk._consequence.text == want, "stamp %d (%s %s): consequence shown '%s'" % [stamped, v, c["name"], String(desk._consequence.text).left(40)]) and ok
 	check(ok and stamped == 4, "each stamp puts its own consequence line on the desk")
 	await process_frame

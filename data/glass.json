@@ -17,7 +17,7 @@
         "private_pod": "{name}'s pod glides over the towers, a little silver bead."
       },
       "denied": "{name} walks home past the shop windows with nothing new, humming anyway.",
-      "died": "{name} boards the Garden tram in a Retirement ribbon, waving. Nobody waves back."
+      "died": "{name} boards the Garden tram in a Retirement ribbon, waving goodbye to the shop windows."
     },
     "retired": {
       "idle": [

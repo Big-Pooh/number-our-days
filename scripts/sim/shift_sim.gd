@@ -328,7 +328,10 @@ func glass_peek_line() -> String:
 	# shift's stamp did, worded at TODAY's calibration level); older shifts never carry over.
 	var h := _glass_approved_entry()
 	if not h.is_empty():
-		return String(outcomes[h["request"]]).replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
+		# An approval that spent their last years shows the level's died line, as the consequence line did.
+		var died := String(vg.get("died", ""))
+		var text := died if bool(h.get("killed", false)) and died != "" else String(outcomes[h["request"]])
+		return text.replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
 	var idle: Array[String] = []
 	for lv: Dictionary in content["calibration"]["levels"]:
 		if lv["id"] == calibration_id() and String(lv.get("glass_peek", "")) != "":
@@ -345,7 +348,8 @@ func glass_peek_line() -> String:
 ## (named_glass_line; her death line once the approval spent her last years), her summary_denied line
 ## after a denial. Unnamed: data/glass.json levels.<today>.approved[request] after an approval, .died when
 ## that approval spent their last years (entry.killed; worded no further than the stamp mark), .denied
-## after a denial. "" for a concluded file or missing data. Pure, no rng.
+## after a denial. "" for a concluded file or missing data. Pure, no rng. Reads today's level and her
+## current wear, so call it right after decide() (as the desk does).
 func consequence_line(entry: Dictionary) -> String:
 	var verdict := String(entry.get("verdict", ""))
 	var who_name := String(entry.get("name", ""))

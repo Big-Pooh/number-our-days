@@ -841,8 +841,8 @@ func _stamp(verdict: String) -> void:
 		return
 	var old_text := String(_file_text.text)
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
-	var dies := verdict == "approve" and sim.approval_kills(c)
 	var entry := sim.decide(c, verdict)
+	var dies := bool(entry["killed"])
 	if not _heartbeat.is_flatlining():
 		_heartbeat.stop()  # the next price beats at its own pace; a flatline plays out
 	# A death gets no approval chime: the thunk, then (once the heartbeat exists) the flatline.
@@ -852,7 +852,8 @@ func _stamp(verdict: String) -> void:
 	_play_stamp(verdict, old_text, old_wear, dies)
 	_tick_years(c, verdict, old_text)
 	_show_citation(sim.citation(entry), case_index + 1)
-	_show_consequence(sim.consequence_line(entry))
+	# Her approval's line goes to the Glass below (with her face), so the status bar does not repeat it.
+	_show_consequence("" if verdict == "approve" and c["named"] else sim.consequence_line(entry))
 	# The Glass shows her right after each approval, a little more worn each time (grey if this one took her last years).
 	if verdict == "approve" and c["named"]:
 		var who := String(c["citizen"])
