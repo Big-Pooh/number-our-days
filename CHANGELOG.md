@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Tests: the headless suite now has a watchdog: if it ever runs past 5 minutes it stops with "SUITE HANG" and the name of the last check instead of hanging silently, and prints its run time. Two suites running at once no longer break each other's tool self-test.
 - Every stamp now shows what it did: right after you stamp a file, a line beside the status bar says what became of that citizen (a new lamp, going home without, or the Garden tram when the approval spent their last years). When Mira dies, the Glass and the end-of-shift card now say so instead of describing her alive; she gets more lines as she ages, and a shorter day-6 note.
 - Mira asks again for the trip outside the dome on day 7, when no rule stops it: a clerk who follows the rules now spends her last years on the final shift and sees her die on the desk. Test bots conclude her file after her death (golden updated).
 - After Mira dies, her next file still comes to the desk, already stamped (grey mark, grey face), with no stamp buttons; it rests a moment and leaves by itself. A small grey slot in the corner keeps her name ("Concluded: Mira Calder", "Dead: ..." once the desk tells the truth). The shift summary says her file came already stamped.

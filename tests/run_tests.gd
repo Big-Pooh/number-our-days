@@ -11,14 +11,28 @@ const SLICE_DAYS := 7
 ## unbreakable label this wide still fits every file at 1280x720 (incl. the long day-1 tip), and that every
 ## real label stays inside it. Raise only with that test green.
 const REQUEST_LABEL_BUDGET_PX := 340.0
+## Suite watchdog (backlog "Suite hang", 2026-12-07): a normal run takes ~1 min (3 concurrent runs on 2 CPUs:
+## ~70 s each). Past this, the suite prints "SUITE HANG ... last check: <name>" and kills itself.
+## Run tools/test.sh with an outer timeout above this (e.g. 600 s) so the watchdog can speak first.
+const SUITE_WATCHDOG_S := 300.0
+const SuiteWatchdog := preload("res://tests/suite_watchdog.gd")
 
 var passed := 0
 var failed := 0
 var content: Dictionary
+var _watchdog := SuiteWatchdog.new()
+var _suite_start_ms := 0
 
 
 func _initialize() -> void:
+	_suite_start_ms = Time.get_ticks_msec()
+	_watchdog.start(SUITE_WATCHDOG_S)
 	_run()
+
+
+# The watchdog stays on through the audio settle and quit(); joined here at shutdown.
+func _finalize() -> void:
+	_watchdog.stop()
 
 
 func _run() -> void:
@@ -90,6 +104,8 @@ func _run() -> void:
 	await _test_desk_death()
 	_test_concluded_sim()
 	await _test_desk_concluded()
+	await _test_suite_watchdog()
+	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
 	print("%d passed, %d failed" % [passed, failed])
 	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
 	await create_timer(ToneVoice.EXIT_SETTLE_S).timeout
@@ -97,6 +113,7 @@ func _run() -> void:
 
 
 func check(cond: bool, name: String) -> void:
+	_watchdog.note(name)
 	if cond:
 		passed += 1
 	else:
@@ -1782,7 +1799,8 @@ func _test_test_sh_error_grep() -> void:
 	var text := FileAccess.get_file_as_string("res://tools/test.sh")
 	check(text.contains("^ERROR:"), "test.sh: failure grep includes engine ^ERROR: lines")
 	check(text.contains("SCRIPT ERROR") and text.contains("Parse Error"), "test.sh: still fails on SCRIPT ERROR and Parse Error")
-	var dir := OS.get_user_data_dir().path_join("test_sh_fakes")
+	# Per-process dir: two suites running at once (reviewer agents) removed each other's fakes (2026-12-07).
+	var dir := OS.get_user_data_dir().path_join("test_sh_fakes_%d" % OS.get_process_id())
 	DirAccess.make_dir_recursive_absolute(dir)
 	# Exact exit codes plus the marker, so a missing tool (127) can never pass as "failed on purpose".
 	var r := _run_test_sh_with_fake(dir, "clean.sh", "1 passed, 0 failed\\n")
@@ -4015,4 +4033,24 @@ func _test_desk_concluded() -> void:
 	desk._heartbeat.stop()
 	await process_frame
 	frame.queue_free()
+	await process_frame
+
+
+# ---------- suite watchdog (Suite hang, 2026-12-07) ----------
+
+func _test_suite_watchdog() -> void:
+	var src := FileAccess.get_file_as_string("res://tests/run_tests.gd")
+	check(src.contains("_watchdog.start(SUITE_WATCHDOG_S)") and src.contains("_watchdog.note(name)"),
+		"watchdog: the suite starts it and every check() feeds it the check name")
+	check(SUITE_WATCHDOG_S >= 120.0 and SUITE_WATCHDOG_S <= 540.0,
+		"watchdog: limit leaves room for a loaded run (>= 2 min) and fires before a 10-min outer timeout")
+	# A child blocks its main thread; its 1 s watchdog must kill it with the hang line and last check name.
+	var out := []
+	var t0 := Time.get_ticks_msec()
+	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "-s", "res://tests/watchdog_child.gd"], out, true)
+	var secs := (Time.get_ticks_msec() - t0) / 1000.0
+	var text := "\n".join(out)
+	check(code != 0 and not text.contains("WATCHDOG_CHILD_NOT_KILLED"), "watchdog: a blocked main thread is killed (exit %d after %.1f s)" % [code, secs])
+	check(text.contains("SUITE HANG after 1 s; last check: watchdog child check"), "watchdog: the hang line names the last check")
+	check(secs < 12.0, "watchdog: the kill comes well before the child's 15 s block ends (%.1f s)" % secs)
 	await process_frame
