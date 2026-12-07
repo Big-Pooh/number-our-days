@@ -109,6 +109,8 @@ func _run() -> void:
 	await _test_desk_roll_call()
 	_test_payoffs_sim()
 	await _test_desk_payoffs()
+	_test_ending_sky_sim()
+	await _test_desk_ending_sky()
 	await _test_suite_watchdog()
 	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
 	print("%d passed, %d failed" % [passed, failed])
@@ -4523,5 +4525,100 @@ func _test_desk_payoffs() -> void:
 	await process_frame
 	desk._show_summary()
 	check(not desk._roll_payoff.visible and String(desk._roll_payoff.text) == "", "a summary after an ending card shows no payoff lines")
+	frame.queue_free()
+	await process_frame
+
+
+## WCAG contrast ratio between two opaque colours (sRGB -> linear relative luminance).
+func _contrast(a: Color, b: Color) -> float:
+	var lum := func(c: Color) -> float:
+		var ch := func(v: float) -> float:
+			return v / 12.92 if v <= 0.04045 else pow((v + 0.055) / 1.055, 2.4)
+		return 0.2126 * ch.call(c.r) + 0.7152 * ch.call(c.g) + 0.0722 * ch.call(c.b)
+	var la: float = lum.call(a)
+	var lb: float = lum.call(b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+
+## Backlog "Ending roll call, slice 2b": the final sky (pure parts).
+func _test_ending_sky_sim() -> void:
+	var desk_script: GDScript = load("res://scripts/ui/desk.gd")
+	var consts := desk_script.get_script_constant_map()
+	var smog_col: Color = consts["C_SMOG"]
+	var bg: Color = consts["C_BG"]
+	check(EndingSky.sky_colour(0.0, smog_col).is_equal_approx(EndingSky.SKY_CLEAN) and EndingSky.sky_colour(1.0, smog_col).is_equal_approx(smog_col) and EndingSky.sky_colour(2.0, smog_col).is_equal_approx(smog_col), "final sky: clear at 0 smog, the smog colour at full (clamped)")
+	# Readable over the sky at its strongest, at any smog: the roll call (C_RECAP) and the ink (C_INK).
+	var worst := 99.0
+	for i in 11:
+		var top := EndingSky.top_colour(i / 10.0, smog_col, bg)
+		worst = minf(worst, minf(_contrast(top, consts["C_RECAP"]), _contrast(top, consts["C_INK"])))
+	check(worst >= 4.5, "final sky: text over its strongest tint keeps WCAG contrast >= 4.5 (worst %.2f)" % worst)
+	# Wordless and visible: the clean and the smoggy top differ clearly from each other.
+	var clean := EndingSky.top_colour(0.0, smog_col, bg)
+	var dirty := EndingSky.top_colour(1.0, smog_col, bg)
+	check(absf(clean.b - dirty.b) + absf(clean.r - dirty.r) + absf(clean.g - dirty.g) > 0.15, "final sky: clean and smoggy skies look different (%s vs %s)" % [clean.to_html(false), dirty.to_html(false)])
+	# The sun: there in clean air, lower in the margin as smog rises, gone at full smog; never below the margin.
+	var sz := Vector2(1232, 672)
+	var margin: float = consts["MARGIN"] - consts["OVERLAY_BORDER"]
+	var prev := INF
+	var sun_ok := true
+	for i in 11:
+		var shapes := EndingSky.sky_shapes(i / 10.0, smog_col, sz)
+		check(shapes[0]["name"] == "sky" and shapes[0]["points"].size() == shapes[0]["colors"].size(), "final sky: sky shape at smog %.1f" % (i / 10.0))
+		var low := 0.0
+		for sh: Dictionary in shapes:
+			if sh["name"] == "sun":
+				for pt: Vector2 in sh["points"]:
+					low = maxf(low, pt.y)
+					sun_ok = sun_ok and pt.y >= 0.0 and pt.y <= margin
+		sun_ok = sun_ok and low <= prev + 0.001
+		prev = low
+	check(sun_ok, "final sky: the sun stays inside the card's top margin (<= %.0f px) and sinks as smog rises" % margin)
+	var has_sun := func(s: float) -> bool:
+		return EndingSky.sky_shapes(s, smog_col, sz).any(func(sh): return sh["name"] == "sun")
+	check(has_sun.call(0.0) and not has_sun.call(1.0) and not has_sun.call(EndingSky.SUN_HIDDEN_AT), "final sky: a sun in clean air, none in full smog")
+	check(EndingSky.sky_shapes(0.0, smog_col, Vector2.ZERO).is_empty(), "final sky: nothing to draw at zero size")
+
+
+func _test_desk_ending_sky() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var sky: EndingSky = desk._ending_sky
+	check(sky != null and not sky.visible, "final sky: hidden on the intro card")
+	check(sky.get_parent() == desk._overlay and sky.get_index() < desk._roll_text.get_parent().get_index(), "final sky: drawn behind the card's text")
+	check(sky.mouse_filter == Control.MOUSE_FILTER_IGNORE, "final sky: never takes the mouse (the roll call still scrolls)")
+	var smogs: Array[float] = []
+	for policy: String in ["approve_all", "deny_all"]:
+		var sim := play(9, policy, _all("refuse"), true)
+		desk.sim = sim
+		desk._show_ending()
+		check(is_zero_approx(sky.modulate.a) and desk._sky_tween != null and desk._sky_tween.is_valid(), "final sky (%s): starts invisible and fades in" % policy)
+		await process_frame
+		await process_frame
+		smogs.append(sky.smog)
+		check(sky.visible and is_equal_approx(sky.smog, sim.smog()), "final sky (%s): shown with the run's smog %.2f" % [policy, sim.smog()])
+		desk._sky_tween.custom_step(desk.SKY_FADE_IN + 0.1)
+		check(is_equal_approx(sky.modulate.a, 1.0), "final sky (%s): fully in after %.1f s" % [policy, desk.SKY_FADE_IN])
+		desk._refresh_glass("")
+		check(desk._glass_view.color == EndingSky.sky_colour(sim.smog(), desk.C_SMOG), "final sky (%s): the same colour as the Glass sky" % policy)
+		# It fills the card inside the border.
+		var drawn := Rect2(sky.global_position - Vector2(sky.bleed, sky.bleed), sky.size + Vector2(sky.bleed, sky.bleed) * 2.0)
+		var inner: Rect2 = desk._overlay.get_global_rect().grow(-float(desk.OVERLAY_BORDER))
+		check(drawn.position.is_equal_approx(inner.position) and drawn.size.is_equal_approx(inner.size), "final sky (%s): covers the card inside its border (%s vs %s)" % [policy, drawn, inner])
+	check(smogs[0] > smogs[1], "final sky: approve-all leaves a smoggier sky than deny-all (%.2f vs %.2f)" % [smogs[0], smogs[1]])
+	# Start over and any later centred card: no sky, fade stopped.
+	check(desk.handle_key(KEY_ENTER), "final sky: Enter starts over")
+	await process_frame
+	check(not sky.visible and not desk._sky_tween.is_valid(), "Start over: no final sky on the intro card, fade stopped")
+	desk._show_ending()
+	await process_frame
+	desk._show_summary()
+	check(not sky.visible, "a summary after an ending card shows no final sky")
 	frame.queue_free()
 	await process_frame
