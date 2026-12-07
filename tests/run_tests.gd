@@ -109,7 +109,7 @@ func _run() -> void:
 	await _test_desk_roll_call()
 	_test_payoffs_sim()
 	await _test_desk_payoffs()
-	_test_ending_sky_sim()
+	_test_ending_sky_pure()
 	await _test_desk_ending_sky()
 	await _test_suite_watchdog()
 	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
@@ -4541,7 +4541,7 @@ func _contrast(a: Color, b: Color) -> float:
 
 
 ## Backlog "Ending roll call, slice 2b": the final sky (pure parts).
-func _test_ending_sky_sim() -> void:
+func _test_ending_sky_pure() -> void:
 	var desk_script: GDScript = load("res://scripts/ui/desk.gd")
 	var consts := desk_script.get_script_constant_map()
 	var smog_col: Color = consts["C_SMOG"]
@@ -4575,9 +4575,36 @@ func _test_ending_sky_sim() -> void:
 		prev = low
 	check(sun_ok, "final sky: the sun stays inside the card's top margin (<= %.0f px) and sinks as smog rises" % margin)
 	var has_sun := func(s: float) -> bool:
-		return EndingSky.sky_shapes(s, smog_col, sz).any(func(sh): return sh["name"] == "sun")
+		return EndingSky.sky_shapes(s, smog_col, sz).any(func(sh: Dictionary) -> bool: return sh["name"] == "sun")
 	check(has_sun.call(0.0) and not has_sun.call(1.0) and not has_sun.call(EndingSky.SUN_HIDDEN_AT), "final sky: a sun in clean air, none in full smog")
 	check(EndingSky.sky_shapes(0.0, smog_col, Vector2.ZERO).is_empty(), "final sky: nothing to draw at zero size")
+	# Every shape can be drawn (draw_polygon fails silently on a shape it cannot triangulate), at rest and alone.
+	var tri_ok := true
+	for i in 101:
+		for st: float in [0.0, 0.5, 1.0]:
+			for sh: Dictionary in EndingSky.sky_shapes(i / 100.0, smog_col, sz, st):
+				tri_ok = tri_ok and not Geometry2D.triangulate_polygon(sh["points"]).is_empty()
+	check(tri_ok, "final sky: every sky and sun shape triangulates (smog 0..1, strength 0/0.5/1)")
+	# No tint on the card's border: the inner corners are rounded like the card.
+	var corner_pt := Vector2(0.5, 0.5)
+	var full: PackedVector2Array = EndingSky.sky_shapes(0.0, smog_col, sz, 1.0)[0]["points"]
+	check(not Geometry2D.is_point_in_polygon(corner_pt, full) and Geometry2D.is_point_in_polygon(sz * 0.5, full) and is_equal_approx(EndingSky.CORNER, float(consts["OVERLAY_CORNER"] - consts["OVERLAY_BORDER"])), "final sky: rounded like the card's inner corners (no tint on the border)")
+	# Alone (strength 1) the sky is opaque over the whole card; at rest it is the faint tint above.
+	var alone: Dictionary = EndingSky.sky_shapes(1.0, smog_col, sz, 1.0)[0]
+	var rest: Dictionary = EndingSky.sky_shapes(1.0, smog_col, sz, 0.0)[0]
+	var ys := func(sh: Dictionary) -> float:
+		var m := 0.0
+		for pt: Vector2 in sh["points"]:
+			m = maxf(m, pt.y)
+		return m
+	var alphas_alone := true
+	for c: Color in alone["colors"]:
+		alphas_alone = alphas_alone and is_equal_approx(c.a, 1.0)
+	check(alphas_alone and is_equal_approx(ys.call(alone), sz.y), "final sky alone: opaque over the whole card")
+	var top_a := 0.0
+	for c: Color in rest["colors"]:
+		top_a = maxf(top_a, c.a)
+	check(is_equal_approx(top_a, EndingSky.MAX_TINT) and is_equal_approx(ys.call(rest), sz.y * EndingSky.FADE), "final sky at rest: MAX_TINT at the top, faded out by FADE")
 
 
 func _test_desk_ending_sky() -> void:
@@ -4598,27 +4625,45 @@ func _test_desk_ending_sky() -> void:
 		var sim := play(9, policy, _all("refuse"), true)
 		desk.sim = sim
 		desk._show_ending()
-		check(is_zero_approx(sky.modulate.a) and desk._sky_tween != null and desk._sky_tween.is_valid(), "final sky (%s): starts invisible and fades in" % policy)
+		check(is_zero_approx(sky.modulate.a) and is_equal_approx(sky.strength, 1.0) and desk._sky_tween != null and desk._sky_tween.is_valid(), "final sky (%s): starts invisible, at full strength, and fades in" % policy)
+		var words_hidden := true
+		for t: Control in desk._ending_words():
+			words_hidden = words_hidden and is_zero_approx(t.modulate.a)
+		check(words_hidden and desk._overlay_buttons.modulate.a == 1.0, "final sky (%s): the card opens on the sky alone (words hidden, Start over still shown)" % policy)
 		await process_frame
 		await process_frame
 		smogs.append(sky.smog)
 		check(sky.visible and is_equal_approx(sky.smog, sim.smog()), "final sky (%s): shown with the run's smog %.2f" % [policy, sim.smog()])
-		desk._sky_tween.custom_step(desk.SKY_FADE_IN + 0.1)
-		check(is_equal_approx(sky.modulate.a, 1.0), "final sky (%s): fully in after %.1f s" % [policy, desk.SKY_FADE_IN])
+		desk._sky_tween.custom_step(desk.SKY_FADE_IN + desk.SKY_HOLD - 0.1)
+		var still_alone := is_equal_approx(sky.modulate.a, 1.0) and is_equal_approx(sky.strength, 1.0)
+		for t: Control in desk._ending_words():
+			still_alone = still_alone and is_zero_approx(t.modulate.a)
+		check(still_alone, "final sky (%s): the sky holds alone, fully in" % policy)
+		desk._sky_tween.custom_step(desk.SKY_SETTLE + 0.2)
+		var settled := is_zero_approx(sky.strength) and is_equal_approx(sky.modulate.a, 1.0)
+		for t: Control in desk._ending_words():
+			settled = settled and is_equal_approx(t.modulate.a, 1.0)
+		check(settled, "final sky (%s): then settles to its tint with every word faded in (%.1f s)" % [policy, desk.SKY_REVEAL])
 		desk._refresh_glass("")
 		check(desk._glass_view.color == EndingSky.sky_colour(sim.smog(), desk.C_SMOG), "final sky (%s): the same colour as the Glass sky" % policy)
 		# It fills the card inside the border.
 		var drawn := Rect2(sky.global_position - Vector2(sky.bleed, sky.bleed), sky.size + Vector2(sky.bleed, sky.bleed) * 2.0)
 		var inner: Rect2 = desk._overlay.get_global_rect().grow(-float(desk.OVERLAY_BORDER))
 		check(drawn.position.is_equal_approx(inner.position) and drawn.size.is_equal_approx(inner.size), "final sky (%s): covers the card inside its border (%s vs %s)" % [policy, drawn, inner])
+	# Note: the golden bots' planet scores can move with data (e.g. "Mira reaches more players"); approve-all
+	# (planet ~100) vs deny-all (planet < 0) is a wide gap, but re-check it if either plan changes.
 	check(smogs[0] > smogs[1], "final sky: approve-all leaves a smoggier sky than deny-all (%.2f vs %.2f)" % [smogs[0], smogs[1]])
-	# Start over and any later centred card: no sky, fade stopped.
-	check(desk.handle_key(KEY_ENTER), "final sky: Enter starts over")
+	# Start over (mid-reveal) and any later centred card: no sky, fade stopped.
+	desk._show_ending()
+	check(desk.handle_key(KEY_ENTER), "final sky: Enter starts over, even while the sky is still alone")
 	await process_frame
-	check(not sky.visible and not desk._sky_tween.is_valid(), "Start over: no final sky on the intro card, fade stopped")
+	var words_back := true
+	for t: Control in desk._ending_words():
+		words_back = words_back and is_equal_approx(t.modulate.a, 1.0)
+	check(not sky.visible and not desk._sky_tween.is_valid() and words_back, "Start over mid-reveal: no final sky on the intro card, fade stopped, its text not left invisible")
 	desk._show_ending()
 	await process_frame
 	desk._show_summary()
-	check(not sky.visible, "a summary after an ending card shows no final sky")
+	check(not sky.visible and is_equal_approx(desk._overlay_text.modulate.a, 1.0), "a summary after an ending card (mid-reveal) shows no final sky, and its text")
 	frame.queue_free()
 	await process_frame

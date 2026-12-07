@@ -51,7 +51,11 @@ const ROLL_FONT := 14
 const ROLL_COLUMNS := 3
 const ROLL_SCROLL_DELAY := 2.0  ## a long roll call rolls up by itself like end credits, after this pause
 const OVERLAY_BORDER := 3
-const SKY_FADE_IN := 2.0  ## the ending card's final sky fades in over this many seconds
+const OVERLAY_CORNER := 8
+const SKY_FADE_IN := 1.0  ## the ending card opens on its sky alone: it fades in over this many seconds,
+const SKY_HOLD := 1.5  ## holds alone this long,
+const SKY_SETTLE := 1.0  ## then settles to its faint tint while the words fade in over this long
+const SKY_REVEAL := SKY_FADE_IN + SKY_HOLD + SKY_SETTLE
 const ROLL_SCROLL_PER_PX := 0.04  ## seconds per pixel of overflow (~1 s per row)
 
 ## Keyboard shortcuts. Each key presses the matching on-screen button, so a key can never do
@@ -245,7 +249,7 @@ func _build_ui() -> void:
 	osb.bg_color = C_BG
 	osb.border_color = C_ACCENT
 	osb.set_border_width_all(OVERLAY_BORDER)
-	osb.set_corner_radius_all(8)
+	osb.set_corner_radius_all(OVERLAY_CORNER)
 	osb.set_content_margin_all(MARGIN)
 	_overlay.add_theme_stylebox_override("panel", osb)
 	# The final sky (ending card only), drawn behind the card's content: wordless (backlog slice 2b).
@@ -766,6 +770,8 @@ func _set_overlay_full(on: bool) -> void:
 			_roll_tween.kill()
 		if _sky_tween:
 			_sky_tween.kill()
+		for t: Control in _ending_words():
+			t.modulate.a = 1.0
 		_roll_text.text = ""
 		_roll_payoff.text = ""
 		_roll_named.text = ""
@@ -1075,14 +1081,28 @@ func _show_ending() -> void:
 		_show_intro()))
 
 
-## The ending card's sky takes the Glass colour the Planet score left (sim.smog()), fading in slowly.
+## The ending card opens on its sky alone (sim.smog(), the Glass colour): the sky fades in at full strength
+## and holds, then settles to its faint tint while the words fade in over it (wordless; backlog slice 2b).
+## The Start over button stays usable throughout.
 func _show_final_sky() -> void:
 	if _sky_tween:
 		_sky_tween.kill()
 	_ending_sky.set_smog(sim.smog())
+	_ending_sky.strength = 1.0
 	_ending_sky.modulate.a = 0.0
+	for t: Control in _ending_words():
+		t.modulate.a = 0.0
 	_sky_tween = create_tween()
 	_sky_tween.tween_property(_ending_sky, "modulate:a", 1.0, SKY_FADE_IN)
+	_sky_tween.tween_interval(SKY_HOLD)
+	_sky_tween.tween_property(_ending_sky, "strength", 0.0, SKY_SETTLE)
+	for t: Control in _ending_words():
+		_sky_tween.parallel().tween_property(t, "modulate:a", 1.0, SKY_SETTLE)
+
+
+## The ending card's words, faded in over the final sky (the buttons are not among them).
+func _ending_words() -> Array[Control]:
+	return [_roll_text, _roll_payoff, _roll_named, _overlay_text]
 
 
 ## The roll call (ShiftSim.roll_call): title, the approved unnamed names in ROLL_COLUMNS columns (scrolls
@@ -1115,7 +1135,7 @@ func _show_roll_call(rc: Dictionary) -> void:
 	_roll_payoff.visible = not payoffs.is_empty()
 	_roll_named.text = "[center][b]%s[/b][/center]" % _bb_escape("\n".join(rc["named"]))
 	_roll_tween = create_tween()
-	_roll_tween.tween_interval(ROLL_SCROLL_DELAY)
+	_roll_tween.tween_interval(SKY_REVEAL + ROLL_SCROLL_DELAY)  # counted from when the words have faded in
 	_roll_tween.tween_callback(_roll_up)
 
 
