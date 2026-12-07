@@ -1812,8 +1812,45 @@ func _test_test_sh_error_grep() -> void:
 	check(r.code == 1 and String(r.out).contains(FAKE_MARKER), "test.sh: SCRIPT ERROR still fails the run (exit %d)" % r.code)
 	r = _run_test_sh_with_fake(dir, "mid_word.sh", "Godot Engine v4.7.2\\nFAIL: not an ERROR: at line start\\n1 passed, 0 failed\\n")
 	check(r.code == 0, "test.sh: ERROR: only counts at the start of a line (exit %d)" % r.code)
+	check(String(r.out).contains("test.sh: import") and String(r.out).contains("test.sh: suite"),
+		"test.sh: announces each step (import, suite) so a hang names its step")
+	_test_test_sh_timeouts(dir)
 	DirAccess.remove_absolute(dir)
 	check(not DirAccess.dir_exists_absolute(dir), "test.sh self-test leaves no fake files behind")
+
+
+# Suite hang, part 2 (2026-12-07): both Godot calls read no stdin and run under timeout/gtimeout when
+# present; a hang in either step FAILS the run and names the step. The fakes hang for 30 s under a 1 s
+# TEST_SH_TIMEOUT; on a machine with neither tool (stock macOS) only the text checks run.
+func _test_test_sh_timeouts(dir: String) -> void:
+	var text := FileAccess.get_file_as_string("res://tools/test.sh")
+	check(text.contains("--import </dev/null") and text.contains("tests/run_tests.gd </dev/null"), "test.sh: both Godot calls read stdin from /dev/null")
+	check(text.contains("TIMED OUT") and text.contains("command -v timeout"), "test.sh: Godot steps run under timeout when available")
+	var probe := []
+	if OS.execute("sh", ["-c", "command -v timeout || command -v gtimeout"], probe) != 0:
+		print("  (no timeout/gtimeout on this machine: test.sh timeout fakes skipped)")
+		return
+	var cases := [
+		["hang_import.sh", "#!/bin/sh\necho %s\nsleep 30\nexit 0\n" % FAKE_MARKER, "test.sh: import TIMED OUT"],
+		["hang_suite.sh", "#!/bin/sh\necho %s\ncase \"$*\" in *--import*) exit 0;; esac\nsleep 30\nexit 0\n" % FAKE_MARKER, "test.sh: suite TIMED OUT"],
+	]
+	for c in cases:
+		var fake := dir.path_join(c[0])
+		var f := FileAccess.open(fake, FileAccess.WRITE)
+		if f == null:
+			check(false, "test.sh: could not write fake " + c[0])
+			continue
+		f.store_string(String(c[1]))
+		f.close()
+		OS.execute("chmod", ["+x", fake])
+		var out := []
+		var t0 := Time.get_ticks_msec()
+		var code := OS.execute("env", ["GODOT=" + fake, "TEST_SH_TIMEOUT=1", "bash", ProjectSettings.globalize_path("res://tools/test.sh")], out, true)
+		var secs := (Time.get_ticks_msec() - t0) / 1000.0
+		DirAccess.remove_absolute(fake)
+		var o := "\n".join(out)
+		check(code == 1 and o.contains(c[2]) and secs < 20.0,
+			"test.sh: a hung fake (%s) fails the run with '%s' (exit %d, %.1f s)" % [c[0], c[2], code, secs])
 
 
 ## Glass vignettes (data/glass.json, 2026-12-03): >= 3 idle lines and an outcome for every request at every
