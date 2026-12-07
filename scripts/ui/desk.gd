@@ -25,6 +25,7 @@ const PORTRAIT_SIZE := Vector2(110, 132)
 const GLASS_PORTRAIT_SIZE := Vector2(120, 144)
 ## Height kept at the bottom of the Glass for the denied line (two lines of 15 px text plus padding).
 const GLASS_DENIED_H := 56.0
+const CONSEQUENCE_FONT := 15
 const CITATION_H := 136.0  ## space always reserved under the stamps for the slip, so they never jump
 
 ## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
@@ -45,6 +46,17 @@ const RECAL_TYPE_PER_CHAR := 0.06
 const RECAL_ROW_GAP := 0.35
 ## The intro/directive/summary card. Tall enough for the intro plus three recalibrated labels.
 const OVERLAY_SIZE := Vector2(760, 440)
+const ROLL_MIN_H := 120.0  ## the ending card's roll call takes the room the ending text leaves, at least this
+const ROLL_FONT := 14
+const ROLL_COLUMNS := 3
+const ROLL_SCROLL_DELAY := 2.0  ## a long roll call rolls up by itself like end credits, after this pause
+const OVERLAY_BORDER := 3
+const OVERLAY_CORNER := 8
+const SKY_FADE_IN := 1.0  ## the ending card opens on its sky alone: it fades in over this many seconds,
+const SKY_HOLD := 1.5  ## holds alone this long,
+const SKY_SETTLE := 1.0  ## then settles to its faint tint while the words fade in over this long
+const SKY_REVEAL := SKY_FADE_IN + SKY_HOLD + SKY_SETTLE
+const ROLL_SCROLL_PER_PX := 0.04  ## seconds per pixel of overflow (~1 s per row)
 
 ## Keyboard shortcuts. Each key presses the matching on-screen button, so a key can never do
 ## anything the mouse could not do at that moment (disabled/hidden buttons ignore their key).
@@ -85,6 +97,8 @@ var _glass_view: ColorRect
 var _glass_text: Label
 var _glass_denied: Label  # the latest unnamed denial's line, under the peek line (data/glass.json denied)
 var _status: Label
+var _consequence: Label  ## what the last stamp did, right of the status bar (test hook)
+var _consequence_tween: Tween
 var _citation_holder: Control
 var _citation: PanelContainer
 var _citation_text: RichTextLabel
@@ -92,6 +106,12 @@ var _citation_tween: Tween
 var _overlay: PanelContainer
 var _dim: ColorRect
 var _overlay_text: RichTextLabel
+var _roll_text: RichTextLabel  ## ending card only: every approved unnamed name, in truth labels (test hook)
+var _roll_payoff: RichTextLabel  ## ending card only: one line per answered directive's payoff (test hook)
+var _roll_named: RichTextLabel  ## ending card only: the named citizen(s), last, never scrolled away (test hook)
+var _roll_tween: Tween  ## scrolls a long roll call up once (test hook)
+var _ending_sky: EndingSky  ## ending card only: the final sky behind the roll call, as the Planet score left it (test hook)
+var _sky_tween: Tween  ## fades the final sky in (test hook)
 var _overlay_buttons: BoxContainer
 var _recal_box: VBoxContainer
 var _recal_tween: Tween
@@ -194,8 +214,20 @@ func _build_ui() -> void:
 	_glass_btn = _button("Look into the City View", _peek)
 	right.add_child(_glass_btn)
 
+	# The status bar row: the shift and files left on the left; on the right, what the last stamp did
+	# (ShiftSim.consequence_line), one line, so every stamp shows its consequence without costing height.
+	var status_row := HBoxContainer.new()
+	status_row.add_theme_constant_override("separation", GAP * 2)
+	col.add_child(status_row)
 	_status = _label("", 16)
-	col.add_child(_status)
+	status_row.add_child(_status)
+	_consequence = _label("", CONSEQUENCE_FONT)
+	_consequence.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_consequence.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_consequence.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS  # a guard; tests keep every line inside
+	_consequence.clip_text = true
+	_consequence.add_theme_color_override("font_color", C_RECAP)
+	status_row.add_child(_consequence)
 
 	_build_concluded_slot()
 
@@ -216,13 +248,43 @@ func _build_ui() -> void:
 	var osb := StyleBoxFlat.new()
 	osb.bg_color = C_BG
 	osb.border_color = C_ACCENT
-	osb.set_border_width_all(3)
-	osb.set_corner_radius_all(8)
+	osb.set_border_width_all(OVERLAY_BORDER)
+	osb.set_corner_radius_all(OVERLAY_CORNER)
 	osb.set_content_margin_all(MARGIN)
 	_overlay.add_theme_stylebox_override("panel", osb)
+	# The final sky (ending card only), drawn behind the card's content: wordless (backlog slice 2b).
+	_ending_sky = EndingSky.new()
+	_ending_sky.smog_col = C_SMOG
+	_ending_sky.bleed = MARGIN - OVERLAY_BORDER
+	_ending_sky.visible = false
+	_overlay.add_child(_ending_sky)
 	var ov := VBoxContainer.new()
 	ov.add_theme_constant_override("separation", GAP)
 	_overlay.add_child(ov)
+	# The ending's roll call (hidden on every other card): a scrolling table, then the named line.
+	_roll_text = _rich(ROLL_FONT)
+	_roll_text.custom_minimum_size.y = ROLL_MIN_H
+	_roll_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_roll_text.add_theme_color_override("default_color", C_RECAP)
+	_roll_text.visible = false
+	# The player scrolling the list themselves stops the roll-up (it never pulls the view back).
+	_roll_text.gui_input.connect(func(ev: InputEvent):
+		if (ev is InputEventMouseButton or ev is InputEventPanGesture) and _roll_tween:
+			_roll_tween.kill())
+	ov.add_child(_roll_text)
+	# Then what the directives did (ShiftSim.payoff_lines), between the list and the named line.
+	_roll_payoff = _rich(RECAP_FONT)
+	_roll_payoff.add_theme_font_size_override("italics_font_size", RECAP_FONT)
+	_roll_payoff.add_theme_color_override("default_color", C_RECAP)
+	_roll_payoff.fit_content = true
+	_roll_payoff.scroll_active = false
+	_roll_payoff.visible = false
+	ov.add_child(_roll_payoff)
+	_roll_named = _rich(18)
+	_roll_named.fit_content = true
+	_roll_named.scroll_active = false
+	_roll_named.visible = false
+	ov.add_child(_roll_named)
 	_overlay_text = _rich(20)
 	_overlay_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	ov.add_child(_overlay_text)
@@ -470,10 +532,10 @@ func _build_citation_slip() -> void:
 ## file_no is 1-based so the slip says which (already stamped) file it is about.
 func _citation_bbcode(slip: Dictionary, file_no: int) -> String:
 	var file_label := String(sim.content["shifts"]["citation_slip"].get("file_label", "File"))
-	var txt := "[b]%s  -  %s %d: %s[/b]\n" % [slip["title"], file_label, file_no, slip["name"]]
+	var txt := "[b]%s  -  %s %d: %s[/b]\n" % [_bb_escape(String(slip["title"])), _bb_escape(file_label), file_no, _bb_escape(String(slip["name"]))]
 	for line: String in slip["lines"]:
-		txt += "%s\n" % line
-	txt += "[i]%s[/i]" % slip["footer"]
+		txt += "%s\n" % _bb_escape(line)
+	txt += "[i]%s[/i]" % _bb_escape(String(slip["footer"]))
 	return txt
 
 
@@ -686,8 +748,38 @@ func _press(b: BaseButton) -> bool:
 
 # ---------- Flow ----------
 
+## The ending is its own full-screen card (roll call on top); every other card is the centred OVERLAY_SIZE one.
+func _set_overlay_full(on: bool) -> void:
+	_overlay.anchor_left = 0.0 if on else 0.5
+	_overlay.anchor_top = 0.0 if on else 0.5
+	_overlay.anchor_right = 1.0 if on else 0.5
+	_overlay.anchor_bottom = 1.0 if on else 0.5
+	_overlay.offset_left = MARGIN if on else -OVERLAY_SIZE.x / 2.0
+	_overlay.offset_right = -MARGIN if on else OVERLAY_SIZE.x / 2.0
+	_overlay.offset_top = MARGIN if on else -OVERLAY_SIZE.y / 2.0
+	_overlay.offset_bottom = -MARGIN if on else OVERLAY_SIZE.y / 2.0
+	_roll_text.visible = on
+	_roll_payoff.visible = on
+	_roll_named.visible = on
+	_ending_sky.visible = on
+	# Full card: the ending text takes what it needs and the roll call the rest; else the text fills the card.
+	_overlay_text.fit_content = on
+	_overlay_text.size_flags_vertical = Control.SIZE_SHRINK_BEGIN if on else Control.SIZE_EXPAND_FILL
+	if not on:
+		if _roll_tween:
+			_roll_tween.kill()
+		if _sky_tween:
+			_sky_tween.kill()
+		for t: Control in _ending_words():
+			t.modulate.a = 1.0
+		_roll_text.text = ""
+		_roll_payoff.text = ""
+		_roll_named.text = ""
+
+
 func _show_intro() -> void:
 	_close_title()
+	_set_overlay_full(false)
 	_heartbeat.stop()
 	_stamp_sound.stop()
 	_stop_conclude()
@@ -698,18 +790,18 @@ func _show_intro() -> void:
 	_refresh_glass("")
 	var rules_txt := "[b]Today's rules[/b]\n"
 	for r in shift.get("rules", []):
-		rules_txt += "- %s\n" % r["text"]
+		rules_txt += "- %s\n" % _bb_escape(String(r["text"]))
 	_rules_text.text = rules_txt
 	var changes_txt := ""
 	var change_lines := sim.rule_change_lines()
 	if not change_lines.is_empty():  # tell the player what changed on the rules panel the card covers
-		changes_txt = "\n\n[color=#%s]%s[/color]" % [C_ACCENT.darkened(0.25).to_html(false), "\n".join(change_lines).replace("[", "[lb]")]
+		changes_txt = "\n\n[color=#%s]%s[/color]" % [C_ACCENT.darkened(0.25).to_html(false), _bb_escape("\n".join(change_lines))]
 	var recal := sim.calibration_changes()
 	# On a recalibration day the card is full: the rule changes replace the SHARED intro line (it fits on day 5).
 	# A shift's own welcome is never dropped.
 	var has_welcome := String(sim.shift.get("welcome", "")) != ""
 	var intro := sim.intro_line() if changes_txt == "" or recal.is_empty() or has_welcome else ""
-	var body := intro + changes_txt if intro != "" else changes_txt.trim_prefix("\n\n")
+	var body := _bb_escape(intro) + changes_txt if intro != "" else changes_txt.trim_prefix("\n\n")
 	_overlay_text.text = "[center][b]%s[/b]\n\n%s\n\n%s[/center]" % [_bb_escape(sim.shift_title()), body, _bb_escape(sim.waiting_line())]
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Begin shift  (Enter)", _begin_cases))
@@ -718,6 +810,7 @@ func _show_intro() -> void:
 	_dim.visible = true
 	_set_desk_enabled(false)
 	_citation.visible = false
+	_show_consequence("")
 	_update_status()
 	_update_concluded_slot()
 	SmokeTrace.say("shift %d calibration %s heartbeat %s" % [sim.day, sim.calibration_id(), sim.heartbeat_active()])
@@ -740,17 +833,19 @@ func _show_case() -> void:
 	var price := sim.price_text(req)
 	var concluded := sim.is_concluded(c)
 	if sim.heartbeat_active() and not concluded:  # no heartbeat to hear on a file whose years are spent
-		price = "[url=price]%s[/url]" % price
+		price = "[url=price]%s[/url]" % _bb_escape(price)
+	else:
+		price = _bb_escape(price)
 	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
 	var note := sim.request_note(c)
 	# A file with the citizen's own words drops the spacer line above the request, so the note costs no height.
-	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [c["name"], "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _bb_escape(sim.years_line(c)), "" if note != "" else "\n"]
-	txt += "Requests: [b]%s[/b]\nPrice: %s" % [req["label"], price]
+	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _bb_escape(sim.years_line(c)), "" if note != "" else "\n"]
+	txt += "Requests: [b]%s[/b]\nPrice: %s" % [_bb_escape(String(req["label"])), price]
 	if note != "":
 		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)
 	var hint := sim.hint_for(case_index)
 	if hint != "":
-		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), sim.hint_label(), hint]
+		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), _bb_escape(sim.hint_label()), _bb_escape(hint)]
 	_file_text.text = txt
 	_file_portrait.visible = bool(c["named"])
 	_file_portrait.dead = concluded
@@ -802,7 +897,7 @@ func _conclude_current() -> void:
 		return
 	var c: Dictionary = sim.cases[case_index]
 	var old_text := String(_file_text.text)
-	sim.conclude(c)
+	_show_consequence(sim.consequence_line(sim.conclude(c)))  # nobody stamped it: clears the line
 	_play_stamp("concluded", old_text, 1.0, true)
 	_file_mark.visible = false
 	case_index += 1
@@ -825,8 +920,8 @@ func _stamp(verdict: String) -> void:
 		return
 	var old_text := String(_file_text.text)
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
-	var dies := verdict == "approve" and sim.approval_kills(c)
 	var entry := sim.decide(c, verdict)
+	var dies := bool(entry["killed"])
 	if not _heartbeat.is_flatlining():
 		_heartbeat.stop()  # the next price beats at its own pace; a flatline plays out
 	# A death gets no approval chime: the thunk, then (once the heartbeat exists) the flatline.
@@ -836,6 +931,8 @@ func _stamp(verdict: String) -> void:
 	_play_stamp(verdict, old_text, old_wear, dies)
 	_tick_years(c, verdict, old_text)
 	_show_citation(sim.citation(entry), case_index + 1)
+	# Her approval's line goes to the Glass below (with her face), so the status bar does not repeat it.
+	_show_consequence("" if verdict == "approve" and c["named"] else sim.consequence_line(entry))
 	# The Glass shows her right after each approval, a little more worn each time (grey if this one took her last years).
 	if verdict == "approve" and c["named"]:
 		var who := String(c["citizen"])
@@ -846,6 +943,18 @@ func _stamp(verdict: String) -> void:
 	_update_status()
 	_update_concluded_slot()
 	_show_case()
+
+
+## Fades in the last stamp's consequence line ("" clears it), in muted ink: a report, not an order.
+func _show_consequence(line: String) -> void:
+	if _consequence_tween:
+		_consequence_tween.kill()
+	_consequence.text = line
+	_consequence.modulate.a = 0.0
+	if line == "":
+		return
+	_consequence_tween = create_tween()
+	_consequence_tween.tween_property(_consequence, "modulate:a", 0.85, 0.3).set_delay(SLAM_TIME)
 
 
 func _peek() -> void:
@@ -866,7 +975,7 @@ func _glass_cued(kind: String, line: String) -> String:
 ## Test hooks: _glass_text, _glass_denied, _glass_portrait.
 func _refresh_glass(text: String, portrait_wear := -1.0, denied := "", portrait_dead := false) -> void:
 	var smog := sim.smog() if sim else 0.0
-	_glass_view.color = Color("#bfe3f0").lerp(C_SMOG, smog)
+	_glass_view.color = EndingSky.sky_colour(smog, C_SMOG)
 	_glass_text.text = text if text != "" else "(the %s is quiet)" % (sim.glass_noun() if sim else "City View")
 	_glass_portrait.visible = portrait_wear >= 0.0
 	_glass_portrait.dead = portrait_dead
@@ -881,6 +990,7 @@ func _refresh_glass(text: String, portrait_wear := -1.0, denied := "", portrait_
 
 
 func _show_directive() -> void:
+	_set_overlay_full(false)
 	_set_desk_enabled(false)
 	_heartbeat.stop()
 	# No file left: the desk behind the card is empty (the ghost still slides away).
@@ -888,7 +998,7 @@ func _show_directive() -> void:
 		_card_tween.kill()
 	_file_card.modulate.a = 0.0
 	var d := Content.directive_by_id(sim.content, String(sim.shift.get("directive", "")))
-	var txt := "[center][b]Directive from the Board[/b]\n\n%s[/center]" % d.get("text", "")
+	var txt := "[center][b]Directive from the Board[/b]\n\n%s[/center]" % _bb_escape(String(d.get("text", "")))
 	# The slip under the stamps is hidden by this overlay, so repeat the last file's citation here.
 	# The last STAMPED file of today (a pre-stamped, concluded file has no slip and must not hide one).
 	var last := {}
@@ -923,6 +1033,7 @@ func _directive_chosen(option_id: String) -> void:
 
 
 func _show_summary() -> void:
+	_set_overlay_full(false)
 	_citation.visible = false
 	# ShiftSim.shift_summary (data/shifts.json summary): counts, citations and the Board's mood; then a
 	# blank line and Mira's visit (data/citizens.json), in italics, so she is the last thing read.
@@ -939,20 +1050,25 @@ func _show_summary() -> void:
 	_update_status()
 
 
-## Data text shown inside BBCode: a literal "[" must not open a tag.
+## THE one escape helper: every piece of data text (data/*.json, names, sim lines) that goes into a
+## BBCode RichTextLabel passes through here, so a literal "[" never opens a tag. Markup is added by
+## desk.gd around the escaped text, never inside data.
 static func _bb_escape(t: String) -> String:
 	return t.replace("[", "[lb]")
 
 
 func _show_ending() -> void:
+	_set_overlay_full(true)
+	_show_final_sky()
+	_show_roll_call(sim.roll_call())
 	var e := sim.ending()
-	var txt := "[center][b]%s[/b]\n\n%s[/center]" % [e["title"], e["text"]]
+	var txt := "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(String(e["title"])), _bb_escape(String(e["text"]))]
 	# "Your choices": what the clerk did, so the ending reads as a consequence (data/endings.json recap).
 	var lines := sim.recap()
 	lines.append_array(sim.flag_recap())
 	if not lines.is_empty():
 		var title := String(sim.content["endings"].get("recap", {}).get("title", ""))
-		txt += "\n[center][color=#%s][font_size=%d]%s%s[/font_size][/color][/center]" % [C_RECAP.to_html(false), RECAP_FONT, ("[b]%s[/b]\n" % title) if title != "" else "", "\n".join(lines)]
+		txt += "\n[center][color=#%s][font_size=%d]%s%s[/font_size][/color][/center]" % [C_RECAP.to_html(false), RECAP_FONT, ("[b]%s[/b]\n" % _bb_escape(title)) if title != "" else "", _bb_escape("\n".join(lines))]
 	_overlay_text.text = txt
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Start over  (Enter)", func():
@@ -963,6 +1079,74 @@ func _show_ending() -> void:
 		_glass_portrait.set_dead(false)
 		sim = Game.new_run()
 		_show_intro()))
+
+
+## The ending card opens on its sky alone (sim.smog(), the Glass colour): the sky fades in at full strength
+## and holds, then settles to its faint tint while the words fade in over it (wordless; backlog slice 2b).
+## The Start over button stays usable throughout.
+func _show_final_sky() -> void:
+	if _sky_tween:
+		_sky_tween.kill()
+	_ending_sky.set_smog(sim.smog())
+	_ending_sky.strength = 1.0
+	_ending_sky.modulate.a = 0.0
+	for t: Control in _ending_words():
+		t.modulate.a = 0.0
+	_sky_tween = create_tween()
+	_sky_tween.tween_property(_ending_sky, "modulate:a", 1.0, SKY_FADE_IN)
+	_sky_tween.tween_interval(SKY_HOLD)
+	_sky_tween.tween_property(_ending_sky, "strength", 0.0, SKY_SETTLE)
+	for t: Control in _ending_words():
+		_sky_tween.parallel().tween_property(t, "modulate:a", 1.0, SKY_SETTLE)
+
+
+## The ending card's words, faded in over the final sky (the buttons are not among them).
+func _ending_words() -> Array[Control]:
+	return [_roll_text, _roll_payoff, _roll_named, _overlay_text]
+
+
+## The roll call (ShiftSim.roll_call): title, the approved unnamed names in ROLL_COLUMNS columns (scrolls
+## when long), then the directives' payoff lines, then the named citizen alone underneath, so Mira is the
+## last name read before the ending.
+func _show_roll_call(rc: Dictionary) -> void:
+	if _roll_tween:
+		_roll_tween.kill()
+	_roll_text.text = ""
+	_roll_payoff.text = ""
+	_roll_named.text = ""
+	if rc.is_empty():
+		_roll_text.visible = false
+		_roll_payoff.visible = false
+		_roll_named.visible = false
+		return
+	var txt := "[center][b]%s[/b][/center]\n" % _bb_escape(String(rc["title"]))
+	var lines: Array = rc["lines"]
+	if not lines.is_empty():
+		txt += "[table=%d]" % ROLL_COLUMNS
+		for i in range(0, lines.size()):
+			txt += "[cell expand=1]%s[/cell]" % _bb_escape(String(lines[i]))
+		for i in range((ROLL_COLUMNS - lines.size() % ROLL_COLUMNS) % ROLL_COLUMNS):
+			txt += "[cell expand=1] [/cell]"
+		txt += "[/table]"
+	_roll_text.text = txt
+	_roll_text.scroll_to_line(0)
+	var payoffs: Array[String] = rc.get("payoffs", [] as Array[String])
+	_roll_payoff.text = "[center][i]%s[/i][/center]" % _bb_escape("\n".join(payoffs)) if not payoffs.is_empty() else ""
+	_roll_payoff.visible = not payoffs.is_empty()
+	_roll_named.text = "[center][b]%s[/b][/center]" % _bb_escape("\n".join(rc["named"]))
+	_roll_tween = create_tween()
+	_roll_tween.tween_interval(SKY_REVEAL + ROLL_SCROLL_DELAY)  # counted from when the words have faded in
+	_roll_tween.tween_callback(_roll_up)
+
+
+## Rolls a roll call that overflows its space up to its last row, once (the player can still scroll back).
+func _roll_up() -> void:
+	var bar := _roll_text.get_v_scroll_bar()
+	var over := bar.max_value - bar.page - bar.value
+	if over <= 1.0 or not _roll_text.visible:
+		return
+	_roll_tween = create_tween()
+	_roll_tween.tween_property(bar, "value", bar.max_value - bar.page, over * ROLL_SCROLL_PER_PX)
 
 
 func _update_status() -> void:

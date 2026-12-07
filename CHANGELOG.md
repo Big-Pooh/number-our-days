@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- The ending opens on the sky alone: the card fills with the colour the planet was left (clear blue with a sun if you kept the air clean, smog grey if not), holds for a moment without a word, then settles to a faint tint while the roll call fades in over it.
+- The ending roll call now says what your answers to the Board did, one quiet line per directive (for example, what became of the daughter whose credits you were asked to transfer), between the list of names and Mira.
+- The ending now has its own full-screen card with a roll call: every citizen you approved, with the years you took and whether they are still alive or dead (in the true labels), Mira last on her own line, then the ending. A long list rolls up by itself like end credits.
+- Text from the game data (names, rules, requests, directives, endings, the end-of-game recap) can no longer turn into formatting by accident: a "[" always shows as a "[" (groundwork for the ending roll call).
+- Tests: tools/test.sh now says which step it is on (import, suite), never waits on keyboard input, and stops any step that runs past 10 minutes with a clear "TIMED OUT" failure instead of hanging.
+- Tests: the headless suite now has a watchdog: if it ever runs past 5 minutes it stops with "SUITE HANG" and the name of the last check instead of hanging silently, and prints its run time. Two suites running at once no longer break each other's tool self-test.
+- Every stamp now shows what it did: right after you stamp a file, a line beside the status bar says what became of that citizen (a new lamp, going home without, or the Garden tram when the approval spent their last years). When Mira dies, the Glass and the end-of-shift card now say so instead of describing her alive; she gets more lines as she ages, and a shorter day-6 note.
+- Mira asks again for the trip outside the dome on day 7, when no rule stops it: a clerk who follows the rules now spends her last years on the final shift and sees her die on the desk. Test bots conclude her file after her death (golden updated).
 - After Mira dies, her next file still comes to the desk, already stamped (grey mark, grey face), with no stamp buttons; it rests a moment and leaves by itself. A small grey slot in the corner keeps her name ("Concluded: Mira Calder", "Dead: ..." once the desk tells the truth). The shift summary says her file came already stamped.
 - A death on the desk: when an approval spends the last of a citizen's years, the file is stamped RETIRED (later CONCLUDED, and DEAD once the desk tells the truth) in grey instead of APPROVED, with no chime; Mira's face goes grey on the file and in the Glass, and from shift 5 the heartbeat flatlines.
 - Tests: a 200-seed reachability sweep pins that approving everything spends Mira on shift 6 and that every ending is reached by a plausible way of playing (results table in docs/DAILY.md). No gameplay change.

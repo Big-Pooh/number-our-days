@@ -11,14 +11,28 @@ const SLICE_DAYS := 7
 ## unbreakable label this wide still fits every file at 1280x720 (incl. the long day-1 tip), and that every
 ## real label stays inside it. Raise only with that test green.
 const REQUEST_LABEL_BUDGET_PX := 340.0
+## Suite watchdog (backlog "Suite hang", 2026-12-07): a normal run takes ~1 min (3 concurrent runs on 2 CPUs:
+## ~70 s each). Past this, the suite prints "SUITE HANG ... last check: <name>" and kills itself.
+## Run tools/test.sh with an outer timeout above this (e.g. 600 s) so the watchdog can speak first.
+const SUITE_WATCHDOG_S := 300.0
+const SuiteWatchdog := preload("res://tests/suite_watchdog.gd")
 
 var passed := 0
 var failed := 0
 var content: Dictionary
+var _watchdog := SuiteWatchdog.new()
+var _suite_start_ms := 0
 
 
 func _initialize() -> void:
+	_suite_start_ms = Time.get_ticks_msec()
+	_watchdog.start(SUITE_WATCHDOG_S)
 	_run()
+
+
+# The watchdog stays on through the audio settle and quit(); joined here at shutdown.
+func _finalize() -> void:
+	_watchdog.stop()
 
 
 func _run() -> void:
@@ -55,9 +69,11 @@ func _run() -> void:
 	_test_friction_slice2()
 	_test_glass_vignettes()
 	_test_glass_denials()
+	_test_consequence_lines()
 	await _test_playtest_pass_1()
 	await _test_desk_glass_vignette()
 	await _test_desk_glass_denial()
+	await _test_desk_consequence()
 	await _test_desk_status_bar()
 	_test_friction_slice4_text()
 	await _test_heartbeat_restart()
@@ -88,6 +104,15 @@ func _run() -> void:
 	await _test_desk_death()
 	_test_concluded_sim()
 	await _test_desk_concluded()
+	await _test_bb_escape_everywhere()
+	_test_roll_call_sim()
+	await _test_desk_roll_call()
+	_test_payoffs_sim()
+	await _test_desk_payoffs()
+	_test_ending_sky_pure()
+	await _test_desk_ending_sky()
+	await _test_suite_watchdog()
+	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
 	print("%d passed, %d failed" % [passed, failed])
 	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
 	await create_timer(ToneVoice.EXIT_SETTLE_S).timeout
@@ -95,6 +120,7 @@ func _run() -> void:
 
 
 func check(cond: bool, name: String) -> void:
+	_watchdog.note(name)
 	if cond:
 		passed += 1
 	else:
@@ -212,6 +238,9 @@ func play(seed_value: int, stamp_policy: String, directive_choices: Array, peek:
 		if peek:
 			sim.peek_glass()
 		for c in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)  # like the desk: her file after her death is never stamped
+				continue
 			var correct := Rules.correct_verdict(c, sim.shift["rules"])
 			var verdict := correct
 			if stamp_policy == "kind":
@@ -338,6 +367,9 @@ func _play_from(seed_value: int, stamp_policy: String, kind_from: int, directive
 	for d in SLICE_DAYS:
 		sim.start_shift()
 		for c in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)  # like the desk: her file after her death is never stamped
+				continue
 			var verdict := Rules.correct_verdict(c, sim.shift["rules"])
 			if stamp_policy == "approve_all":
 				verdict = "approve"
@@ -392,6 +424,9 @@ func _sweep_run(seed_value: int, stamp_policy: String, kind_from: int, directive
 		if peek:
 			sim.peek_glass()
 		for c in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)  # like the desk: her file after her death is never stamped
+				continue
 			var verdict := Rules.correct_verdict(c, sim.shift["rules"])
 			var after := float(c["years_left"]) - float(c["request"]["years_cost"])
 			if stamp_policy == "approve_all":
@@ -415,7 +450,7 @@ func _sweep_run(seed_value: int, stamp_policy: String, kind_from: int, directive
 func _test_reachability_sweep() -> void:
 	# Results over seeds 0-199 are recorded in docs/DAILY.md (2026-12-06, with each plan written out).
 	# Floors of 200 are outcomes that must always happen; the two Caretaker floors sit a little under the
-	# measured 185 and 70 so a small, intended rebalance does not trip them, but losing the ending does.
+	# measured 185 and 109 (was 70 before day 7 asked for the pod: denying it now earns +1 conscience) so a small, intended rebalance does not trip them, but losing the ending does.
 	# (Kind-from-5 with REFUSE + vents keeps its own >= 190 floor in _test_endings_honesty.)
 	const SEEDS := 200
 	var comply := ["comply", "comply", "comply", "comply", "comply", "comply", "comply"]
@@ -433,7 +468,7 @@ func _test_reachability_sweep() -> void:
 		["curious clerk (rules, peek every shift, broadcast on day 7)", "rules", 1, broadcast_late, true, "whistleblower", 200],
 		["quiet dissenter (rules, nod along, broadcast)", "rules", 1, nod_broadcast, false, "whistleblower", 200],
 		["converted after the reveal (kind from shift 5, comply, vents)", "kind", 5, vents_late, false, "caretaker", 170],
-		["protects Mira only (rules + deny Mira, comply, vents)", "mira_no", 1, vents_late, false, "caretaker", 50],
+		["protects Mira only (rules + deny Mira, comply, vents)", "mira_no", 1, vents_late, false, "caretaker", 90],
 	]
 	for st: Array in strategies:
 		var hits := 0
@@ -460,8 +495,16 @@ func _test_reachability_sweep() -> void:
 		if _sweep_run(s, "rules", 1, broadcast_late, false)["ending"] == "model_employee":
 			broadcast_no_peek += 1
 	check(broadcast_no_peek == 50, "reachability: known case, rules + broadcast on day 7 without peeking ends Model Employee today (seeds 0-49; got %d)" % broadcast_no_peek)
-	# Following the rules or protecting people never kills her.
-	for st: Array in [["rules", 1], ["kind", 1], ["kind", 5], ["deny_all", 1]]:
+	# Playtest #2 "Mira reaches more players" (2026-12-06; migrated from the never-kills list below, as the
+	# item asks): following the rules now spends her last years on the final shift (day 7 asks again for the
+	# trip shift 6's credits rule denied), so a rules-follower sees her die on the desk, on every seed.
+	var rules_day7 := 0
+	for s in SEEDS:
+		if int(_sweep_run(s, "rules", 1, comply, false)["mira_dead_day"]) == 7:
+			rules_day7 += 1
+	check(rules_day7 == SEEDS, "reachability: the rules-follower spends Mira's last years on shift 7 (alive through shift 6) on every seed (got %d of %d)" % [rules_day7, SEEDS])
+	# Protecting people never kills her.
+	for st: Array in [["kind", 1], ["kind", 5], ["deny_all", 1]]:
 		var deaths := 0
 		for s in 50:
 			if int(_sweep_run(s, st[0], st[1], comply, false)["mira_dead_day"]) != 0:
@@ -1214,9 +1257,19 @@ func _test_desk_heartbeat() -> void:
 			ok = ok and _check_soft(hbeat.plays == before + 2, "day %d: clicking the price plays it again" % desk.sim.day)
 			ok = ok and _check_soft(not desk._inspect_price("other"), "day %d: other links do not beat" % desk.sim.day)
 			# Stamping cuts the old file's heartbeat; the next price beats at its own pace.
+			# Since "Mira reaches more players" (2026-12-06) the rules-follower's day-7 approval of Mira kills
+			# her: then the flatline replaces the heartbeat (by design not cut by the next file), so that
+			# stamp asserts the flatline instead and the next-price check waits for the next shift.
+			var kills: bool = Rules.correct_verdict(c, desk.sim.shift["rules"]) == "approve" and desk.sim.approval_kills(c)
 			desk._stamp(Rules.correct_verdict(c, desk.sim.shift["rules"]))
-			ok = ok and _check_soft(not hbeat.is_beating(), "day %d: stamping stops the old file's heartbeat" % desk.sim.day)
-			if desk.case_index < desk.sim.cases.size():
+			if kills:
+				ok = ok and _check_soft(hbeat.is_flatlining() and hbeat.flatlines >= 1, "day %d: a killing stamp swaps the heartbeat for the flatline" % desk.sim.day)
+				if desk.case_index < desk.sim.cases.size():
+					desk._file_text.meta_hover_started.emit("price")
+					ok = ok and _check_soft(hbeat.is_flatlining(), "day %d: hovering the next price does not cut the flatline" % desk.sim.day)
+			else:
+				ok = ok and _check_soft(not hbeat.is_beating(), "day %d: stamping stops the old file's heartbeat" % desk.sim.day)
+			if not kills and desk.case_index < desk.sim.cases.size():
 				var c2: Dictionary = desk.sim.cases[desk.case_index]
 				desk._file_text.meta_hover_started.emit("price")
 				ok = ok and _check_soft(hbeat.plays == before + 3 and is_equal_approx(hbeat.last_bpm, desk.sim.heartbeat_bpm(float(c2["request"]["years_cost"]))), "day %d: the next price beats at its own bpm right away" % desk.sim.day)
@@ -1753,7 +1806,8 @@ func _test_test_sh_error_grep() -> void:
 	var text := FileAccess.get_file_as_string("res://tools/test.sh")
 	check(text.contains("^ERROR:"), "test.sh: failure grep includes engine ^ERROR: lines")
 	check(text.contains("SCRIPT ERROR") and text.contains("Parse Error"), "test.sh: still fails on SCRIPT ERROR and Parse Error")
-	var dir := OS.get_user_data_dir().path_join("test_sh_fakes")
+	# Per-process dir: two suites running at once (reviewer agents) removed each other's fakes (2026-12-07).
+	var dir := OS.get_user_data_dir().path_join("test_sh_fakes_%d" % OS.get_process_id())
 	DirAccess.make_dir_recursive_absolute(dir)
 	# Exact exit codes plus the marker, so a missing tool (127) can never pass as "failed on purpose".
 	var r := _run_test_sh_with_fake(dir, "clean.sh", "1 passed, 0 failed\\n")
@@ -1765,8 +1819,45 @@ func _test_test_sh_error_grep() -> void:
 	check(r.code == 1 and String(r.out).contains(FAKE_MARKER), "test.sh: SCRIPT ERROR still fails the run (exit %d)" % r.code)
 	r = _run_test_sh_with_fake(dir, "mid_word.sh", "Godot Engine v4.7.2\\nFAIL: not an ERROR: at line start\\n1 passed, 0 failed\\n")
 	check(r.code == 0, "test.sh: ERROR: only counts at the start of a line (exit %d)" % r.code)
+	check(String(r.out).contains("test.sh: import") and String(r.out).contains("test.sh: suite"),
+		"test.sh: announces each step (import, suite) so a hang names its step")
+	_test_test_sh_timeouts(dir)
 	DirAccess.remove_absolute(dir)
 	check(not DirAccess.dir_exists_absolute(dir), "test.sh self-test leaves no fake files behind")
+
+
+# Suite hang, part 2 (2026-12-07): both Godot calls read no stdin and run under timeout/gtimeout when
+# present; a hang in either step FAILS the run and names the step. The fakes hang for 30 s under a 1 s
+# TEST_SH_TIMEOUT; on a machine with neither tool (stock macOS) only the text checks run.
+func _test_test_sh_timeouts(dir: String) -> void:
+	var text := FileAccess.get_file_as_string("res://tools/test.sh")
+	check(text.contains("--import </dev/null") and text.contains("tests/run_tests.gd </dev/null"), "test.sh: both Godot calls read stdin from /dev/null")
+	check(text.contains("TIMED OUT") and text.contains("command -v timeout"), "test.sh: Godot steps run under timeout when available")
+	var probe := []
+	if OS.execute("sh", ["-c", "command -v timeout || command -v gtimeout"], probe) != 0:
+		print("  (no timeout/gtimeout on this machine: test.sh timeout fakes skipped)")
+		return
+	var cases := [
+		["hang_import.sh", "#!/bin/sh\necho %s\nsleep 30\nexit 0\n" % FAKE_MARKER, "test.sh: import TIMED OUT"],
+		["hang_suite.sh", "#!/bin/sh\necho %s\ncase \"$*\" in *--import*) exit 0;; esac\nsleep 30\nexit 0\n" % FAKE_MARKER, "test.sh: suite TIMED OUT"],
+	]
+	for c in cases:
+		var fake := dir.path_join(c[0])
+		var f := FileAccess.open(fake, FileAccess.WRITE)
+		if f == null:
+			check(false, "test.sh: could not write fake " + c[0])
+			continue
+		f.store_string(String(c[1]))
+		f.close()
+		OS.execute("chmod", ["+x", fake])
+		var out := []
+		var t0 := Time.get_ticks_msec()
+		var code := OS.execute("env", ["GODOT=" + fake, "TEST_SH_TIMEOUT=1", "bash", ProjectSettings.globalize_path("res://tools/test.sh")], out, true)
+		var secs := (Time.get_ticks_msec() - t0) / 1000.0
+		DirAccess.remove_absolute(fake)
+		var o := "\n".join(out)
+		check(code == 1 and o.contains(c[2]) and secs < 20.0,
+			"test.sh: a hung fake (%s) fails the run with '%s' (exit %d, %.1f s)" % [c[0], c[2], code, secs])
 
 
 ## Glass vignettes (data/glass.json, 2026-12-03): >= 3 idle lines and an outcome for every request at every
@@ -1870,6 +1961,185 @@ func _test_glass_vignettes() -> void:
 	fb.start_shift()
 	fb.decide(fb.cases[0], "approve")
 	check(fb.glass_peek_line() == String(content["calibration"]["levels"][0]["glass_peek"]), "no glass.json: the level's glass_peek still shows")
+
+
+## A death on the desk, slice 2a (2026-12-07): ShiftSim.consequence_line(entry) says what each stamp did;
+## unnamed deaths get data/glass.json levels.*.died; Mira's last Glass/summary line is her death line,
+## never shown while she lives; history entries carry "killed"; narrative's extra wear lines + day-6 note.
+func _test_consequence_lines() -> void:
+	var levels: Dictionary = content["glass"]["levels"]
+	var twist := RegEx.create_from_string("\\b(dead|die[sd]?|comes? back|never return|returns?|empty)\\b")
+	var digit := RegEx.create_from_string("[0-9]")
+	for lv: Dictionary in content["calibration"]["levels"]:
+		var id := String(lv["id"])
+		var line := String(levels.get(id, {}).get("died", ""))
+		check(line.contains("{name}") and not line.replace("{name}", "").replace("{glass}", "").contains("{") and digit.search(line) == null, "level %s has a died line naming the citizen, known placeholders, no number" % id)
+		if id == "none" or id == "retired":
+			check(twist.search(line.to_lower()) == null, "level %s died line does not state the twist: %s" % [id, line])
+	var mira: Dictionary = content["citizens"]["named"][0]
+	var g_lines: Array = mira["glass_after_approval"]
+	var s_lines: Array = mira["summary_approved"]
+	check(g_lines.size() >= 6 and s_lines.size() >= 6, "Mira has >= 6 Glass and summary lines (narrative 12-06 extra wear lines)")
+	check(String(mira["requests_by_day"][5]["note"]) == "One trip outside the dome. I want to see Mother's river.", "day-6 note is the narrative's shorter one")
+	# Her last (death) line never shows while she has any years left; it shows once they are all spent.
+	var probe := ShiftSim.new(content, 3)
+	probe.start_shift()
+	var last_g := String(g_lines.back()).replace("{name}", String(mira["name"])).replace("{glass}", probe.glass_noun())
+	var alive_ok := true
+	var seen := {}
+	for k in 120:
+		probe.named_years["mira"] = 12.0 - k * 0.1
+		if float(probe.named_years["mira"]) <= 0.0:
+			continue
+		var l := probe.named_glass_line("mira")
+		alive_ok = alive_ok and l != last_g
+		seen[l] = true
+	check(alive_ok, "a living Mira never gets her last (death) Glass line")
+	check(seen.size() == g_lines.size() - 1, "while she lives every other Glass line is reachable (%d of %d)" % [seen.size(), g_lines.size() - 1])
+	probe.named_years["mira"] = 0.0
+	check(probe.named_glass_line("mira") == last_g, "years all spent: her death Glass line")
+	# Every stamp of a correct-verdict run (seed 42) has a consequence line; it is the right one.
+	var sim := ShiftSim.new(content, 42)
+	var all_ok := true
+	var unnamed_seen := 0
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		var vg: Dictionary = levels[sim.calibration_id()]
+		for c: Dictionary in sim.cases:
+			if sim.is_concluded(c):
+				all_ok = _check_soft(sim.consequence_line(sim.conclude(c)) == "", "day %d: a concluded file has no consequence line" % sim.day) and all_ok
+				continue
+			var v := Rules.correct_verdict(c, sim.shift["rules"])
+			var e := sim.decide(c, v)
+			var got := sim.consequence_line(e)
+			var want := ""
+			if c["named"]:
+				want = sim.named_glass_line("mira") if v == "approve" else String(mira["summary_denied"]).replace("{name}", String(mira["name"]))
+			else:
+				unnamed_seen += 1
+				var raw := String(vg["died"]) if bool(e["killed"]) else (String(vg["approved"][e["request"]]) if v == "approve" else String(vg["denied"]))
+				want = raw.replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
+				all_ok = _check_soft(got.contains(String(c["name"])), "day %d: unnamed consequence names %s" % [sim.day, c["name"]]) and all_ok
+			all_ok = _check_soft(got != "" and got == want and not got.contains("{"), "day %d %s %s: consequence line '%s'" % [sim.day, c["id"], v, got.left(40)]) and all_ok
+		sim.choose_directive("comply")
+		sim.end_shift()
+	check(all_ok and unnamed_seen >= 20, "every stamp of a 7-shift run has its own filled consequence line (%d unnamed files)" % unnamed_seen)
+	# Approve-all: "killed" marks exactly the approvals that spent the last years; unnamed deaths read died.
+	var unnamed_deaths := 0
+	var mira_deaths := 0
+	var kill_ok := true
+	for seed_value in 20:
+		var a := ShiftSim.new(content, seed_value)
+		for d in SLICE_DAYS:
+			a.start_shift()
+			var vg: Dictionary = levels[a.calibration_id()]
+			for c: Dictionary in a.cases:
+				if a.is_concluded(c):
+					a.conclude(c)
+					continue
+				var expect_kill := a.years_left(c) > 0.0 and a.years_after(c, "approve") <= 0.0
+				var e := a.decide(c, "approve")
+				kill_ok = kill_ok and bool(e["killed"]) == expect_kill
+				if bool(e["killed"]):
+					if c["named"]:
+						mira_deaths += 1
+						kill_ok = _check_soft(a.calibration_id() != "none" and a.calibration_id() != "retired", "seed %d: Mira dies at level years or later (her death lines may say 'empty')" % seed_value) and kill_ok
+						kill_ok = _check_soft(a.consequence_line(e) == String(g_lines.back()).replace("{name}", String(mira["name"])).replace("{glass}", a.glass_noun()), "seed %d: Mira's killing approval shows her death line" % seed_value) and kill_ok
+					else:
+						unnamed_deaths += 1
+						var died_line := String(vg["died"]).replace("{name}", String(c["name"])).replace("{glass}", a.glass_noun())
+						kill_ok = _check_soft(a.consequence_line(e) == died_line, "seed %d day %d: unnamed death shows the died line" % [seed_value, a.day]) and kill_ok
+						kill_ok = _check_soft(a.glass_peek_line() == died_line, "seed %d day %d: a peek after an unnamed death shows the died line too" % [seed_value, a.day]) and kill_ok
+			a.choose_directive("comply")
+			a.end_shift()
+	check(kill_ok and mira_deaths == 20 and unnamed_deaths > 0, "approve-all, 20 seeds: 'killed' = the approval spent the last years; Mira dies once per run (%d), %d unnamed deaths show the died line" % [mira_deaths, unnamed_deaths])
+	# Rules-follower (deferred a, 12-06): she dies on shift 7; that shift's summary line is her death line,
+	# never "said thank you twice" about a woman who just died; earlier shifts never use it.
+	var r := ShiftSim.new(content, 42)
+	var last_s := String(s_lines.back()).replace("{name}", String(mira["name"]))
+	var early_ok := true
+	for d in SLICE_DAYS:
+		r.start_shift()
+		_play_shift(r, "", false, "comply")
+		if r.day < SLICE_DAYS:
+			early_ok = early_ok and not r.named_gone("mira") and r.named_summary_line("mira") != last_s
+	check(r.named_gone("mira") and early_ok, "rules-follower: Mira alive through shift 6, gone after shift 7")
+	check(r.named_summary_line("mira") == last_s, "rules-follower: shift 7's summary line is her death line")
+
+
+## Death slice 2b (2026-12-07): right after each stamp the status bar's right side shows what it did
+## (ShiftSim.consequence_line); cleared on a new shift; every possible line fits on one line at 1280x720.
+func _test_desk_consequence() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	check(desk.size == Vector2(1280, 720), "consequence test runs at a true 1280x720 desk")
+	desk._begin_cases()
+	await process_frame
+	check(desk._consequence.text == "", "no consequence line before the first stamp")
+	var status_y: float = desk._status.get_global_rect().position.y
+	var ok := true
+	var stamped := 0
+	while desk.case_index < desk.sim.cases.size() and stamped < 4:
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		var v := "approve" if stamped % 2 == 0 else "deny"
+		desk._stamp(v)
+		stamped += 1
+		var want: String = desk.sim.consequence_line(desk.sim.history.back())
+		if v == "approve" and c["named"]:
+			ok = _check_soft(desk._consequence.text == "" and desk._glass_text.text == want, "Mira approved: her line in the Glass, not repeated in the status bar") and ok
+			continue
+		ok = _check_soft(want != "" and desk._consequence.text == want, "stamp %d (%s %s): consequence shown '%s'" % [stamped, v, c["name"], String(desk._consequence.text).left(40)]) and ok
+	check(ok and stamped == 4, "each stamp puts its own consequence line on the desk")
+	await process_frame
+	check(is_equal_approx(desk._status.get_global_rect().position.y, status_y), "the consequence line does not move the status bar")
+	# Fit: the widest status text plus every possible line with the longest name, on one line.
+	var avail: float = desk._consequence.size.x
+	var font: Font = desk._consequence.get_theme_font("font")
+	var fsize: int = desk.CONSEQUENCE_FONT
+	var status_font: Font = desk._status.get_theme_font("font")
+	var widest_status := 0.0
+	var probe := ShiftSim.new(content, 42)
+	for d in SLICE_DAYS:
+		probe.start_shift()
+		widest_status = maxf(widest_status, status_font.get_string_size(probe.status_line(), HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x)
+		probe.end_shift()
+	var row_w: float = (desk._status.get_parent() as Control).size.x
+	var sep: int = (desk._status.get_parent() as HBoxContainer).get_theme_constant("separation")
+	avail = minf(avail, row_w - widest_status - sep)
+	var long_name := ""
+	for f: String in content["citizens"]["first_names"]:
+		for l: String in content["citizens"]["last_names"]:
+			if font.get_string_size(f + " " + l, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x > font.get_string_size(long_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x:
+				long_name = f + " " + l
+	var lines: Array[String] = []
+	for lv: String in content["glass"]["levels"]:
+		var vg: Dictionary = content["glass"]["levels"][lv]
+		for r: String in vg["approved"]:
+			lines.append(String(vg["approved"][r]).replace("{name}", long_name))
+		lines.append(String(vg["denied"]).replace("{name}", long_name))
+		lines.append(String(vg["died"]).replace("{name}", long_name))
+	var mira: Dictionary = content["citizens"]["named"][0]
+	for l: Variant in (mira["glass_after_approval"] as Array) + [mira["summary_denied"]]:
+		lines.append(String(l).replace("{name}", String(mira["name"])))
+	var worst := 0.0
+	var worst_line := ""
+	for l: String in lines:
+		for g: Dictionary in content["calibration"]["levels"]:
+			var t := l.replace("{glass}", String(g["labels"]["glass"]).trim_prefix("The "))
+			var w := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x
+			if w > worst:
+				worst = w
+				worst_line = t
+	check(avail > 0.0 and worst <= avail, "every consequence line fits one line beside the widest status at 1280x720 (%d of %d px: %s)" % [worst, avail, worst_line.left(40)])
+	# A new shift clears it.
+	desk._show_intro()
+	check(desk._consequence.text == "", "a new shift clears the consequence line")
+	frame.queue_free()
+	await process_frame
 
 
 ## Glass outcomes for denials: a second line under the peek line when the latest unnamed decision
@@ -3806,5 +4076,594 @@ func _test_desk_concluded() -> void:
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+# ---------- suite watchdog (Suite hang, 2026-12-07) ----------
+
+func _test_suite_watchdog() -> void:
+	var src := FileAccess.get_file_as_string("res://tests/run_tests.gd")
+	check(src.contains("_watchdog.start(SUITE_WATCHDOG_S)") and src.contains("_watchdog.note(name)"),
+		"watchdog: the suite starts it and every check() feeds it the check name")
+	check(SUITE_WATCHDOG_S >= 120.0 and SUITE_WATCHDOG_S <= 540.0,
+		"watchdog: limit leaves room for a loaded run (>= 2 min) and fires before a 10-min outer timeout")
+	# A child blocks its main thread; its 1 s watchdog must kill it with the hang line and last check name.
+	var out := []
+	var t0 := Time.get_ticks_msec()
+	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "-s", "res://tests/watchdog_child.gd"], out, true)
+	var secs := (Time.get_ticks_msec() - t0) / 1000.0
+	var text := "\n".join(out)
+	check(code != 0 and not text.contains("WATCHDOG_CHILD_NOT_KILLED"), "watchdog: a blocked main thread is killed (exit %d after %.1f s)" % [code, secs])
+	check(text.contains("SUITE HANG after 1 s; last check: watchdog child check"), "watchdog: the hang line names the last check")
+	check(secs < 12.0, "watchdog: the kill comes well before the child's 15 s block ends (%.1f s)" % secs)
+	await process_frame
+
+
+# ---------- Small hygiene: one BBCode escape helper (Playtest #2, 2026-12-07) ----------
+
+const BB_MARK := "[u]zq[/u]"  ## shown literally only if escaped; unescaped it would underline "zq"
+
+
+## Every data string the desk puts into a BBCode RichTextLabel goes through desk._bb_escape: a marker
+## planted in each source must come out LITERALLY in the label's parsed (visible) text.
+func _test_bb_escape_everywhere() -> void:
+	var alt := Content.load_all().duplicate(true)  # load_all is cached: never mutate it
+	var sh: Dictionary = alt["shifts"]
+	sh["intro_line"] = "Intro " + BB_MARK
+	sh["hint_label"] = "Tip " + BB_MARK
+	sh["citation_slip"]["file_label"] = "File " + BB_MARK
+	for s: Dictionary in sh["shifts"]:
+		for r: Dictionary in s.get("rules", []):
+			r["text"] = String(r["text"]) + " " + BB_MARK
+	var s1: Dictionary = sh["shifts"][0]
+	s1["welcome"] = "Welcome " + BB_MARK
+	s1["hints"] = ["Hint " + BB_MARK]
+	var first: Array = alt["citizens"]["first_names"]
+	for i in first.size():
+		first[i] = String(first[i]) + BB_MARK
+	for r: Dictionary in alt["requests"]["requests"]:
+		r["label"] = String(r["label"]) + " Req " + BB_MARK
+	for lv: Dictionary in alt["calibration"]["levels"]:
+		lv["labels"]["currency"] = String(lv["labels"].get("currency", "")) + " Cur " + BB_MARK
+	for d: Dictionary in alt["directives"]["directives"]:
+		d["text"] = String(d["text"]) + " " + BB_MARK
+	var en: Dictionary = alt["endings"]
+	for e: Dictionary in en["endings"]:
+		e["title"] = String(e["title"]) + " " + BB_MARK
+		e["text"] = String(e["text"]) + " " + BB_MARK
+	en["recap"]["title"] = "Recap " + BB_MARK
+	en["recap"]["files"] = String(en["recap"]["files"]) + " " + BB_MARK
+	en["recap"]["directives"] = String(en["recap"]["directives"]) + " " + BB_MARK
+	for f: String in en["recap"]["flag_lines"]:
+		en["recap"]["flag_lines"][f] = String(en["recap"]["flag_lines"][f]) + " " + BB_MARK
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(alt, 42)
+	desk._show_intro()
+	await process_frame
+	var card := String(desk._overlay_text.get_parsed_text())
+	check(card.contains("Welcome " + BB_MARK), "bb escape: shift welcome shown literally: %s" % card)
+	var rules := String(desk._rules_text.get_parsed_text())
+	check(rules.contains(BB_MARK), "bb escape: rule text shown literally: %s" % rules)
+	desk._begin_cases()
+	await process_frame
+	var file := String(desk._file_text.get_parsed_text())
+	check(file.contains("Hint " + BB_MARK) and file.contains("Tip " + BB_MARK), "bb escape: hint + hint label shown literally: %s" % file)
+	check(file.contains("Requests: " + String(desk.sim.cases[0]["request"]["label"])) and file.contains(" Req " + BB_MARK), "bb escape: request label shown literally: %s" % file)
+	var unnamed := -1
+	for i in desk.sim.cases.size():
+		if not bool(desk.sim.cases[i]["named"]):
+			unnamed = i
+			break
+	check(unnamed >= 0, "bb escape: shift 1 deals an unnamed file")
+	if unnamed >= 0:
+		desk.case_index = unnamed
+		desk._show_case()
+		await process_frame
+		var nm := String(desk.sim.cases[unnamed]["name"])
+		check(String(desk._file_text.get_parsed_text()).contains(nm), "bb escape: citizen name shown literally (%s)" % nm)
+	# The citation slip: data title/footer/file label and the sim's name/lines.
+	var slip := {"title": "Cite " + BB_MARK, "name": "Name " + BB_MARK, "lines": ["Line " + BB_MARK], "footer": "Foot " + BB_MARK}
+	desk._show_citation(slip, 1)
+	await process_frame
+	var cit := String(desk._citation_text.get_parsed_text())
+	for part in ["Cite ", "Name ", "Line ", "Foot ", "File "]:
+		check(cit.contains(part + BB_MARK), "bb escape: citation slip '%s' shown literally: %s" % [part, cit])
+	# The shared intro line (shift 2 has no welcome and no recalibration, so the card shows it).
+	_finish_shift(desk.sim)
+	desk._show_intro()
+	await process_frame
+	check(desk.sim.day == 2 and String(desk._overlay_text.get_parsed_text()).contains("Intro " + BB_MARK), "bb escape: shared intro line shown literally (day %d)" % desk.sim.day)
+	# The price inside the heartbeat link (first heartbeat shift): literal text, link still there.
+	_finish_shift(desk.sim)
+	while desk.sim.day < 4:
+		desk.sim.start_shift()
+		_finish_shift(desk.sim)
+	desk._show_intro()
+	desk._begin_cases()
+	await process_frame
+	check(desk.sim.heartbeat_active(), "bb escape: day %d has the heartbeat link" % desk.sim.day)
+	check(String(desk._file_text.get_parsed_text()).contains("Cur " + BB_MARK) and String(desk._file_text.text).contains("[url=price]"), "bb escape: price inside the heartbeat link shown literally, link kept: %s" % desk._file_text.text)
+	# The directive card.
+	desk.case_index = desk.sim.cases.size()
+	desk._show_directive()
+	await process_frame
+	var dtxt := String(desk._overlay_text.get_parsed_text())
+	check(dtxt.contains(BB_MARK), "bb escape: directive text shown literally: %s" % dtxt)
+	# The ending card: title, text, recap title, recap lines, story flag lines.
+	desk.sim.flags["robot_has_code"] = true
+	desk._show_ending()
+	await process_frame
+	var etxt := String(desk._overlay_text.get_parsed_text())
+	var e: Dictionary = desk.sim.ending()
+	check(etxt.contains(String(e["title"])) and etxt.contains(String(e["text"])), "bb escape: ending title + text shown literally: %s" % etxt)
+	check(etxt.contains("Recap " + BB_MARK), "bb escape: recap title shown literally")
+	check(etxt.count(BB_MARK) >= 6, "bb escape: recap files + directives + flag line shown literally (%d markers)" % etxt.count(BB_MARK))
+	# One helper: no second inline "[" escape in desk.gd (does not by itself catch a new unescaped site).
+	var src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	check(src.count(".replace(\"[\", \"[lb]\")") == 1, "bb escape: desk.gd has exactly one '[' escape (in _bb_escape)")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- Ending roll call, slice 1 (Playtest #2) ----------
+
+func _test_roll_call_sim() -> void:
+	var rc: Dictionary = content["endings"]["roll_call"]
+	var truth: Dictionary = content["calibration"]["levels"][-1]["labels"]
+	var cur := String(truth["currency"])
+	var dead := String(truth["retired"])
+	var mira_name := ""
+	for n: Dictionary in content["citizens"]["named"]:
+		if n["id"] == "mira":
+			mira_name = String(n["name"])
+	# Approve-all: one line per approved unnamed file, in stamp order, years taken and true status.
+	var aa := play(9, "approve_all", _all("refuse"), true)
+	var r := aa.roll_call()
+	var want: Array[String] = []
+	var deaths := 0
+	var ok := true
+	for h: Dictionary in aa.history:
+		if h["verdict"] == "approve" and not h["named"]:
+			var before := float(h["years_before"])
+			var cost := float(Content.request_by_id(content, String(h["request"])).get("years_cost", 0.0))
+			var spent := minf(cost, before)
+			var line: String = r["lines"][want.size()] if want.size() < r["lines"].size() else ""
+			want.append(line)
+			ok = ok and _check_soft(line.begins_with(String(h["name"]) + "  -  ") and line.contains("%.1f %s" % [spent, cur]), "roll call: line for %s shows the years taken: %s" % [h["name"], line])
+			ok = ok and _check_soft(line.ends_with("  -  " + dead) == bool(h["killed"]), "roll call: %s reads %s exactly when the approval killed: %s" % [h["name"], dead, line])
+			if bool(h["killed"]):
+				deaths += 1
+			else:
+				ok = ok and _check_soft(line.ends_with("%.1f left" % float(h["years_after"])), "roll call: a living name shows the years left: %s" % line)
+	check(ok, "roll call (approve-all): every approved unnamed file, in stamp order, years taken + true status")
+	check(r["lines"].size() == want.size() and want.size() > 20, "roll call: one line per approved unnamed file (%d)" % want.size())
+	# An unnamed death (rarer: not every seed has one) reads Dead in the truth label.
+	var found := false
+	for sd in 40:
+		var s2 := play(sd, "approve_all", _all("refuse"), true)
+		var lines2: Array = s2.roll_call()["lines"]
+		var k := 0
+		for h: Dictionary in s2.history:
+			if h["verdict"] == "approve" and not h["named"]:
+				if bool(h["killed"]):
+					found = String(lines2[k]) == "%s  -  %.1f %s  -  %s" % [h["name"], float(h["years_before"]), cur, dead]
+					break
+				k += 1
+		if found:
+			break
+	check(found, "roll call: an unnamed citizen killed by an approval reads '<name>  -  <all their years> %s  -  %s'" % [cur, dead])
+	check(String(r["title"]) == String(rc["title"]), "roll call: title from data/endings.json roll_call")
+	check(r["named"].size() == content["citizens"]["named"].size() and String(r["named"][-1]) == "%s  -  %.1f %s  -  %s" % [mira_name, _named_start(content, "mira"), cur, dead], "roll call: Mira last, every year spent, %s: %s" % [dead, r["named"]])
+	var braces := true
+	for line: String in r["lines"] + r["named"]:
+		braces = braces and not line.contains("{") and not line.contains("}")
+	check(braces, "roll call: every {placeholder} filled")
+	# Truth labels from the start: a run that ends early still says Years of Life / Dead.
+	var early := ShiftSim.new(content, 4)
+	early.start_shift()
+	for c in early.cases:
+		early.decide(c, "approve")
+	var er := early.roll_call()
+	check(early.calibration_id() != String(content["calibration"]["levels"][-1]["id"]) and not er["lines"].is_empty() and String(er["lines"][0]).contains(cur), "roll call: shown in the truth labels on day 1 too")
+	# Nobody approved: no unnamed lines; Mira kept every year.
+	var none := ShiftSim.new(content, 4)
+	none.start_shift()
+	for c in none.cases:
+		none.decide(c, "deny")
+	var nr := none.roll_call()
+	check(nr["lines"].is_empty() and String(nr["named"][0]) == "%s  -  0.0 %s  -  %.1f left" % [mira_name, cur, _named_start(content, "mira")], "roll call: deny everything -> no names, Mira keeps her years: %s" % nr["named"])
+	# Concluded files (her file after her death) never add a line; she is counted once, in named.
+	var concluded := 0
+	for h: Dictionary in aa.history:
+		if h["verdict"] == "concluded":
+			concluded += 1
+	var mira_lines := 0
+	for line: String in r["lines"]:
+		if line.begins_with(mira_name):
+			mira_lines += 1
+	check(concluded > 0 and mira_lines == 0, "roll call: Mira never in the unnamed list (%d concluded files)" % concluded)
+	check(play(9, "approve_all", _all("refuse"), true).roll_call() == r, "roll call is deterministic for a seed")
+	var bare := content.duplicate(true)
+	bare["endings"].erase("roll_call")
+	var b := ShiftSim.new(bare, 5)
+	b.start_shift()
+	check(b.roll_call().is_empty(), "no roll_call block in data -> no roll call")
+
+
+func _named_start(c: Dictionary, id: String) -> float:
+	for n: Dictionary in c["citizens"]["named"]:
+		if n["id"] == id:
+			return float(n["years_left"])
+	return 0.0
+
+
+func _test_desk_roll_call() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	var view: Vector2 = desk.size
+	check(view == Vector2(1280, 720), "roll call test runs at a true 1280x720 desk")
+	# Approve-all, the longest roll call; a planted marker on one name must show literally.
+	var sim := play(9, "approve_all", _all("refuse"), true)
+	for h: Dictionary in sim.history:
+		if h["verdict"] == "approve" and not h["named"]:
+			h["name"] = String(h["name"]) + BB_MARK
+			break
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	await process_frame
+	var r := sim.roll_call()
+	var ov: Control = desk._overlay
+	check(is_equal_approx(ov.size.x, view.x - 2.0 * desk.MARGIN) and is_equal_approx(ov.size.y, view.y - 2.0 * desk.MARGIN), "ending: its own full-screen card, not overflowing (%s in %s)" % [ov.size, view])
+	check(desk._roll_text.visible and desk._roll_named.visible, "ending: roll call shown")
+	var parsed := String(desk._roll_text.get_parsed_text())
+	var all_in := parsed.contains(String(r["title"]))
+	for line: String in r["lines"]:
+		all_in = all_in and _check_soft(parsed.contains(line), "ending roll call shows: %s" % line)
+	check(all_in, "ending: the roll call shows its title and every approved name")
+	check(parsed.contains(BB_MARK), "ending: roll call names shown literally (escaped)")
+	var named := String(desk._roll_named.get_parsed_text())
+	check(named.contains(String(r["named"][-1])) and not parsed.contains(String(r["named"][-1])), "ending: Mira's line on its own, after the list: %s" % named)
+	check(desk._roll_text.position.y < desk._roll_named.position.y and desk._roll_named.position.y < desk._overlay_text.position.y, "ending: roll call, then Mira, then the ending text")
+	check(desk._roll_named.get_content_height() <= desk._roll_named.size.y + 1.0, "ending: Mira's line is never cut")
+	check(String(desk._overlay_text.get_parsed_text()).contains(String(sim.ending()["title"])), "ending: the ending text still shows under the roll call")
+	var rows := ceili(r["lines"].size() / float(desk.ROLL_COLUMNS))
+	check(desk._roll_text.size.y >= desk.ROLL_MIN_H, "ending: the roll call keeps at least %d px" % desk.ROLL_MIN_H)
+	check(desk._roll_text.get_line_count() <= rows + 2, "ending: no roll call name wraps (%d lines for %d rows)" % [desk._roll_text.get_line_count(), rows])
+	# Too long to show at once: it rolls up by itself to its last row (end credits), after a pause.
+	var bar: VScrollBar = desk._roll_text.get_v_scroll_bar()
+	check(bar.max_value > bar.page and is_zero_approx(bar.value) and desk._roll_tween != null and desk._roll_tween.is_valid(), "ending: a long roll call starts at the top and has its roll-up pending")
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel.pressed = true
+	desk._roll_text.gui_input.emit(wheel)
+	check(not desk._roll_tween.is_valid(), "ending: the player scrolling the roll call stops the roll-up")
+	desk._roll_up()
+	desk._roll_tween.custom_step(1000.0)
+	check(is_equal_approx(bar.value, bar.max_value - bar.page), "ending: the roll call rolls up to its last row (%.0f of %.0f)" % [bar.value, bar.max_value - bar.page])
+	check(desk._roll_named.get_global_rect().end.y <= desk._overlay_text.get_global_rect().position.y and desk._overlay_text.get_global_rect().end.y <= desk._overlay_buttons.get_global_rect().position.y, "ending: Mira's line and the ending text never overlap")
+	# Worst case at 1280x720: every ending, Mira gone, both story-flag lines, approve-all names: nothing off the card.
+	var worst := true
+	for e: Dictionary in content["endings"]["endings"]:
+		var s3 := play(9, "approve_all", _all("refuse"), true)
+		s3.flags = {}
+		for f: String in content["endings"]["recap"]["flag_lines"]:
+			s3.flags[f] = true
+		for cond: Dictionary in e["conditions"]:
+			if cond.has("flag"):
+				s3.flags[cond["flag"]] = true
+			else:
+				s3.scores[cond["score"]] = int(cond["value"]) + (1 if String(cond["op"]).begins_with(">") else -1)
+		desk.sim = s3
+		desk._show_ending()
+		await process_frame
+		await process_frame
+		worst = worst and _check_soft(s3.ending()["id"] == e["id"] and desk._overlay.get_combined_minimum_size().y <= view.y - 2.0 * desk.MARGIN and is_equal_approx(desk._overlay.size.y, view.y - 2.0 * desk.MARGIN), "ending %s worst case: the card stays on screen (min %.0f)" % [e["id"], desk._overlay.get_combined_minimum_size().y])
+		worst = worst and _check_soft(desk._roll_text.size.y >= desk.ROLL_MIN_H and desk._overlay_text.get_content_height() <= desk._overlay_text.size.y + 1.0, "ending %s worst case: roll call %.0f px, ending text not cut" % [e["id"], desk._roll_text.size.y])
+	check(worst, "every ending, Mira gone, both flag lines, a long roll call: fits the full-screen card at 1280x720")
+	# Start over: the next card is the centred one again, no roll call.
+	check(desk.handle_key(KEY_ENTER), "ending: Enter starts over")
+	await process_frame
+	check(is_equal_approx(desk._overlay.offset_right - desk._overlay.offset_left, desk.OVERLAY_SIZE.x) and is_equal_approx(desk._overlay.offset_bottom - desk._overlay.offset_top, desk.OVERLAY_SIZE.y) and desk._overlay.anchor_left == 0.5, "Start over: the intro card is the centred card again")
+	check(not desk._roll_text.visible and not desk._roll_named.visible and String(desk._roll_text.text) == "", "Start over: no roll call on the intro card")
+	check(not desk._overlay_text.fit_content and desk._overlay_text.size_flags_vertical == Control.SIZE_EXPAND_FILL and desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "Start over: the intro card's text fills the card again and fits")
+	check(desk._roll_tween == null or not desk._roll_tween.is_valid(), "Start over: the roll-up is stopped")
+	# Nobody approved: the title, no names, Mira with all her years.
+	var none := ShiftSim.new(content, 4)
+	none.start_shift()
+	for c in none.cases:
+		none.decide(c, "deny")
+	desk.sim = none
+	desk._show_ending()
+	await process_frame
+	check(String(desk._roll_named.get_parsed_text()).contains(String(none.roll_call()["named"][0])) and not String(desk._roll_text.text).contains("[table"), "ending: nobody approved -> no table, Mira keeps her years")
+	desk._show_summary()
+	check(not desk._roll_text.visible and desk._overlay.anchor_left == 0.5, "a summary after an ending card is the centred card, no roll call")
+	frame.queue_free()
+	await process_frame
+
+
+## Ending roll call slice 2: one payoff line per answered directive (data/endings.json roll_call.payoffs).
+func _test_payoffs_sim() -> void:
+	var payoffs: Dictionary = content["endings"]["roll_call"]["payoffs"]
+	var data_ok := not payoffs.is_empty()
+	for did: String in payoffs:
+		var d := Content.directive_by_id(content, did)
+		data_ok = data_ok and _check_soft(not d.is_empty(), "payoffs: directive %s exists" % did)
+		for o: Dictionary in d.get("options", []):
+			var line := String(payoffs[did].get(String(o["id"]), ""))
+			data_ok = data_ok and _check_soft(line != "", "payoffs: %s/%s has a line (every option of a paid-off directive)" % [did, o["id"]])
+			data_ok = data_ok and _check_soft(line.length() <= 90, "payoffs: %s/%s is short (%d chars)" % [did, o["id"], line.length()])
+		for oid: String in payoffs[did]:
+			var found := false
+			for o: Dictionary in d.get("options", []):
+				found = found or String(o["id"]) == oid
+			data_ok = data_ok and _check_soft(found, "payoffs: %s/%s is a real option" % [did, oid])
+	check(data_ok, "payoffs: every line belongs to a real directive option, and every option of those directives has one")
+	check(not payoffs.has("d_broadcast_offer") and not payoffs.has("d_final"), "payoffs: the vent code and the final choice keep their own flag lines / ending (no repeat)")
+	# A full run: one line per answered directive with a payoff, in the order answered, placeholders filled.
+	for choice in ["comply", "refuse", "fudge"]:
+		var sim := play(3, "rules", _all(choice), false)
+		var want: Array[String] = []
+		for dl: Dictionary in sim.directive_log:
+			if payoffs.has(dl["directive"]):
+				want.append(String(payoffs[dl["directive"]][dl["option"]]))
+		var got := sim.payoff_lines()
+		check(got == want and got.size() == payoffs.size(), "payoffs (%s every day): %d lines in the order answered" % [choice, got.size()])
+		check(sim.roll_call()["payoffs"] == got, "payoffs (%s): carried in roll_call()" % choice)
+		var filled := true
+		for line: String in got:
+			filled = filled and not line.contains("{") and not line.contains("}")
+		check(filled, "payoffs (%s): every {placeholder} filled" % choice)
+	var comply := play(3, "rules", _all("comply"), false).payoff_lines()
+	check(comply.has(String(payoffs["d_rebalance"]["comply"])), "payoffs: authorising the transfer names the daughter: %s" % String(payoffs["d_rebalance"]["comply"]))
+	# Story names in payoffs are never a generated citizen's name (QA 12-07: "Sofi Stan" could be dealt).
+	var clash := ""
+	for did: String in payoffs:
+		for oid: String in payoffs[did]:
+			for fn: String in content["citizens"]["first_names"]:
+				for ln: String in content["citizens"]["last_names"]:
+					if String(payoffs[did][oid]).contains("%s %s" % [fn, ln]):
+						clash = "%s %s" % [fn, ln]
+	check(clash == "", "payoffs: no payoff line names a citizen the generator can deal (%s)" % clash)
+	# Mixed choices follow each day's own answer.
+	var mixed: Array = _all("comply")
+	mixed[2] = "refuse"
+	var ms := play(3, "rules", mixed, false)
+	check(ms.payoff_lines().has(String(payoffs["d_rebalance"]["refuse"])) and not ms.payoff_lines().has(String(payoffs["d_rebalance"]["comply"])), "payoffs: each directive's line follows that day's answer")
+	# Nothing answered yet, or no payoffs block: no lines.
+	var fresh := ShiftSim.new(content, 4)
+	fresh.start_shift()
+	check(fresh.payoff_lines().is_empty() and fresh.roll_call()["payoffs"].is_empty(), "payoffs: no directive answered -> no lines")
+	var bare := content.duplicate(true)
+	bare["endings"]["roll_call"].erase("payoffs")
+	var b := ShiftSim.new(bare, 3)
+	b.start_shift()
+	b.choose_directive("comply")
+	check(b.payoff_lines().is_empty(), "payoffs: no payoffs block in data -> no lines")
+
+
+func _test_desk_payoffs() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	var view: Vector2 = desk.size
+	# Worst case: approve-all (longest list), Mira gone, both flag lines, and each directive's LONGEST payoff.
+	var alt := content.duplicate(true)
+	var payoffs: Dictionary = alt["endings"]["roll_call"]["payoffs"]
+	var first := true
+	for did: String in payoffs:
+		var longest := ""
+		for oid: String in payoffs[did]:
+			if String(payoffs[did][oid]).length() > longest.length():
+				longest = String(payoffs[did][oid])
+		for oid: String in payoffs[did]:
+			payoffs[did][oid] = longest + (BB_MARK if first else "")
+		first = false
+	var sim := ShiftSim.new(alt, 9)
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		for c in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)
+			else:
+				sim.decide(c, "approve")
+		sim.choose_directive("refuse")
+		sim.end_shift()
+	for f: String in alt["endings"]["recap"]["flag_lines"]:
+		sim.flags[f] = true
+	var lines := sim.payoff_lines()
+	check(lines.size() == payoffs.size(), "desk payoffs: worst-case run has %d payoff lines" % lines.size())
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	await process_frame
+	var p: RichTextLabel = desk._roll_payoff
+	var parsed := String(p.get_parsed_text())
+	var all_in := p.visible
+	for line: String in lines:
+		all_in = all_in and _check_soft(parsed.contains(line), "ending payoffs show: %s" % line)
+	check(all_in, "ending: every directive payoff shown")
+	check(parsed.contains(BB_MARK), "ending: payoff lines shown literally (escaped)")
+	check(p.get_line_count() == lines.size(), "ending: no payoff line wraps at 1280x720 (%d lines for %d payoffs)" % [p.get_line_count(), lines.size()])
+	check(p.get_content_height() <= p.size.y + 1.0, "ending: payoff lines never cut")
+	check(desk._roll_text.position.y < p.position.y and p.position.y < desk._roll_named.position.y, "ending: the list, then the payoffs, then Mira")
+	check(not parsed.contains(String(sim.roll_call()["named"][-1])), "ending: Mira's line is not among the payoffs")
+	check(desk._overlay.get_combined_minimum_size().y <= view.y - 2.0 * desk.MARGIN and is_equal_approx(desk._overlay.size.y, view.y - 2.0 * desk.MARGIN) and desk._roll_text.size.y >= desk.ROLL_MIN_H, "ending worst case with payoffs: the card stays on screen, roll call keeps %d px" % desk.ROLL_MIN_H)
+	check(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y + 1.0 and desk._overlay_text.get_global_rect().end.y <= desk._overlay_buttons.get_global_rect().position.y, "ending worst case with payoffs: ending text not cut, above the buttons")
+	# No directive answered: no payoff label at all.
+	var none := ShiftSim.new(content, 4)
+	none.start_shift()
+	for c in none.cases:
+		none.decide(c, "deny")
+	desk.sim = none
+	desk._show_ending()
+	await process_frame
+	check(not desk._roll_payoff.visible and String(desk._roll_payoff.text) == "", "ending: no directive answered -> no payoff lines")
+	# Start over: gone with the rest of the roll call.
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	check(desk.handle_key(KEY_ENTER), "ending: Enter starts over")
+	await process_frame
+	check(not desk._roll_payoff.visible and String(desk._roll_payoff.text) == "", "Start over: no payoff lines on the intro card")
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	desk._show_summary()
+	check(not desk._roll_payoff.visible and String(desk._roll_payoff.text) == "", "a summary after an ending card shows no payoff lines")
+	frame.queue_free()
+	await process_frame
+
+
+## WCAG contrast ratio between two opaque colours (sRGB -> linear relative luminance).
+func _contrast(a: Color, b: Color) -> float:
+	var lum := func(c: Color) -> float:
+		var ch := func(v: float) -> float:
+			return v / 12.92 if v <= 0.04045 else pow((v + 0.055) / 1.055, 2.4)
+		return 0.2126 * ch.call(c.r) + 0.7152 * ch.call(c.g) + 0.0722 * ch.call(c.b)
+	var la: float = lum.call(a)
+	var lb: float = lum.call(b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+
+## Backlog "Ending roll call, slice 2b": the final sky (pure parts).
+func _test_ending_sky_pure() -> void:
+	var desk_script: GDScript = load("res://scripts/ui/desk.gd")
+	var consts := desk_script.get_script_constant_map()
+	var smog_col: Color = consts["C_SMOG"]
+	var bg: Color = consts["C_BG"]
+	check(EndingSky.sky_colour(0.0, smog_col).is_equal_approx(EndingSky.SKY_CLEAN) and EndingSky.sky_colour(1.0, smog_col).is_equal_approx(smog_col) and EndingSky.sky_colour(2.0, smog_col).is_equal_approx(smog_col), "final sky: clear at 0 smog, the smog colour at full (clamped)")
+	# Readable over the sky at its strongest, at any smog: the roll call (C_RECAP) and the ink (C_INK).
+	var worst := 99.0
+	for i in 11:
+		var top := EndingSky.top_colour(i / 10.0, smog_col, bg)
+		worst = minf(worst, minf(_contrast(top, consts["C_RECAP"]), _contrast(top, consts["C_INK"])))
+	check(worst >= 4.5, "final sky: text over its strongest tint keeps WCAG contrast >= 4.5 (worst %.2f)" % worst)
+	# Wordless and visible: the clean and the smoggy top differ clearly from each other.
+	var clean := EndingSky.top_colour(0.0, smog_col, bg)
+	var dirty := EndingSky.top_colour(1.0, smog_col, bg)
+	check(absf(clean.b - dirty.b) + absf(clean.r - dirty.r) + absf(clean.g - dirty.g) > 0.15, "final sky: clean and smoggy skies look different (%s vs %s)" % [clean.to_html(false), dirty.to_html(false)])
+	# The sun: there in clean air, lower in the margin as smog rises, gone at full smog; never below the margin.
+	var sz := Vector2(1232, 672)
+	var margin: float = consts["MARGIN"] - consts["OVERLAY_BORDER"]
+	var prev := INF
+	var sun_ok := true
+	for i in 11:
+		var shapes := EndingSky.sky_shapes(i / 10.0, smog_col, sz)
+		check(shapes[0]["name"] == "sky" and shapes[0]["points"].size() == shapes[0]["colors"].size(), "final sky: sky shape at smog %.1f" % (i / 10.0))
+		var low := 0.0
+		for sh: Dictionary in shapes:
+			if sh["name"] == "sun":
+				for pt: Vector2 in sh["points"]:
+					low = maxf(low, pt.y)
+					sun_ok = sun_ok and pt.y >= 0.0 and pt.y <= margin
+		sun_ok = sun_ok and low <= prev + 0.001
+		prev = low
+	check(sun_ok, "final sky: the sun stays inside the card's top margin (<= %.0f px) and sinks as smog rises" % margin)
+	var has_sun := func(s: float) -> bool:
+		return EndingSky.sky_shapes(s, smog_col, sz).any(func(sh: Dictionary) -> bool: return sh["name"] == "sun")
+	check(has_sun.call(0.0) and not has_sun.call(1.0) and not has_sun.call(EndingSky.SUN_HIDDEN_AT), "final sky: a sun in clean air, none in full smog")
+	check(EndingSky.sky_shapes(0.0, smog_col, Vector2.ZERO).is_empty(), "final sky: nothing to draw at zero size")
+	# Every shape can be drawn (draw_polygon fails silently on a shape it cannot triangulate), at rest and alone.
+	var tri_ok := true
+	for i in 101:
+		for st: float in [0.0, 0.5, 1.0]:
+			for sh: Dictionary in EndingSky.sky_shapes(i / 100.0, smog_col, sz, st):
+				tri_ok = tri_ok and not Geometry2D.triangulate_polygon(sh["points"]).is_empty()
+	check(tri_ok, "final sky: every sky and sun shape triangulates (smog 0..1, strength 0/0.5/1)")
+	# No tint on the card's border: the inner corners are rounded like the card.
+	var corner_pt := Vector2(0.5, 0.5)
+	var full: PackedVector2Array = EndingSky.sky_shapes(0.0, smog_col, sz, 1.0)[0]["points"]
+	check(not Geometry2D.is_point_in_polygon(corner_pt, full) and Geometry2D.is_point_in_polygon(sz * 0.5, full) and is_equal_approx(EndingSky.CORNER, float(consts["OVERLAY_CORNER"] - consts["OVERLAY_BORDER"])), "final sky: rounded like the card's inner corners (no tint on the border)")
+	# Alone (strength 1) the sky is opaque over the whole card; at rest it is the faint tint above.
+	var alone: Dictionary = EndingSky.sky_shapes(1.0, smog_col, sz, 1.0)[0]
+	var rest: Dictionary = EndingSky.sky_shapes(1.0, smog_col, sz, 0.0)[0]
+	var ys := func(sh: Dictionary) -> float:
+		var m := 0.0
+		for pt: Vector2 in sh["points"]:
+			m = maxf(m, pt.y)
+		return m
+	var alphas_alone := true
+	for c: Color in alone["colors"]:
+		alphas_alone = alphas_alone and is_equal_approx(c.a, 1.0)
+	check(alphas_alone and is_equal_approx(ys.call(alone), sz.y), "final sky alone: opaque over the whole card")
+	var top_a := 0.0
+	for c: Color in rest["colors"]:
+		top_a = maxf(top_a, c.a)
+	check(is_equal_approx(top_a, EndingSky.MAX_TINT) and is_equal_approx(ys.call(rest), sz.y * EndingSky.FADE), "final sky at rest: MAX_TINT at the top, faded out by FADE")
+
+
+func _test_desk_ending_sky() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var sky: EndingSky = desk._ending_sky
+	check(sky != null and not sky.visible, "final sky: hidden on the intro card")
+	check(sky.get_parent() == desk._overlay and sky.get_index() < desk._roll_text.get_parent().get_index(), "final sky: drawn behind the card's text")
+	check(sky.mouse_filter == Control.MOUSE_FILTER_IGNORE, "final sky: never takes the mouse (the roll call still scrolls)")
+	var smogs: Array[float] = []
+	for policy: String in ["approve_all", "deny_all"]:
+		var sim := play(9, policy, _all("refuse"), true)
+		desk.sim = sim
+		desk._show_ending()
+		check(is_zero_approx(sky.modulate.a) and is_equal_approx(sky.strength, 1.0) and desk._sky_tween != null and desk._sky_tween.is_valid(), "final sky (%s): starts invisible, at full strength, and fades in" % policy)
+		var words_hidden := true
+		for t: Control in desk._ending_words():
+			words_hidden = words_hidden and is_zero_approx(t.modulate.a)
+		check(words_hidden and desk._overlay_buttons.modulate.a == 1.0, "final sky (%s): the card opens on the sky alone (words hidden, Start over still shown)" % policy)
+		await process_frame
+		await process_frame
+		smogs.append(sky.smog)
+		check(sky.visible and is_equal_approx(sky.smog, sim.smog()), "final sky (%s): shown with the run's smog %.2f" % [policy, sim.smog()])
+		desk._sky_tween.custom_step(desk.SKY_FADE_IN + desk.SKY_HOLD - 0.1)
+		var still_alone := is_equal_approx(sky.modulate.a, 1.0) and is_equal_approx(sky.strength, 1.0)
+		for t: Control in desk._ending_words():
+			still_alone = still_alone and is_zero_approx(t.modulate.a)
+		check(still_alone, "final sky (%s): the sky holds alone, fully in" % policy)
+		desk._sky_tween.custom_step(desk.SKY_SETTLE + 0.2)
+		var settled := is_zero_approx(sky.strength) and is_equal_approx(sky.modulate.a, 1.0)
+		for t: Control in desk._ending_words():
+			settled = settled and is_equal_approx(t.modulate.a, 1.0)
+		check(settled, "final sky (%s): then settles to its tint with every word faded in (%.1f s)" % [policy, desk.SKY_REVEAL])
+		desk._refresh_glass("")
+		check(desk._glass_view.color == EndingSky.sky_colour(sim.smog(), desk.C_SMOG), "final sky (%s): the same colour as the Glass sky" % policy)
+		# It fills the card inside the border.
+		var drawn := Rect2(sky.global_position - Vector2(sky.bleed, sky.bleed), sky.size + Vector2(sky.bleed, sky.bleed) * 2.0)
+		var inner: Rect2 = desk._overlay.get_global_rect().grow(-float(desk.OVERLAY_BORDER))
+		check(drawn.position.is_equal_approx(inner.position) and drawn.size.is_equal_approx(inner.size), "final sky (%s): covers the card inside its border (%s vs %s)" % [policy, drawn, inner])
+	# Note: the golden bots' planet scores can move with data (e.g. "Mira reaches more players"); approve-all
+	# (planet ~100) vs deny-all (planet < 0) is a wide gap, but re-check it if either plan changes.
+	check(smogs[0] > smogs[1], "final sky: approve-all leaves a smoggier sky than deny-all (%.2f vs %.2f)" % [smogs[0], smogs[1]])
+	# Start over (mid-reveal) and any later centred card: no sky, fade stopped.
+	desk._show_ending()
+	check(desk.handle_key(KEY_ENTER), "final sky: Enter starts over, even while the sky is still alone")
+	await process_frame
+	var words_back := true
+	for t: Control in desk._ending_words():
+		words_back = words_back and is_equal_approx(t.modulate.a, 1.0)
+	check(not sky.visible and not desk._sky_tween.is_valid() and words_back, "Start over mid-reveal: no final sky on the intro card, fade stopped, its text not left invisible")
+	desk._show_ending()
+	await process_frame
+	desk._show_summary()
+	check(not sky.visible and is_equal_approx(desk._overlay_text.modulate.a, 1.0), "a summary after an ending card (mid-reveal) shows no final sky, and its text")
 	frame.queue_free()
 	await process_frame
