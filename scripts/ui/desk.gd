@@ -1086,7 +1086,7 @@ func _show_roll_call(rc: Dictionary) -> void:
 		txt += "[/table]"
 	_roll_text.text = txt
 	_roll_text.scroll_to_line(0)
-	var payoffs: Array = rc.get("payoffs", [])
+	var payoffs: Array[String] = rc.get("payoffs", [] as Array[String])
 	_roll_payoff.text = "[center][i]%s[/i][/center]" % _bb_escape("\n".join(payoffs)) if not payoffs.is_empty() else ""
 	_roll_payoff.visible = not payoffs.is_empty()
 	_roll_named.text = "[center][b]%s[/b][/center]" % _bb_escape("\n".join(rc["named"]))

@@ -4393,7 +4393,6 @@ func _test_desk_roll_call() -> void:
 ## Ending roll call slice 2: one payoff line per answered directive (data/endings.json roll_call.payoffs).
 func _test_payoffs_sim() -> void:
 	var payoffs: Dictionary = content["endings"]["roll_call"]["payoffs"]
-	var dead := String(content["calibration"]["levels"][-1]["labels"]["retired"])
 	var data_ok := not payoffs.is_empty()
 	for did: String in payoffs:
 		var d := Content.directive_by_id(content, did)
@@ -4415,7 +4414,7 @@ func _test_payoffs_sim() -> void:
 		var want: Array[String] = []
 		for dl: Dictionary in sim.directive_log:
 			if payoffs.has(dl["directive"]):
-				want.append(String(payoffs[dl["directive"]][dl["option"]]).replace("{dead}", dead))
+				want.append(String(payoffs[dl["directive"]][dl["option"]]))
 		var got := sim.payoff_lines()
 		check(got == want and got.size() == payoffs.size(), "payoffs (%s every day): %d lines in the order answered" % [choice, got.size()])
 		check(sim.roll_call()["payoffs"] == got, "payoffs (%s): carried in roll_call()" % choice)
@@ -4425,8 +4424,15 @@ func _test_payoffs_sim() -> void:
 		check(filled, "payoffs (%s): every {placeholder} filled" % choice)
 	var comply := play(3, "rules", _all("comply"), false).payoff_lines()
 	check(comply.has(String(payoffs["d_rebalance"]["comply"])), "payoffs: authorising the transfer names the daughter: %s" % String(payoffs["d_rebalance"]["comply"]))
-	var fudge := play(3, "rules", _all("fudge"), false).payoff_lines()
-	check(String(payoffs["d_overtime"]["fudge"]).contains("{dead}") and fudge.has(String(payoffs["d_overtime"]["fudge"]).replace("{dead}", dead)), "payoffs: {dead} reads the truth label (%s)" % dead)
+	# Story names in payoffs are never a generated citizen's name (QA 12-07: "Sofi Stan" could be dealt).
+	var clash := ""
+	for did: String in payoffs:
+		for oid: String in payoffs[did]:
+			for fn: String in content["citizens"]["first_names"]:
+				for ln: String in content["citizens"]["last_names"]:
+					if String(payoffs[did][oid]).contains("%s %s" % [fn, ln]):
+						clash = "%s %s" % [fn, ln]
+	check(clash == "", "payoffs: no payoff line names a citizen the generator can deal (%s)" % clash)
 	# Mixed choices follow each day's own answer.
 	var mixed: Array = _all("comply")
 	mixed[2] = "refuse"
@@ -4512,5 +4518,10 @@ func _test_desk_payoffs() -> void:
 	check(desk.handle_key(KEY_ENTER), "ending: Enter starts over")
 	await process_frame
 	check(not desk._roll_payoff.visible and String(desk._roll_payoff.text) == "", "Start over: no payoff lines on the intro card")
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	desk._show_summary()
+	check(not desk._roll_payoff.visible and String(desk._roll_payoff.text) == "", "a summary after an ending card shows no payoff lines")
 	frame.queue_free()
 	await process_frame

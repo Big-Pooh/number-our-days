@@ -717,15 +717,14 @@ func roll_call() -> Dictionary:
 
 
 ## The directive payoffs (data/endings.json roll_call.payoffs): one line per answered directive that has
-## one, in the order answered, {dead} in the truth label. [] when none. Pure; reads only directive_log.
+## one, in the order answered. [] when none. Pure; reads only directive_log.
 func payoff_lines() -> Array[String]:
 	var payoffs: Dictionary = content["endings"].get("roll_call", {}).get("payoffs", {})
-	var dead := String(content["calibration"]["levels"][-1]["labels"].get("retired", ""))
 	var out: Array[String] = []
 	for dl: Dictionary in directive_log:
 		var line := String(payoffs.get(String(dl["directive"]), {}).get(String(dl["option"]), ""))
 		if line != "":
-			out.append(line.replace("{dead}", dead))
+			out.append(line)
 	return out
 
 
