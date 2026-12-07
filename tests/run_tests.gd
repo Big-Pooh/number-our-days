@@ -4117,7 +4117,9 @@ func _test_bb_escape_everywhere() -> void:
 	for i in first.size():
 		first[i] = String(first[i]) + BB_MARK
 	for r: Dictionary in alt["requests"]["requests"]:
-		r["label"] = String(r["label"]) + " " + BB_MARK
+		r["label"] = String(r["label"]) + " Req " + BB_MARK
+	for lv: Dictionary in alt["calibration"]["levels"]:
+		lv["labels"]["currency"] = String(lv["labels"].get("currency", "")) + " Cur " + BB_MARK
 	for d: Dictionary in alt["directives"]["directives"]:
 		d["text"] = String(d["text"]) + " " + BB_MARK
 	var en: Dictionary = alt["endings"]
@@ -4126,6 +4128,7 @@ func _test_bb_escape_everywhere() -> void:
 		e["text"] = String(e["text"]) + " " + BB_MARK
 	en["recap"]["title"] = "Recap " + BB_MARK
 	en["recap"]["files"] = String(en["recap"]["files"]) + " " + BB_MARK
+	en["recap"]["directives"] = String(en["recap"]["directives"]) + " " + BB_MARK
 	for f: String in en["recap"]["flag_lines"]:
 		en["recap"]["flag_lines"][f] = String(en["recap"]["flag_lines"][f]) + " " + BB_MARK
 	var packed: PackedScene = load("res://scenes/main.tscn")
@@ -4143,7 +4146,7 @@ func _test_bb_escape_everywhere() -> void:
 	await process_frame
 	var file := String(desk._file_text.get_parsed_text())
 	check(file.contains("Hint " + BB_MARK) and file.contains("Tip " + BB_MARK), "bb escape: hint + hint label shown literally: %s" % file)
-	check(file.contains("Requests: ") and file.contains(" " + BB_MARK), "bb escape: request label shown literally")
+	check(file.contains("Requests: " + String(desk.sim.cases[0]["request"]["label"])) and file.contains(" Req " + BB_MARK), "bb escape: request label shown literally: %s" % file)
 	var unnamed := -1
 	for i in desk.sim.cases.size():
 		if not bool(desk.sim.cases[i]["named"]):
@@ -4163,6 +4166,21 @@ func _test_bb_escape_everywhere() -> void:
 	var cit := String(desk._citation_text.get_parsed_text())
 	for part in ["Cite ", "Name ", "Line ", "Foot ", "File "]:
 		check(cit.contains(part + BB_MARK), "bb escape: citation slip '%s' shown literally: %s" % [part, cit])
+	# The shared intro line (shift 2 has no welcome and no recalibration, so the card shows it).
+	_finish_shift(desk.sim)
+	desk._show_intro()
+	await process_frame
+	check(desk.sim.day == 2 and String(desk._overlay_text.get_parsed_text()).contains("Intro " + BB_MARK), "bb escape: shared intro line shown literally (day %d)" % desk.sim.day)
+	# The price inside the heartbeat link (first heartbeat shift): literal text, link still there.
+	_finish_shift(desk.sim)
+	while desk.sim.day < 4:
+		desk.sim.start_shift()
+		_finish_shift(desk.sim)
+	desk._show_intro()
+	desk._begin_cases()
+	await process_frame
+	check(desk.sim.heartbeat_active(), "bb escape: day %d has the heartbeat link" % desk.sim.day)
+	check(String(desk._file_text.get_parsed_text()).contains("Cur " + BB_MARK) and String(desk._file_text.text).contains("[url=price]"), "bb escape: price inside the heartbeat link shown literally, link kept: %s" % desk._file_text.text)
 	# The directive card.
 	desk.case_index = desk.sim.cases.size()
 	desk._show_directive()
@@ -4177,8 +4195,8 @@ func _test_bb_escape_everywhere() -> void:
 	var e: Dictionary = desk.sim.ending()
 	check(etxt.contains(String(e["title"])) and etxt.contains(String(e["text"])), "bb escape: ending title + text shown literally: %s" % etxt)
 	check(etxt.contains("Recap " + BB_MARK), "bb escape: recap title shown literally")
-	check(etxt.count(BB_MARK) >= 5, "bb escape: recap files + flag line shown literally (%d markers)" % etxt.count(BB_MARK))
-	# One helper: desk.gd escapes only through _bb_escape (no stray inline replace).
+	check(etxt.count(BB_MARK) >= 6, "bb escape: recap files + directives + flag line shown literally (%d markers)" % etxt.count(BB_MARK))
+	# One helper: no second inline "[" escape in desk.gd (does not by itself catch a new unescaped site).
 	var src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
 	check(src.count(".replace(\"[\", \"[lb]\")") == 1, "bb escape: desk.gd has exactly one '[' escape (in _bb_escape)")
 	desk.queue_free()
