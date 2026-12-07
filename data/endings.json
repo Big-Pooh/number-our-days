@@ -1,5 +1,10 @@
 {
-  "_doc": "Endings are checked in order; the first whose conditions all hold wins. The last ending must have no conditions (fallback). in_slice=false endings are planned but not yet required to be reachable. Conditions: {score, op, value} or {flag}. recap: the 'your choices' lines under every ending: files ({approved}, {denied} over the whole run), directives ({refused} = options that cost compliance, i.e. every refuse and opening the vents, of {total} answered), named_fate per named citizen (shared lines, written for Mira; a second named citizen needs its own): gone once all her years are spent, by_wear[0] only while untouched, else the other by_wear lines banded by how worn she is; {name}, {glass} filled in. flag_lines {flag: line}: shown under the recap for each story flag set (text only, never an ending condition), in this order.",
+  "_doc": "roll_call: the ending card's list, in the truth labels ({currency}, {dead} from the last calibration level): one line per approved unnamed file, then each named citizen last, living ({left} years left) or dead; {spent} = the years taken at the desk. Endings are checked in order; the first whose conditions all hold wins. The last ending must have no conditions (fallback). in_slice=false endings are planned but not yet required to be reachable. Conditions: {score, op, value} or {flag}. recap: the 'your choices' lines under every ending: files ({approved}, {denied} over the whole run), directives ({refused} = options that cost compliance, i.e. every refuse and opening the vents, of {total} answered), named_fate per named citizen (shared lines, written for Mira; a second named citizen needs its own): gone once all her years are spent, by_wear[0] only while untouched, else the other by_wear lines banded by how worn she is; {name}, {glass} filled in. flag_lines {flag: line}: shown under the recap for each story flag set (text only, never an ending condition), in this order.",
+  "roll_call": {
+    "title": "Every name you approved",
+    "living": "{name}  -  {spent} {currency}  -  {left} left",
+    "dead": "{name}  -  {spent} {currency}  -  {dead}"
+  },
   "recap": {
     "title": "Your record",
     "flag_lines": {

@@ -546,6 +546,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
 		"request": String(req.get("id", "")), "named": bool(case.get("named", false)), "citizen": String(case.get("citizen", "")),
 		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed,
+		"years_before": years_left(case), "years_after": years_after(case, verdict),
 	}
 	history.append(entry)
 	return entry
@@ -690,6 +691,36 @@ func named_fate_line(citizen_id: String) -> String:
 		if n["id"] == citizen_id:
 			who = String(n["name"])
 	return text.replace("{name}", who).replace("{glass}", glass_noun())
+
+
+## The roll call on the ending card (data/endings.json roll_call), always in the TRUTH labels (the last
+## calibration level: "Years of Life", "Dead"), whatever the day: {"title", "lines", "named"}.
+## lines: one per approved unnamed file, in the order stamped; named: one per named citizen (data order;
+## Mira is the only one), shown last, with every year she spent at the desk, approved or not.
+## {} when the roll_call block is missing. Pure; reads only history and named_years.
+func roll_call() -> Dictionary:
+	var rc: Dictionary = content["endings"].get("roll_call", {})
+	if rc.is_empty():
+		return {}
+	var lines: Array[String] = []
+	for h: Dictionary in history:
+		if h["verdict"] == "approve" and not bool(h.get("named", false)):
+			var before := float(h.get("years_before", 0.0))
+			var after := float(h.get("years_after", 0.0))
+			lines.append(_roll_line(rc, String(h.get("name", "")), before - after, after))
+	var named: Array[String] = []
+	for n: Dictionary in content["citizens"]["named"]:
+		var id := String(n["id"])
+		var left := maxf(float(named_years.get(id, 0.0)), 0.0)
+		named.append(_roll_line(rc, String(n["name"]), _named_start_years(id) - left, left))
+	return {"title": String(rc.get("title", "")), "lines": lines, "named": named}
+
+
+func _roll_line(rc: Dictionary, who: String, spent: float, left: float) -> String:
+	var truth: Dictionary = content["calibration"]["levels"][-1]["labels"]
+	var fmt := String(rc.get("dead" if left <= 0.0 else "living", ""))
+	return fmt.replace("{name}", who).replace("{spent}", "%.1f" % maxf(spent, 0.0)).replace("{left}", "%.1f" % left) \
+		.replace("{currency}", String(truth.get("currency", ""))).replace("{dead}", String(truth.get("retired", "")))
 
 
 func _apply(delta: Dictionary) -> void:
