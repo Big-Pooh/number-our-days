@@ -1824,7 +1824,7 @@ func _test_test_sh_error_grep() -> void:
 # TEST_SH_TIMEOUT; on a machine with neither tool (stock macOS) only the text checks run.
 func _test_test_sh_timeouts(dir: String) -> void:
 	var text := FileAccess.get_file_as_string("res://tools/test.sh")
-	check(text.count("</dev/null") >= 2, "test.sh: both Godot calls read stdin from /dev/null")
+	check(text.contains("--import </dev/null") and text.contains("tests/run_tests.gd </dev/null"), "test.sh: both Godot calls read stdin from /dev/null")
 	check(text.contains("TIMED OUT") and text.contains("command -v timeout"), "test.sh: Godot steps run under timeout when available")
 	var probe := []
 	if OS.execute("sh", ["-c", "command -v timeout || command -v gtimeout"], probe) != 0:
