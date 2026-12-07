@@ -703,17 +703,26 @@ func roll_call() -> Dictionary:
 	if rc.is_empty():
 		return {}
 	var lines: Array[String] = []
+	var dead: Array[bool] = []  # parallel to lines: that name's years were spent to 0.0 (the "dead" format)
 	for h: Dictionary in history:
 		if h["verdict"] == "approve" and not bool(h.get("named", false)):
 			var before := float(h.get("years_before", 0.0))
 			var after := float(h.get("years_after", 0.0))
 			lines.append(_roll_line(rc, String(h.get("name", "")), before - after, after))
+			dead.append(_roll_dead(after))
 	var named: Array[String] = []
+	var named_dead: Array[bool] = []
 	for n: Dictionary in content["citizens"]["named"]:
 		var id := String(n["id"])
 		var left := maxf(float(named_years.get(id, 0.0)), 0.0)
 		named.append(_roll_line(rc, String(n["name"]), _named_start_years(id) - left, left))
-	return {"title": String(rc.get("title", "")), "lines": lines, "payoffs": payoff_lines(), "named": named}
+		named_dead.append(_roll_dead(left))
+	return {"title": String(rc.get("title", "")), "lines": lines, "dead": dead, "payoffs": payoff_lines(), "named": named, "named_dead": named_dead}
+
+
+## A roll-call line is "dead" when its years print as 0.0 (one rule for the text and the reveal).
+static func _roll_dead(left: float) -> bool:
+	return left < 0.05
 
 
 ## The directive payoffs (data/endings.json roll_call.payoffs): one line per answered directive that has
@@ -730,7 +739,7 @@ func payoff_lines() -> Array[String]:
 
 func _roll_line(rc: Dictionary, who: String, spent: float, left: float) -> String:
 	var truth: Dictionary = content["calibration"]["levels"][-1]["labels"]
-	var fmt := String(rc.get("dead" if left < 0.05 else "living", ""))  # dead when it prints as 0.0
+	var fmt := String(rc.get("dead" if _roll_dead(left) else "living", ""))  # dead when it prints as 0.0
 	return fmt.replace("{name}", who).replace("{spent}", "%.1f" % maxf(spent, 0.0)).replace("{left}", "%.1f" % left) \
 		.replace("{currency}", String(truth.get("currency", ""))).replace("{dead}", String(truth.get("retired", "")))
 

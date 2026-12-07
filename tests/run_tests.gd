@@ -111,6 +111,8 @@ func _run() -> void:
 	await _test_desk_payoffs()
 	_test_ending_sky_pure()
 	await _test_desk_ending_sky()
+	_test_roll_dead_sim()
+	await _test_desk_roll_reveal()
 	await _test_suite_watchdog()
 	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
 	print("%d passed, %d failed" % [passed, failed])
@@ -4665,5 +4667,123 @@ func _test_desk_ending_sky() -> void:
 	await process_frame
 	desk._show_summary()
 	check(not sky.visible and is_equal_approx(desk._overlay_text.modulate.a, 1.0), "a summary after an ending card (mid-reveal) shows no final sky, and its text")
+	frame.queue_free()
+	await process_frame
+
+
+## Slice 2c-i: roll_call() marks each line dead (years print as 0.0) for the reveal, Mira included.
+func _test_roll_dead_sim() -> void:
+	var sim := play(9, "approve_all", _all("refuse"), true)
+	var rc := sim.roll_call()
+	var dead: Array = rc["dead"]
+	var dead_fmt := String(content["endings"]["roll_call"]["dead"]).get_slice("{dead}", 0)
+	var ok: bool = dead.size() == rc["lines"].size() and rc["named_dead"].size() == rc["named"].size()
+	var truth_dead := String(content["calibration"]["levels"][-1]["labels"].get("retired", ""))
+	for i in dead.size():
+		ok = ok and _check_soft(bool(dead[i]) == String(rc["lines"][i]).ends_with(truth_dead), "roll dead flag matches its line: %s" % rc["lines"][i])
+	check(ok and dead_fmt != "", "roll call: a dead flag per line and per named citizen, matching the dead format")
+	check(String(content["endings"]["roll_call"].get("others", "")).contains("{n}"), "roll call: data has the 'others' line with {n}")
+
+
+## Slice 2c-i: the ending in sequence on ONE tween: sky, then each DEAD name with a beat, the living
+## ("And {n} others"), payoffs, Mira (flatline if dead), silence, then the ending title. Enter skips it.
+func _test_desk_roll_reveal() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var sim := play(9, "approve_all", _all("refuse"), true)
+	# Plant three dead names among the living (late in desk order) so "dead first" is tested.
+	var planted := 0
+	for k in range(sim.history.size() - 1, -1, -1):
+		var h: Dictionary = sim.history[k]
+		if h["verdict"] == "approve" and not h["named"] and float(h["years_after"]) >= 0.05 and planted < 3:
+			h["years_after"] = 0.0
+			planted += 1
+	var rc := sim.roll_call()
+	var dead_lines: Array[String] = []
+	var living_lines: Array[String] = []
+	for i in rc["lines"].size():
+		(dead_lines if bool(rc["dead"][i]) else living_lines).append(String(rc["lines"][i]))
+	check(dead_lines.size() >= 3 and living_lines.size() > 0, "reveal test: dead (%d) and living (%d) names" % [dead_lines.size(), living_lines.size()])
+	desk.sim = sim
+	var plays0: int = desk._heartbeat.plays
+	desk._show_ending()
+	await process_frame
+	var parsed := String(desk._roll_text.get_parsed_text())
+	var last_dead := 0
+	for l: String in dead_lines:
+		last_dead = maxi(last_dead, parsed.find(l))
+	var first_living := parsed.length()
+	for l: String in living_lines:
+		first_living = mini(first_living, parsed.find(l))
+	check(last_dead < first_living, "reveal: every dead name comes before every living one")
+	var others := String(content["endings"]["roll_call"]["others"]).replace("{n}", str(living_lines.size()))
+	check(parsed.contains(others) and parsed.find(others) > first_living, "reveal: the living are summed up: %s" % others)
+	var marks: Array[int] = desk._reveal_marks
+	var marks_ok: bool = marks.size() == dead_lines.size() and desk._roll_text.visible_characters >= String(rc["title"]).length() and desk._roll_text.visible_characters < parsed.find(dead_lines[0])
+	for k in marks.size():
+		var shown := parsed.substr(0, marks[k])
+		marks_ok = marks_ok and _check_soft(shown.contains(dead_lines[k]) and (k + 1 == marks.size() or not shown.contains(dead_lines[k + 1])), "reveal mark %d shows dead name %d only" % [k, k])
+	check(marks_ok, "reveal: the roll call opens on its title, then one more dead name per step")
+	check(desk._roll_text.get_total_character_count() == parsed.length(), "reveal: visible_characters counts the parsed text (table cells add no separator) %d vs %d" % [desk._roll_text.get_total_character_count(), parsed.length()])
+	check(desk._ending_button.text == desk.START_OVER_TEXT, "reveal: while the sky is alone the button still starts over")
+	check(is_zero_approx(desk._roll_named.self_modulate.a) and is_zero_approx(desk._overlay_text.self_modulate.a) and is_zero_approx(desk._roll_payoff.self_modulate.a), "reveal: Mira, the payoffs and the ending title wait their turn")
+	check(desk._reveal_total() <= desk.REVEAL_MAX, "reveal: %.1f s <= %.0f s" % [desk._reveal_total(), desk.REVEAL_MAX])
+	# Enter while the sky is alone still starts over (protected behaviour), so step past the sky first.
+	var tw: Tween = desk._sky_tween
+	tw.custom_step(desk.SKY_REVEAL + 0.01)
+	check(desk._roll_text.visible_characters == marks[0] and desk._heartbeat.plays == plays0 + 1, "reveal: the first dead name appears with one beat")
+	tw.custom_step(desk._reveal_dead_step() * 1.0)
+	check(desk._roll_text.visible_characters == marks[1], "reveal: then the next dead name")
+	check(desk._reveal_skippable() and desk._ending_button.text == desk.SKIP_TEXT, "reveal: skippable once the sky has settled, and the button says Skip")
+	# Enter mid-sequence: everything shows at once, still on the ending card; the roll-up follows.
+	check(desk.handle_key(KEY_ENTER), "reveal: Enter skips the reveal")
+	var all_in: bool = not tw.is_valid() and desk._roll_text.visible_characters == -1 and desk._overlay.anchor_left == 0.0 and is_zero_approx(desk._ending_sky.strength)
+	for t: Control in desk._ending_words():
+		all_in = all_in and is_equal_approx(t.modulate.a, 1.0) and is_equal_approx(t.self_modulate.a, 1.0)
+	check(all_in and String(desk._overlay_text.get_parsed_text()).contains(String(sim.ending()["title"])), "reveal: after the skip the whole ending card shows")
+	check(desk._roll_tween != null and desk._roll_tween.is_valid() and desk._ending_button.text == desk.START_OVER_TEXT, "reveal: after the skip the roll-up is still pending, the button says Start over")
+	check(not desk._reveal_skippable() and desk.handle_key(KEY_ENTER) and desk._overlay.anchor_left == 0.5, "reveal: the next Enter starts over")
+	await process_frame
+	# Full sequence, stepped: Mira (dead: flatline) before the silence, the title last, total <= REVEAL_MAX.
+	var s2 := play(9, "approve_all", _all("refuse"), true)
+	for n: Dictionary in content["citizens"]["named"]:
+		s2.named_years[String(n["id"])] = 0.0
+	desk.sim = s2
+	var flat0: int = desk._heartbeat.flatlines
+	desk._show_ending()
+	await process_frame
+	var total: float = desk._reveal_total()
+	tw = desk._sky_tween
+	tw.custom_step(total - desk.REVEAL_FADE - desk.REVEAL_SILENCE + 0.05)
+	check(desk._heartbeat.flatlines == flat0 + 1 and desk._roll_text.visible_characters == -1, "reveal: Mira dead -> the flatline on her line, after the names (%d flatlines)" % (desk._heartbeat.flatlines - flat0))
+	check(is_equal_approx(desk._roll_named.self_modulate.a, 1.0) and is_zero_approx(desk._overlay_text.self_modulate.a), "reveal: Mira alone, then silence before the title")
+	tw.custom_step(desk.REVEAL_SILENCE)
+	check(desk._overlay_text.self_modulate.a > 0.0 and desk._overlay_text.self_modulate.a < 1.0, "reveal: the ending title fades in after the silence")
+	tw.custom_step(desk.REVEAL_FADE)
+	check(is_equal_approx(desk._overlay_text.self_modulate.a, 1.0) and not tw.is_running() and desk._ending_button.text == desk.START_OVER_TEXT, "reveal: done at %.1f s, the button says Start over" % total)
+	# Worst case: every approved name dead stays within REVEAL_MAX.
+	var s3 := play(9, "approve_all", _all("comply"), true)
+	for h: Dictionary in s3.history:
+		h["years_after"] = 0.0
+	desk.sim = s3
+	desk._show_ending()
+	check(desk._reveal_marks.size() > 15 and desk._reveal_total() <= desk.REVEAL_MAX, "reveal worst case: %d dead names in %.1f s" % [desk._reveal_marks.size(), desk._reveal_total()])
+	# A click mid-sequence skips like Enter (the mouse can do what the key does); the next click starts over,
+	# stopping every ending tween and sound and restoring the intro text.
+	desk._sky_tween.custom_step(desk.SKY_REVEAL + 1.0)
+	desk._overlay_buttons.get_child(0).pressed.emit()
+	check(not desk._sky_tween.is_valid() and desk._overlay.anchor_left == 0.0 and desk._roll_text.visible_characters == -1, "reveal: a click on Skip shows the whole card")
+	desk._overlay_buttons.get_child(0).pressed.emit()
+	await process_frame
+	var back: bool = not desk._ending_sky.visible and desk._roll_text.visible_characters == -1 and not desk._heartbeat.is_beating() and (desk._roll_tween == null or not desk._roll_tween.is_valid())
+	for t: Control in desk._ending_words():
+		back = back and is_equal_approx(t.self_modulate.a, 1.0) and is_equal_approx(t.modulate.a, 1.0)
+	check(back and String(desk._overlay_text.get_parsed_text()).contains(String(desk.sim.shift_title())), "reveal: Start over mid-sequence stops it and restores the intro text")
 	frame.queue_free()
 	await process_frame
