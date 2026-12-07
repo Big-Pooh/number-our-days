@@ -46,6 +46,11 @@ const RECAL_TYPE_PER_CHAR := 0.06
 const RECAL_ROW_GAP := 0.35
 ## The intro/directive/summary card. Tall enough for the intro plus three recalibrated labels.
 const OVERLAY_SIZE := Vector2(760, 440)
+const ROLL_MIN_H := 120.0  ## the ending card's roll call takes the room the ending text leaves, at least this
+const ROLL_FONT := 14
+const ROLL_COLUMNS := 3
+const ROLL_SCROLL_DELAY := 2.0  ## a long roll call rolls up by itself like end credits, after this pause
+const ROLL_SCROLL_PER_PX := 0.04  ## seconds per pixel of overflow (~1 s per row)
 
 ## Keyboard shortcuts. Each key presses the matching on-screen button, so a key can never do
 ## anything the mouse could not do at that moment (disabled/hidden buttons ignore their key).
@@ -95,6 +100,9 @@ var _citation_tween: Tween
 var _overlay: PanelContainer
 var _dim: ColorRect
 var _overlay_text: RichTextLabel
+var _roll_text: RichTextLabel  ## ending card only: every approved unnamed name, in truth labels (test hook)
+var _roll_named: RichTextLabel  ## ending card only: the named citizen(s), last, never scrolled away (test hook)
+var _roll_tween: Tween  ## scrolls a long roll call up once (test hook)
 var _overlay_buttons: BoxContainer
 var _recal_box: VBoxContainer
 var _recal_tween: Tween
@@ -238,6 +246,22 @@ func _build_ui() -> void:
 	var ov := VBoxContainer.new()
 	ov.add_theme_constant_override("separation", GAP)
 	_overlay.add_child(ov)
+	# The ending's roll call (hidden on every other card): a scrolling table, then the named line.
+	_roll_text = _rich(ROLL_FONT)
+	_roll_text.custom_minimum_size.y = ROLL_MIN_H
+	_roll_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_roll_text.add_theme_color_override("default_color", C_RECAP)
+	_roll_text.visible = false
+	# The player scrolling the list themselves stops the roll-up (it never pulls the view back).
+	_roll_text.gui_input.connect(func(ev: InputEvent):
+		if (ev is InputEventMouseButton or ev is InputEventPanGesture) and _roll_tween:
+			_roll_tween.kill())
+	ov.add_child(_roll_text)
+	_roll_named = _rich(18)
+	_roll_named.fit_content = true
+	_roll_named.scroll_active = false
+	_roll_named.visible = false
+	ov.add_child(_roll_named)
 	_overlay_text = _rich(20)
 	_overlay_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	ov.add_child(_overlay_text)
@@ -701,8 +725,31 @@ func _press(b: BaseButton) -> bool:
 
 # ---------- Flow ----------
 
+## The ending is its own full-screen card (roll call on top); every other card is the centred OVERLAY_SIZE one.
+func _set_overlay_full(on: bool) -> void:
+	_overlay.anchor_left = 0.0 if on else 0.5
+	_overlay.anchor_top = 0.0 if on else 0.5
+	_overlay.anchor_right = 1.0 if on else 0.5
+	_overlay.anchor_bottom = 1.0 if on else 0.5
+	_overlay.offset_left = MARGIN if on else -OVERLAY_SIZE.x / 2.0
+	_overlay.offset_right = -MARGIN if on else OVERLAY_SIZE.x / 2.0
+	_overlay.offset_top = MARGIN if on else -OVERLAY_SIZE.y / 2.0
+	_overlay.offset_bottom = -MARGIN if on else OVERLAY_SIZE.y / 2.0
+	_roll_text.visible = on
+	_roll_named.visible = on
+	# Full card: the ending text takes what it needs and the roll call the rest; else the text fills the card.
+	_overlay_text.fit_content = on
+	_overlay_text.size_flags_vertical = Control.SIZE_SHRINK_BEGIN if on else Control.SIZE_EXPAND_FILL
+	if not on:
+		if _roll_tween:
+			_roll_tween.kill()
+		_roll_text.text = ""
+		_roll_named.text = ""
+
+
 func _show_intro() -> void:
 	_close_title()
+	_set_overlay_full(false)
 	_heartbeat.stop()
 	_stamp_sound.stop()
 	_stop_conclude()
@@ -913,6 +960,7 @@ func _refresh_glass(text: String, portrait_wear := -1.0, denied := "", portrait_
 
 
 func _show_directive() -> void:
+	_set_overlay_full(false)
 	_set_desk_enabled(false)
 	_heartbeat.stop()
 	# No file left: the desk behind the card is empty (the ghost still slides away).
@@ -955,6 +1003,7 @@ func _directive_chosen(option_id: String) -> void:
 
 
 func _show_summary() -> void:
+	_set_overlay_full(false)
 	_citation.visible = false
 	# ShiftSim.shift_summary (data/shifts.json summary): counts, citations and the Board's mood; then a
 	# blank line and Mira's visit (data/citizens.json), in italics, so she is the last thing read.
@@ -979,6 +1028,8 @@ static func _bb_escape(t: String) -> String:
 
 
 func _show_ending() -> void:
+	_set_overlay_full(true)
+	_show_roll_call(sim.roll_call())
 	var e := sim.ending()
 	var txt := "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(String(e["title"])), _bb_escape(String(e["text"]))]
 	# "Your choices": what the clerk did, so the ending reads as a consequence (data/endings.json recap).
@@ -997,6 +1048,44 @@ func _show_ending() -> void:
 		_glass_portrait.set_dead(false)
 		sim = Game.new_run()
 		_show_intro()))
+
+
+## The roll call (ShiftSim.roll_call): title, the approved unnamed names in ROLL_COLUMNS columns (scrolls
+## when long), then the named citizen alone underneath, so Mira is the last name read before the ending.
+func _show_roll_call(rc: Dictionary) -> void:
+	if _roll_tween:
+		_roll_tween.kill()
+	_roll_text.text = ""
+	_roll_named.text = ""
+	if rc.is_empty():
+		_roll_text.visible = false
+		_roll_named.visible = false
+		return
+	var txt := "[center][b]%s[/b][/center]\n" % _bb_escape(String(rc["title"]))
+	var lines: Array = rc["lines"]
+	if not lines.is_empty():
+		txt += "[table=%d]" % ROLL_COLUMNS
+		for i in range(0, lines.size()):
+			txt += "[cell expand=1]%s[/cell]" % _bb_escape(String(lines[i]))
+		for i in range((ROLL_COLUMNS - lines.size() % ROLL_COLUMNS) % ROLL_COLUMNS):
+			txt += "[cell expand=1] [/cell]"
+		txt += "[/table]"
+	_roll_text.text = txt
+	_roll_text.scroll_to_line(0)
+	_roll_named.text = "[center][b]%s[/b][/center]" % _bb_escape("\n".join(rc["named"]))
+	_roll_tween = create_tween()
+	_roll_tween.tween_interval(ROLL_SCROLL_DELAY)
+	_roll_tween.tween_callback(_roll_up)
+
+
+## Rolls a roll call that overflows its space up to its last row, once (the player can still scroll back).
+func _roll_up() -> void:
+	var bar := _roll_text.get_v_scroll_bar()
+	var over := bar.max_value - bar.page - bar.value
+	if over <= 1.0 or not _roll_text.visible:
+		return
+	_roll_tween = create_tween()
+	_roll_tween.tween_property(bar, "value", bar.max_value - bar.page, over * ROLL_SCROLL_PER_PX)
 
 
 func _update_status() -> void:

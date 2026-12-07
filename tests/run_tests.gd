@@ -105,6 +105,8 @@ func _run() -> void:
 	_test_concluded_sim()
 	await _test_desk_concluded()
 	await _test_bb_escape_everywhere()
+	_test_roll_call_sim()
+	await _test_desk_roll_call()
 	await _test_suite_watchdog()
 	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
 	print("%d passed, %d failed" % [passed, failed])
@@ -4200,4 +4202,187 @@ func _test_bb_escape_everywhere() -> void:
 	var src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
 	check(src.count(".replace(\"[\", \"[lb]\")") == 1, "bb escape: desk.gd has exactly one '[' escape (in _bb_escape)")
 	desk.queue_free()
+	await process_frame
+
+
+# ---------- Ending roll call, slice 1 (Playtest #2) ----------
+
+func _test_roll_call_sim() -> void:
+	var rc: Dictionary = content["endings"]["roll_call"]
+	var truth: Dictionary = content["calibration"]["levels"][-1]["labels"]
+	var cur := String(truth["currency"])
+	var dead := String(truth["retired"])
+	var mira_name := ""
+	for n: Dictionary in content["citizens"]["named"]:
+		if n["id"] == "mira":
+			mira_name = String(n["name"])
+	# Approve-all: one line per approved unnamed file, in stamp order, years taken and true status.
+	var aa := play(9, "approve_all", _all("refuse"), true)
+	var r := aa.roll_call()
+	var want: Array[String] = []
+	var deaths := 0
+	var ok := true
+	for h: Dictionary in aa.history:
+		if h["verdict"] == "approve" and not h["named"]:
+			var before := float(h["years_before"])
+			var cost := float(Content.request_by_id(content, String(h["request"])).get("years_cost", 0.0))
+			var spent := minf(cost, before)
+			var line: String = r["lines"][want.size()] if want.size() < r["lines"].size() else ""
+			want.append(line)
+			ok = ok and _check_soft(line.begins_with(String(h["name"]) + "  -  ") and line.contains("%.1f %s" % [spent, cur]), "roll call: line for %s shows the years taken: %s" % [h["name"], line])
+			ok = ok and _check_soft(line.ends_with("  -  " + dead) == bool(h["killed"]), "roll call: %s reads %s exactly when the approval killed: %s" % [h["name"], dead, line])
+			if bool(h["killed"]):
+				deaths += 1
+			else:
+				ok = ok and _check_soft(line.ends_with("%.1f left" % float(h["years_after"])), "roll call: a living name shows the years left: %s" % line)
+	check(ok, "roll call (approve-all): every approved unnamed file, in stamp order, years taken + true status")
+	check(r["lines"].size() == want.size() and want.size() > 20, "roll call: one line per approved unnamed file (%d)" % want.size())
+	# An unnamed death (rarer: not every seed has one) reads Dead in the truth label.
+	var found := false
+	for sd in 40:
+		var s2 := play(sd, "approve_all", _all("refuse"), true)
+		var lines2: Array = s2.roll_call()["lines"]
+		var k := 0
+		for h: Dictionary in s2.history:
+			if h["verdict"] == "approve" and not h["named"]:
+				if bool(h["killed"]):
+					found = String(lines2[k]) == "%s  -  %.1f %s  -  %s" % [h["name"], float(h["years_before"]), cur, dead]
+					break
+				k += 1
+		if found:
+			break
+	check(found, "roll call: an unnamed citizen killed by an approval reads '<name>  -  <all their years> %s  -  %s'" % [cur, dead])
+	check(String(r["title"]) == String(rc["title"]), "roll call: title from data/endings.json roll_call")
+	check(r["named"].size() == content["citizens"]["named"].size() and String(r["named"][-1]) == "%s  -  %.1f %s  -  %s" % [mira_name, _named_start(content, "mira"), cur, dead], "roll call: Mira last, every year spent, %s: %s" % [dead, r["named"]])
+	var braces := true
+	for line: String in r["lines"] + r["named"]:
+		braces = braces and not line.contains("{") and not line.contains("}")
+	check(braces, "roll call: every {placeholder} filled")
+	# Truth labels from the start: a run that ends early still says Years of Life / Dead.
+	var early := ShiftSim.new(content, 4)
+	early.start_shift()
+	for c in early.cases:
+		early.decide(c, "approve")
+	var er := early.roll_call()
+	check(early.calibration_id() != String(content["calibration"]["levels"][-1]["id"]) and not er["lines"].is_empty() and String(er["lines"][0]).contains(cur), "roll call: shown in the truth labels on day 1 too")
+	# Nobody approved: no unnamed lines; Mira kept every year.
+	var none := ShiftSim.new(content, 4)
+	none.start_shift()
+	for c in none.cases:
+		none.decide(c, "deny")
+	var nr := none.roll_call()
+	check(nr["lines"].is_empty() and String(nr["named"][0]) == "%s  -  0.0 %s  -  %.1f left" % [mira_name, cur, _named_start(content, "mira")], "roll call: deny everything -> no names, Mira keeps her years: %s" % nr["named"])
+	# Concluded files (her file after her death) never add a line; she is counted once, in named.
+	var concluded := 0
+	for h: Dictionary in aa.history:
+		if h["verdict"] == "concluded":
+			concluded += 1
+	var mira_lines := 0
+	for line: String in r["lines"]:
+		if line.begins_with(mira_name):
+			mira_lines += 1
+	check(concluded > 0 and mira_lines == 0, "roll call: Mira never in the unnamed list (%d concluded files)" % concluded)
+	check(play(9, "approve_all", _all("refuse"), true).roll_call() == r, "roll call is deterministic for a seed")
+	var bare := content.duplicate(true)
+	bare["endings"].erase("roll_call")
+	var b := ShiftSim.new(bare, 5)
+	b.start_shift()
+	check(b.roll_call().is_empty(), "no roll_call block in data -> no roll call")
+
+
+func _named_start(c: Dictionary, id: String) -> float:
+	for n: Dictionary in c["citizens"]["named"]:
+		if n["id"] == id:
+			return float(n["years_left"])
+	return 0.0
+
+
+func _test_desk_roll_call() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	var view: Vector2 = desk.size
+	check(view == Vector2(1280, 720), "roll call test runs at a true 1280x720 desk")
+	# Approve-all, the longest roll call; a planted marker on one name must show literally.
+	var sim := play(9, "approve_all", _all("refuse"), true)
+	for h: Dictionary in sim.history:
+		if h["verdict"] == "approve" and not h["named"]:
+			h["name"] = String(h["name"]) + BB_MARK
+			break
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	await process_frame
+	var r := sim.roll_call()
+	var ov: Control = desk._overlay
+	check(is_equal_approx(ov.size.x, view.x - 2.0 * desk.MARGIN) and is_equal_approx(ov.size.y, view.y - 2.0 * desk.MARGIN), "ending: its own full-screen card, not overflowing (%s in %s)" % [ov.size, view])
+	check(desk._roll_text.visible and desk._roll_named.visible, "ending: roll call shown")
+	var parsed := String(desk._roll_text.get_parsed_text())
+	var all_in := parsed.contains(String(r["title"]))
+	for line: String in r["lines"]:
+		all_in = all_in and _check_soft(parsed.contains(line), "ending roll call shows: %s" % line)
+	check(all_in, "ending: the roll call shows its title and every approved name")
+	check(parsed.contains(BB_MARK), "ending: roll call names shown literally (escaped)")
+	var named := String(desk._roll_named.get_parsed_text())
+	check(named.contains(String(r["named"][-1])) and not parsed.contains(String(r["named"][-1])), "ending: Mira's line on its own, after the list: %s" % named)
+	check(desk._roll_text.position.y < desk._roll_named.position.y and desk._roll_named.position.y < desk._overlay_text.position.y, "ending: roll call, then Mira, then the ending text")
+	check(desk._roll_named.get_content_height() <= desk._roll_named.size.y + 1.0, "ending: Mira's line is never cut")
+	check(String(desk._overlay_text.get_parsed_text()).contains(String(sim.ending()["title"])), "ending: the ending text still shows under the roll call")
+	var rows := ceili(r["lines"].size() / float(desk.ROLL_COLUMNS))
+	check(desk._roll_text.size.y >= desk.ROLL_MIN_H, "ending: the roll call keeps at least %d px" % desk.ROLL_MIN_H)
+	check(desk._roll_text.get_line_count() <= rows + 2, "ending: no roll call name wraps (%d lines for %d rows)" % [desk._roll_text.get_line_count(), rows])
+	# Too long to show at once: it rolls up by itself to its last row (end credits), after a pause.
+	var bar: VScrollBar = desk._roll_text.get_v_scroll_bar()
+	check(bar.max_value > bar.page and is_zero_approx(bar.value) and desk._roll_tween != null and desk._roll_tween.is_valid(), "ending: a long roll call starts at the top and has its roll-up pending")
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel.pressed = true
+	desk._roll_text.gui_input.emit(wheel)
+	check(not desk._roll_tween.is_valid(), "ending: the player scrolling the roll call stops the roll-up")
+	desk._roll_up()
+	desk._roll_tween.custom_step(1000.0)
+	check(is_equal_approx(bar.value, bar.max_value - bar.page), "ending: the roll call rolls up to its last row (%.0f of %.0f)" % [bar.value, bar.max_value - bar.page])
+	check(desk._roll_named.get_global_rect().end.y <= desk._overlay_text.get_global_rect().position.y and desk._overlay_text.get_global_rect().end.y <= desk._overlay_buttons.get_global_rect().position.y, "ending: Mira's line and the ending text never overlap")
+	# Worst case at 1280x720: every ending, Mira gone, both story-flag lines, approve-all names: nothing off the card.
+	var worst := true
+	for e: Dictionary in content["endings"]["endings"]:
+		var s3 := play(9, "approve_all", _all("refuse"), true)
+		s3.flags = {}
+		for f: String in content["endings"]["recap"]["flag_lines"]:
+			s3.flags[f] = true
+		for cond: Dictionary in e["conditions"]:
+			if cond.has("flag"):
+				s3.flags[cond["flag"]] = true
+			else:
+				s3.scores[cond["score"]] = int(cond["value"]) + (1 if String(cond["op"]).begins_with(">") else -1)
+		desk.sim = s3
+		desk._show_ending()
+		await process_frame
+		await process_frame
+		worst = worst and _check_soft(s3.ending()["id"] == e["id"] and desk._overlay.get_combined_minimum_size().y <= view.y - 2.0 * desk.MARGIN and is_equal_approx(desk._overlay.size.y, view.y - 2.0 * desk.MARGIN), "ending %s worst case: the card stays on screen (min %.0f)" % [e["id"], desk._overlay.get_combined_minimum_size().y])
+		worst = worst and _check_soft(desk._roll_text.size.y >= desk.ROLL_MIN_H and desk._overlay_text.get_content_height() <= desk._overlay_text.size.y + 1.0, "ending %s worst case: roll call %.0f px, ending text not cut" % [e["id"], desk._roll_text.size.y])
+	check(worst, "every ending, Mira gone, both flag lines, a long roll call: fits the full-screen card at 1280x720")
+	# Start over: the next card is the centred one again, no roll call.
+	check(desk.handle_key(KEY_ENTER), "ending: Enter starts over")
+	await process_frame
+	check(is_equal_approx(desk._overlay.offset_right - desk._overlay.offset_left, desk.OVERLAY_SIZE.x) and is_equal_approx(desk._overlay.offset_bottom - desk._overlay.offset_top, desk.OVERLAY_SIZE.y) and desk._overlay.anchor_left == 0.5, "Start over: the intro card is the centred card again")
+	check(not desk._roll_text.visible and not desk._roll_named.visible and String(desk._roll_text.text) == "", "Start over: no roll call on the intro card")
+	check(not desk._overlay_text.fit_content and desk._overlay_text.size_flags_vertical == Control.SIZE_EXPAND_FILL and desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "Start over: the intro card's text fills the card again and fits")
+	check(desk._roll_tween == null or not desk._roll_tween.is_valid(), "Start over: the roll-up is stopped")
+	# Nobody approved: the title, no names, Mira with all her years.
+	var none := ShiftSim.new(content, 4)
+	none.start_shift()
+	for c in none.cases:
+		none.decide(c, "deny")
+	desk.sim = none
+	desk._show_ending()
+	await process_frame
+	check(String(desk._roll_named.get_parsed_text()).contains(String(none.roll_call()["named"][0])) and not String(desk._roll_text.text).contains("[table"), "ending: nobody approved -> no table, Mira keeps her years")
+	desk._show_summary()
+	check(not desk._roll_text.visible and desk._overlay.anchor_left == 0.5, "a summary after an ending card is the centred card, no roll call")
+	frame.queue_free()
 	await process_frame
