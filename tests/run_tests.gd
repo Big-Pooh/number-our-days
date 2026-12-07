@@ -4333,12 +4333,16 @@ func _test_desk_roll_call() -> void:
 	check(desk._roll_named.get_content_height() <= desk._roll_named.size.y + 1.0, "ending: Mira's line is never cut")
 	check(String(desk._overlay_text.get_parsed_text()).contains(String(sim.ending()["title"])), "ending: the ending text still shows under the roll call")
 	var rows := ceili(r["lines"].size() / float(desk.ROLL_COLUMNS))
-	print("  roll call: %d names, %d rows, content %.0f px in %.0f px; ending text %.0f / %.0f px" % [r["lines"].size(), rows, desk._roll_text.get_content_height(), desk._roll_text.size.y, desk._overlay_text.get_content_height(), desk._overlay_text.size.y])
 	check(desk._roll_text.size.y >= desk.ROLL_MIN_H, "ending: the roll call keeps at least %d px" % desk.ROLL_MIN_H)
 	check(desk._roll_text.get_line_count() <= rows + 2, "ending: no roll call name wraps (%d lines for %d rows)" % [desk._roll_text.get_line_count(), rows])
 	# Too long to show at once: it rolls up by itself to its last row (end credits), after a pause.
 	var bar: VScrollBar = desk._roll_text.get_v_scroll_bar()
 	check(bar.max_value > bar.page and is_zero_approx(bar.value) and desk._roll_tween != null and desk._roll_tween.is_valid(), "ending: a long roll call starts at the top and has its roll-up pending")
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel.pressed = true
+	desk._roll_text.gui_input.emit(wheel)
+	check(not desk._roll_tween.is_valid(), "ending: the player scrolling the roll call stops the roll-up")
 	desk._roll_up()
 	desk._roll_tween.custom_step(1000.0)
 	check(is_equal_approx(bar.value, bar.max_value - bar.page), "ending: the roll call rolls up to its last row (%.0f of %.0f)" % [bar.value, bar.max_value - bar.page])

@@ -718,7 +718,7 @@ func roll_call() -> Dictionary:
 
 func _roll_line(rc: Dictionary, who: String, spent: float, left: float) -> String:
 	var truth: Dictionary = content["calibration"]["levels"][-1]["labels"]
-	var fmt := String(rc.get("dead" if left <= 0.0 else "living", ""))
+	var fmt := String(rc.get("dead" if left < 0.05 else "living", ""))  # dead when it prints as 0.0
 	return fmt.replace("{name}", who).replace("{spent}", "%.1f" % maxf(spent, 0.0)).replace("{left}", "%.1f" % left) \
 		.replace("{currency}", String(truth.get("currency", ""))).replace("{dead}", String(truth.get("retired", "")))
 

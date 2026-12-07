@@ -252,6 +252,10 @@ func _build_ui() -> void:
 	_roll_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_roll_text.add_theme_color_override("default_color", C_RECAP)
 	_roll_text.visible = false
+	# The player scrolling the list themselves stops the roll-up (it never pulls the view back).
+	_roll_text.gui_input.connect(func(ev: InputEvent):
+		if (ev is InputEventMouseButton or ev is InputEventPanGesture) and _roll_tween:
+			_roll_tween.kill())
 	ov.add_child(_roll_text)
 	_roll_named = _rich(18)
 	_roll_named.fit_content = true
@@ -1049,6 +1053,8 @@ func _show_ending() -> void:
 ## The roll call (ShiftSim.roll_call): title, the approved unnamed names in ROLL_COLUMNS columns (scrolls
 ## when long), then the named citizen alone underneath, so Mira is the last name read before the ending.
 func _show_roll_call(rc: Dictionary) -> void:
+	if _roll_tween:
+		_roll_tween.kill()
 	_roll_text.text = ""
 	_roll_named.text = ""
 	if rc.is_empty():
@@ -1067,8 +1073,6 @@ func _show_roll_call(rc: Dictionary) -> void:
 	_roll_text.text = txt
 	_roll_text.scroll_to_line(0)
 	_roll_named.text = "[center][b]%s[/b][/center]" % _bb_escape("\n".join(rc["named"]))
-	if _roll_tween:
-		_roll_tween.kill()
 	_roll_tween = create_tween()
 	_roll_tween.tween_interval(ROLL_SCROLL_DELAY)
 	_roll_tween.tween_callback(_roll_up)
