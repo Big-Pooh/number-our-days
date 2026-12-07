@@ -101,6 +101,7 @@ var _overlay: PanelContainer
 var _dim: ColorRect
 var _overlay_text: RichTextLabel
 var _roll_text: RichTextLabel  ## ending card only: every approved unnamed name, in truth labels (test hook)
+var _roll_payoff: RichTextLabel  ## ending card only: one line per answered directive's payoff (test hook)
 var _roll_named: RichTextLabel  ## ending card only: the named citizen(s), last, never scrolled away (test hook)
 var _roll_tween: Tween  ## scrolls a long roll call up once (test hook)
 var _overlay_buttons: BoxContainer
@@ -257,6 +258,14 @@ func _build_ui() -> void:
 		if (ev is InputEventMouseButton or ev is InputEventPanGesture) and _roll_tween:
 			_roll_tween.kill())
 	ov.add_child(_roll_text)
+	# Then what the directives did (ShiftSim.payoff_lines), between the list and the named line.
+	_roll_payoff = _rich(RECAP_FONT)
+	_roll_payoff.add_theme_font_size_override("italics_font_size", RECAP_FONT)
+	_roll_payoff.add_theme_color_override("default_color", C_RECAP)
+	_roll_payoff.fit_content = true
+	_roll_payoff.scroll_active = false
+	_roll_payoff.visible = false
+	ov.add_child(_roll_payoff)
 	_roll_named = _rich(18)
 	_roll_named.fit_content = true
 	_roll_named.scroll_active = false
@@ -736,6 +745,7 @@ func _set_overlay_full(on: bool) -> void:
 	_overlay.offset_top = MARGIN if on else -OVERLAY_SIZE.y / 2.0
 	_overlay.offset_bottom = -MARGIN if on else OVERLAY_SIZE.y / 2.0
 	_roll_text.visible = on
+	_roll_payoff.visible = on
 	_roll_named.visible = on
 	# Full card: the ending text takes what it needs and the roll call the rest; else the text fills the card.
 	_overlay_text.fit_content = on
@@ -744,6 +754,7 @@ func _set_overlay_full(on: bool) -> void:
 		if _roll_tween:
 			_roll_tween.kill()
 		_roll_text.text = ""
+		_roll_payoff.text = ""
 		_roll_named.text = ""
 
 
@@ -1051,14 +1062,17 @@ func _show_ending() -> void:
 
 
 ## The roll call (ShiftSim.roll_call): title, the approved unnamed names in ROLL_COLUMNS columns (scrolls
-## when long), then the named citizen alone underneath, so Mira is the last name read before the ending.
+## when long), then the directives' payoff lines, then the named citizen alone underneath, so Mira is the
+## last name read before the ending.
 func _show_roll_call(rc: Dictionary) -> void:
 	if _roll_tween:
 		_roll_tween.kill()
 	_roll_text.text = ""
+	_roll_payoff.text = ""
 	_roll_named.text = ""
 	if rc.is_empty():
 		_roll_text.visible = false
+		_roll_payoff.visible = false
 		_roll_named.visible = false
 		return
 	var txt := "[center][b]%s[/b][/center]\n" % _bb_escape(String(rc["title"]))
@@ -1072,6 +1086,9 @@ func _show_roll_call(rc: Dictionary) -> void:
 		txt += "[/table]"
 	_roll_text.text = txt
 	_roll_text.scroll_to_line(0)
+	var payoffs: Array = rc.get("payoffs", [])
+	_roll_payoff.text = "[center][i]%s[/i][/center]" % _bb_escape("\n".join(payoffs)) if not payoffs.is_empty() else ""
+	_roll_payoff.visible = not payoffs.is_empty()
 	_roll_named.text = "[center][b]%s[/b][/center]" % _bb_escape("\n".join(rc["named"]))
 	_roll_tween = create_tween()
 	_roll_tween.tween_interval(ROLL_SCROLL_DELAY)
