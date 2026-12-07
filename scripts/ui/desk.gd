@@ -57,6 +57,17 @@ const SKY_HOLD := 1.5  ## holds alone this long,
 const SKY_SETTLE := 1.0  ## then settles to its faint tint while the words fade in over this long
 const SKY_REVEAL := SKY_FADE_IN + SKY_HOLD + SKY_SETTLE
 const ROLL_SCROLL_PER_PX := 0.04  ## seconds per pixel of overflow (~1 s per row)
+## The ending in sequence (slice 2c-i), on the sky's tween after it settles: the DEAD names one at a time with
+## one soft beat each, then the living ("And {n} others"), the payoffs, Mira (flatline if she is dead), silence,
+## then the ending title. Enter skips it once the sky has settled; the whole reveal stays <= REVEAL_MAX.
+const REVEAL_DEAD_STEP := 0.8  ## seconds per dead name,
+const REVEAL_DEAD_BUDGET := 12.0  ## shared out when there are many dead names
+const REVEAL_OTHERS_HOLD := 1.0
+const REVEAL_FADE := 0.8
+const REVEAL_SILENCE := 2.0  ## after Mira, before the ending title
+const REVEAL_MAX := 30.0
+const REVEAL_BPM := 72.0  ## the soft beat under each dead name (one lub-dub, ~0.8 s)
+const C_ROLL_DEAD := C_INK  ## dead names stand out from the muted living ones
 
 ## Keyboard shortcuts. Each key presses the matching on-screen button, so a key can never do
 ## anything the mouse could not do at that moment (disabled/hidden buttons ignore their key).
@@ -111,7 +122,10 @@ var _roll_payoff: RichTextLabel  ## ending card only: one line per answered dire
 var _roll_named: RichTextLabel  ## ending card only: the named citizen(s), last, never scrolled away (test hook)
 var _roll_tween: Tween  ## scrolls a long roll call up once (test hook)
 var _ending_sky: EndingSky  ## ending card only: the final sky behind the roll call, as the Planet score left it (test hook)
-var _sky_tween: Tween  ## fades the final sky in (test hook)
+var _sky_tween: Tween  ## THE ending tween: the final sky, then the roll-call reveal (test hook)
+var _reveal_marks: Array[int] = []  ## _roll_text.visible_characters after each dead name (test hook)
+var _reveal_named_dead := false  ## Mira's line is a death: the reveal flatlines on it
+var _reveal_living := 0  ## the "others" count shown after the dead
 var _overlay_buttons: BoxContainer
 var _recal_box: VBoxContainer
 var _recal_tween: Tween
@@ -722,6 +736,10 @@ func handle_key(keycode: Key) -> bool:
 	if _overlay.visible:
 		var buttons := _overlay_buttons.get_children()
 		if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
+			# Ending: Enter skips the names reveal (after the sky has settled), then starts over.
+			if _reveal_skippable():
+				_finish_reveal()
+				return true
 			return buttons.size() == 1 and _press(buttons[0])
 		var n := int(keycode) - int(KEY_1)
 		if keycode >= KEY_KP_1 and keycode <= KEY_KP_9:
@@ -769,9 +787,13 @@ func _set_overlay_full(on: bool) -> void:
 		if _roll_tween:
 			_roll_tween.kill()
 		if _sky_tween:
+			if _sky_tween.is_valid() and _sky_tween.is_running():
+				_heartbeat.stop()  # a reveal beat or Mira's flatline never outlives the ending card
 			_sky_tween.kill()
 		for t: Control in _ending_words():
 			t.modulate.a = 1.0
+			t.self_modulate.a = 1.0
+		_roll_text.visible_characters = -1
 		_roll_text.text = ""
 		_roll_payoff.text = ""
 		_roll_named.text = ""
@@ -1059,7 +1081,6 @@ static func _bb_escape(t: String) -> String:
 
 func _show_ending() -> void:
 	_set_overlay_full(true)
-	_show_final_sky()
 	_show_roll_call(sim.roll_call())
 	var e := sim.ending()
 	var txt := "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(String(e["title"])), _bb_escape(String(e["text"]))]
@@ -1079,6 +1100,7 @@ func _show_ending() -> void:
 		_glass_portrait.set_dead(false)
 		sim = Game.new_run()
 		_show_intro()))
+	_show_final_sky()  # last: its tween reveals what is built above
 
 
 ## The ending card opens on its sky alone (sim.smog(), the Glass colour): the sky fades in at full strength
@@ -1098,6 +1120,77 @@ func _show_final_sky() -> void:
 	_sky_tween.tween_property(_ending_sky, "strength", 0.0, SKY_SETTLE)
 	for t: Control in _ending_words():
 		_sky_tween.parallel().tween_property(t, "modulate:a", 1.0, SKY_SETTLE)
+	_add_reveal(_sky_tween)
+
+
+## Slice 2c-i: the roll call in sequence on the ending tween, after the sky settles. The card's words are
+## faded in by then (modulate), but held back by self_modulate / visible_characters until their turn:
+## the roll call's title, each DEAD name with one soft beat, the living and "And {n} others", the payoffs,
+## Mira (flatline if she is dead), REVEAL_SILENCE, then the ending title and text.
+func _add_reveal(tw: Tween) -> void:
+	for t: Control in [_roll_payoff, _roll_named, _overlay_text]:
+		t.self_modulate.a = 0.0
+	var step := _reveal_dead_step()
+	for i in _reveal_marks.size():
+		tw.tween_callback(_reveal_dead_name.bind(i))
+		tw.tween_interval(step)
+	tw.tween_callback(func() -> void: _roll_text.visible_characters = -1)
+	if _reveal_living > 0:
+		tw.tween_interval(REVEAL_OTHERS_HOLD)
+	if _roll_payoff.visible:
+		tw.tween_property(_roll_payoff, "self_modulate:a", 1.0, REVEAL_FADE)
+	tw.tween_callback(_reveal_named)
+	tw.tween_property(_roll_named, "self_modulate:a", 1.0, REVEAL_FADE)
+	tw.tween_interval(REVEAL_SILENCE)
+	tw.tween_property(_overlay_text, "self_modulate:a", 1.0, REVEAL_FADE)
+
+
+func _reveal_dead_step() -> float:
+	return minf(REVEAL_DEAD_STEP, REVEAL_DEAD_BUDGET / maxf(1.0, float(_reveal_marks.size())))
+
+
+## Seconds from the ending card opening to the ending title fully in (test hook; <= REVEAL_MAX).
+func _reveal_total() -> float:
+	var t := SKY_REVEAL + _reveal_marks.size() * _reveal_dead_step()
+	t += REVEAL_OTHERS_HOLD if _reveal_living > 0 else 0.0
+	t += REVEAL_FADE if not _roll_payoff.text.is_empty() else 0.0
+	return t + REVEAL_FADE + REVEAL_SILENCE + REVEAL_FADE
+
+
+func _reveal_dead_name(i: int) -> void:
+	_roll_text.visible_characters = _reveal_marks[i]
+	_heartbeat.stop()  # each name gets its own beat, even when the names come faster than one beat
+	_heartbeat.play(REVEAL_BPM, 1)
+
+
+func _reveal_named() -> void:
+	if _reveal_named_dead and _flat_hz > 0.0:
+		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
+
+
+## Enter skips the reveal only once the sky has settled (an Enter while the sky is alone still starts over,
+## as before; tested). Afterwards Enter starts over.
+func _reveal_skippable() -> bool:
+	return _sky_tween != null and _sky_tween.is_valid() and _sky_tween.is_running() \
+		and _sky_tween.get_total_elapsed_time() >= SKY_REVEAL
+
+
+## Shows the whole ending card at once (Enter during the reveal); the roll-up follows after its usual pause.
+func _finish_reveal() -> void:
+	_sky_tween.kill()
+	_ending_sky.modulate.a = 1.0
+	_ending_sky.strength = 0.0
+	for t: Control in _ending_words():
+		t.modulate.a = 1.0
+		t.self_modulate.a = 1.0
+	_roll_text.visible_characters = -1
+	if not _heartbeat.is_flatlining():
+		_heartbeat.stop()
+	if _roll_tween and _roll_tween.is_valid():
+		_roll_tween.kill()
+		_roll_tween = create_tween()
+		_roll_tween.tween_interval(ROLL_SCROLL_DELAY)
+		_roll_tween.tween_callback(_roll_up)
 
 
 ## The ending card's words, faded in over the final sky (the buttons are not among them).
@@ -1114,6 +1207,10 @@ func _show_roll_call(rc: Dictionary) -> void:
 	_roll_text.text = ""
 	_roll_payoff.text = ""
 	_roll_named.text = ""
+	_roll_text.visible_characters = -1
+	_reveal_marks.clear()
+	_reveal_living = 0
+	_reveal_named_dead = false
 	if rc.is_empty():
 		_roll_text.visible = false
 		_roll_payoff.visible = false
@@ -1121,21 +1218,48 @@ func _show_roll_call(rc: Dictionary) -> void:
 		return
 	var txt := "[center][b]%s[/b][/center]\n" % _bb_escape(String(rc["title"]))
 	var lines: Array = rc["lines"]
+	var dead: Array = rc.get("dead", [])
+	# The dead first, each in full (ink), then the living (muted), in desk order within each group.
+	var dead_lines: Array[String] = []
+	var living_lines: Array[String] = []
+	for i in lines.size():
+		if i < dead.size() and bool(dead[i]):
+			dead_lines.append(String(lines[i]))
+		else:
+			living_lines.append(String(lines[i]))
+	_reveal_living = living_lines.size()
 	if not lines.is_empty():
 		txt += "[table=%d]" % ROLL_COLUMNS
-		for i in range(0, lines.size()):
-			txt += "[cell expand=1]%s[/cell]" % _bb_escape(String(lines[i]))
+		for l: String in dead_lines:
+			txt += "[cell expand=1][color=#%s]%s[/color][/cell]" % [C_ROLL_DEAD.to_html(false), _bb_escape(l)]
+		for l: String in living_lines:
+			txt += "[cell expand=1]%s[/cell]" % _bb_escape(l)
 		for i in range((ROLL_COLUMNS - lines.size() % ROLL_COLUMNS) % ROLL_COLUMNS):
 			txt += "[cell expand=1] [/cell]"
 		txt += "[/table]"
+	var others := String(sim.content["endings"].get("roll_call", {}).get("others", "")) if sim else ""
+	if _reveal_living > 0 and others != "":
+		txt += "\n[center][i]%s[/i][/center]" % _bb_escape(others.replace("{n}", str(_reveal_living)))
 	_roll_text.text = txt
 	_roll_text.scroll_to_line(0)
+	# Where each dead name ends in the parsed text: the reveal shows the title, then one more name per beat.
+	var parsed := _roll_text.get_parsed_text()
+	var at := parsed.find(String(rc["title"])) + String(rc["title"]).length()
+	_roll_text.visible_characters = at if not lines.is_empty() else -1
+	for l: String in dead_lines:
+		var f := parsed.find(l, at)
+		if f < 0:
+			break
+		at = f + l.length()
+		_reveal_marks.append(at)
+	var nd: Array = rc.get("named_dead", [])
+	_reveal_named_dead = not nd.is_empty() and bool(nd[-1])
 	var payoffs: Array[String] = rc.get("payoffs", [] as Array[String])
 	_roll_payoff.text = "[center][i]%s[/i][/center]" % _bb_escape("\n".join(payoffs)) if not payoffs.is_empty() else ""
 	_roll_payoff.visible = not payoffs.is_empty()
 	_roll_named.text = "[center][b]%s[/b][/center]" % _bb_escape("\n".join(rc["named"]))
 	_roll_tween = create_tween()
-	_roll_tween.tween_interval(SKY_REVEAL + ROLL_SCROLL_DELAY)  # counted from when the words have faded in
+	_roll_tween.tween_interval(_reveal_total() + ROLL_SCROLL_DELAY)  # counted from when the whole reveal is in
 	_roll_tween.tween_callback(_roll_up)
 
 
