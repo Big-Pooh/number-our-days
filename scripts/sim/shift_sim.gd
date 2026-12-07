@@ -694,7 +694,7 @@ func named_fate_line(citizen_id: String) -> String:
 
 
 ## The roll call on the ending card (data/endings.json roll_call), always in the TRUTH labels (the last
-## calibration level: "Years of Life", "Dead"), whatever the day: {"title", "lines", "named"}.
+## calibration level: "Years of Life", "Dead"), whatever the day: {"title", "lines", "payoffs", "named"}.
 ## lines: one per approved unnamed file, in the order stamped; named: one per named citizen (data order;
 ## Mira is the only one), shown last, with every year she spent at the desk, approved or not.
 ## {} when the roll_call block is missing. Pure; reads only history and named_years.
@@ -713,7 +713,19 @@ func roll_call() -> Dictionary:
 		var id := String(n["id"])
 		var left := maxf(float(named_years.get(id, 0.0)), 0.0)
 		named.append(_roll_line(rc, String(n["name"]), _named_start_years(id) - left, left))
-	return {"title": String(rc.get("title", "")), "lines": lines, "named": named}
+	return {"title": String(rc.get("title", "")), "lines": lines, "payoffs": payoff_lines(), "named": named}
+
+
+## The directive payoffs (data/endings.json roll_call.payoffs): one line per answered directive that has
+## one, in the order answered. [] when none. Pure; reads only directive_log.
+func payoff_lines() -> Array[String]:
+	var payoffs: Dictionary = content["endings"].get("roll_call", {}).get("payoffs", {})
+	var out: Array[String] = []
+	for dl: Dictionary in directive_log:
+		var line := String(payoffs.get(String(dl["directive"]), {}).get(String(dl["option"]), ""))
+		if line != "":
+			out.append(line)
+	return out
 
 
 func _roll_line(rc: Dictionary, who: String, spent: float, left: float) -> String:

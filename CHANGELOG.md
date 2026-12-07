@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The ending roll call now says what your answers to the Board did, one quiet line per directive (for example, what became of the daughter whose credits you were asked to transfer), between the list of names and Mira.
 - The ending now has its own full-screen card with a roll call: every citizen you approved, with the years you took and whether they are still alive or dead (in the true labels), Mira last on her own line, then the ending. A long list rolls up by itself like end credits.
 - Text from the game data (names, rules, requests, directives, endings, the end-of-game recap) can no longer turn into formatting by accident: a "[" always shows as a "[" (groundwork for the ending roll call).
 - Tests: tools/test.sh now says which step it is on (import, suite), never waits on keyboard input, and stops any step that runs past 10 minutes with a clear "TIMED OUT" failure instead of hanging.

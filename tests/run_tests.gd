@@ -107,6 +107,8 @@ func _run() -> void:
 	await _test_bb_escape_everywhere()
 	_test_roll_call_sim()
 	await _test_desk_roll_call()
+	_test_payoffs_sim()
+	await _test_desk_payoffs()
 	await _test_suite_watchdog()
 	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
 	print("%d passed, %d failed" % [passed, failed])
@@ -4384,5 +4386,142 @@ func _test_desk_roll_call() -> void:
 	check(String(desk._roll_named.get_parsed_text()).contains(String(none.roll_call()["named"][0])) and not String(desk._roll_text.text).contains("[table"), "ending: nobody approved -> no table, Mira keeps her years")
 	desk._show_summary()
 	check(not desk._roll_text.visible and desk._overlay.anchor_left == 0.5, "a summary after an ending card is the centred card, no roll call")
+	frame.queue_free()
+	await process_frame
+
+
+## Ending roll call slice 2: one payoff line per answered directive (data/endings.json roll_call.payoffs).
+func _test_payoffs_sim() -> void:
+	var payoffs: Dictionary = content["endings"]["roll_call"]["payoffs"]
+	var data_ok := not payoffs.is_empty()
+	for did: String in payoffs:
+		var d := Content.directive_by_id(content, did)
+		data_ok = data_ok and _check_soft(not d.is_empty(), "payoffs: directive %s exists" % did)
+		for o: Dictionary in d.get("options", []):
+			var line := String(payoffs[did].get(String(o["id"]), ""))
+			data_ok = data_ok and _check_soft(line != "", "payoffs: %s/%s has a line (every option of a paid-off directive)" % [did, o["id"]])
+			data_ok = data_ok and _check_soft(line.length() <= 90, "payoffs: %s/%s is short (%d chars)" % [did, o["id"], line.length()])
+		for oid: String in payoffs[did]:
+			var found := false
+			for o: Dictionary in d.get("options", []):
+				found = found or String(o["id"]) == oid
+			data_ok = data_ok and _check_soft(found, "payoffs: %s/%s is a real option" % [did, oid])
+	check(data_ok, "payoffs: every line belongs to a real directive option, and every option of those directives has one")
+	check(not payoffs.has("d_broadcast_offer") and not payoffs.has("d_final"), "payoffs: the vent code and the final choice keep their own flag lines / ending (no repeat)")
+	# A full run: one line per answered directive with a payoff, in the order answered, placeholders filled.
+	for choice in ["comply", "refuse", "fudge"]:
+		var sim := play(3, "rules", _all(choice), false)
+		var want: Array[String] = []
+		for dl: Dictionary in sim.directive_log:
+			if payoffs.has(dl["directive"]):
+				want.append(String(payoffs[dl["directive"]][dl["option"]]))
+		var got := sim.payoff_lines()
+		check(got == want and got.size() == payoffs.size(), "payoffs (%s every day): %d lines in the order answered" % [choice, got.size()])
+		check(sim.roll_call()["payoffs"] == got, "payoffs (%s): carried in roll_call()" % choice)
+		var filled := true
+		for line: String in got:
+			filled = filled and not line.contains("{") and not line.contains("}")
+		check(filled, "payoffs (%s): every {placeholder} filled" % choice)
+	var comply := play(3, "rules", _all("comply"), false).payoff_lines()
+	check(comply.has(String(payoffs["d_rebalance"]["comply"])), "payoffs: authorising the transfer names the daughter: %s" % String(payoffs["d_rebalance"]["comply"]))
+	# Story names in payoffs are never a generated citizen's name (QA 12-07: "Sofi Stan" could be dealt).
+	var clash := ""
+	for did: String in payoffs:
+		for oid: String in payoffs[did]:
+			for fn: String in content["citizens"]["first_names"]:
+				for ln: String in content["citizens"]["last_names"]:
+					if String(payoffs[did][oid]).contains("%s %s" % [fn, ln]):
+						clash = "%s %s" % [fn, ln]
+	check(clash == "", "payoffs: no payoff line names a citizen the generator can deal (%s)" % clash)
+	# Mixed choices follow each day's own answer.
+	var mixed: Array = _all("comply")
+	mixed[2] = "refuse"
+	var ms := play(3, "rules", mixed, false)
+	check(ms.payoff_lines().has(String(payoffs["d_rebalance"]["refuse"])) and not ms.payoff_lines().has(String(payoffs["d_rebalance"]["comply"])), "payoffs: each directive's line follows that day's answer")
+	# Nothing answered yet, or no payoffs block: no lines.
+	var fresh := ShiftSim.new(content, 4)
+	fresh.start_shift()
+	check(fresh.payoff_lines().is_empty() and fresh.roll_call()["payoffs"].is_empty(), "payoffs: no directive answered -> no lines")
+	var bare := content.duplicate(true)
+	bare["endings"]["roll_call"].erase("payoffs")
+	var b := ShiftSim.new(bare, 3)
+	b.start_shift()
+	b.choose_directive("comply")
+	check(b.payoff_lines().is_empty(), "payoffs: no payoffs block in data -> no lines")
+
+
+func _test_desk_payoffs() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	var view: Vector2 = desk.size
+	# Worst case: approve-all (longest list), Mira gone, both flag lines, and each directive's LONGEST payoff.
+	var alt := content.duplicate(true)
+	var payoffs: Dictionary = alt["endings"]["roll_call"]["payoffs"]
+	var first := true
+	for did: String in payoffs:
+		var longest := ""
+		for oid: String in payoffs[did]:
+			if String(payoffs[did][oid]).length() > longest.length():
+				longest = String(payoffs[did][oid])
+		for oid: String in payoffs[did]:
+			payoffs[did][oid] = longest + (BB_MARK if first else "")
+		first = false
+	var sim := ShiftSim.new(alt, 9)
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		for c in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)
+			else:
+				sim.decide(c, "approve")
+		sim.choose_directive("refuse")
+		sim.end_shift()
+	for f: String in alt["endings"]["recap"]["flag_lines"]:
+		sim.flags[f] = true
+	var lines := sim.payoff_lines()
+	check(lines.size() == payoffs.size(), "desk payoffs: worst-case run has %d payoff lines" % lines.size())
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	await process_frame
+	var p: RichTextLabel = desk._roll_payoff
+	var parsed := String(p.get_parsed_text())
+	var all_in := p.visible
+	for line: String in lines:
+		all_in = all_in and _check_soft(parsed.contains(line), "ending payoffs show: %s" % line)
+	check(all_in, "ending: every directive payoff shown")
+	check(parsed.contains(BB_MARK), "ending: payoff lines shown literally (escaped)")
+	check(p.get_line_count() == lines.size(), "ending: no payoff line wraps at 1280x720 (%d lines for %d payoffs)" % [p.get_line_count(), lines.size()])
+	check(p.get_content_height() <= p.size.y + 1.0, "ending: payoff lines never cut")
+	check(desk._roll_text.position.y < p.position.y and p.position.y < desk._roll_named.position.y, "ending: the list, then the payoffs, then Mira")
+	check(not parsed.contains(String(sim.roll_call()["named"][-1])), "ending: Mira's line is not among the payoffs")
+	check(desk._overlay.get_combined_minimum_size().y <= view.y - 2.0 * desk.MARGIN and is_equal_approx(desk._overlay.size.y, view.y - 2.0 * desk.MARGIN) and desk._roll_text.size.y >= desk.ROLL_MIN_H, "ending worst case with payoffs: the card stays on screen, roll call keeps %d px" % desk.ROLL_MIN_H)
+	check(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y + 1.0 and desk._overlay_text.get_global_rect().end.y <= desk._overlay_buttons.get_global_rect().position.y, "ending worst case with payoffs: ending text not cut, above the buttons")
+	# No directive answered: no payoff label at all.
+	var none := ShiftSim.new(content, 4)
+	none.start_shift()
+	for c in none.cases:
+		none.decide(c, "deny")
+	desk.sim = none
+	desk._show_ending()
+	await process_frame
+	check(not desk._roll_payoff.visible and String(desk._roll_payoff.text) == "", "ending: no directive answered -> no payoff lines")
+	# Start over: gone with the rest of the roll call.
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	check(desk.handle_key(KEY_ENTER), "ending: Enter starts over")
+	await process_frame
+	check(not desk._roll_payoff.visible and String(desk._roll_payoff.text) == "", "Start over: no payoff lines on the intro card")
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	desk._show_summary()
+	check(not desk._roll_payoff.visible and String(desk._roll_payoff.text) == "", "a summary after an ending card shows no payoff lines")
 	frame.queue_free()
 	await process_frame
