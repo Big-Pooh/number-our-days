@@ -2,6 +2,24 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-07 — merged dev → main (1528 tests passing; web: OK)
+
+### Changelog (what a tester will notice, since the 12-06 merge)
+- Mira asks again for the trip outside the dome on day 7: a clerk who follows the rules now spends her last years on the final shift and sees her die (200/200 seeds).
+- Every stamp shows what it did: a line beside the status bar says what became of that citizen (a lamp, going home without, or the Garden tram when the approval spent their last years).
+- The ending has its own full-screen card: the sky alone first (blue with a sun if the air is clean, smog grey if not), then the roll call fades in: every citizen you approved with years taken and left/Dead, one quiet payoff line per Board directive, Mira last, then the ending and your record.
+- Data text can no longer turn into formatting by accident.
+- Tests: suite watchdog, step markers and timeouts in tools/test.sh (the silent hangs now fail within 10 minutes and name the step).
+- Not yet heard/seen by a human: the heartbeat and flatline (web smoke only); the final sky was checked by eye in xvfb screenshots at 1280x720.
+
+### Panel summary (full notes: docs/panel/2026-12-07.md)
+- Designer: 3 of the owner's 5 complaints answered; ending still static. Rulings: close the deny-all brake (accepted), keep the peek, district on duplicate names, Vitality as pips before the reveal.
+- First-time player: would finish; Mira's day-7 death lands for rules-followers; sequence the ending; consequence line too small.
+- Balance: no drift; sky smog approve-all 1.0, obedient 0.57, kind 0.35; deny-all + vents = brightest sky.
+- Narrative: ship; 4 line rewrites and the "and N others" text queued in slice 2c-ii / 2c-i.
+- GTM: strongest clip = rules-follower watches Mira die, then the roll call over smog (streamers only). Broadcast without peeking must land before the build.
+- Streamliner: P1 (drop Yesterday's ledger, close deny-all brake) APPLIED; P2 (only squash + shake before the build) APPLIED; P3 (sequenced roll call 2c-i/2c-ii, Vitality pips) APPLIED with conditions; the pip scale is a designer-vs-balance call recorded in the item.
+
 ## 2026-12-06 — merged dev → main (1370 tests passing; web: OK)
 
 ### Changelog (what a tester will notice, since the 12-04 merge)
