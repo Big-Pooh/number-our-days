@@ -194,8 +194,8 @@ func named_glass_line(citizen_id: String) -> String:
 
 ## A named citizen's line from a wear-banded list (list_key) or, once her years are all spent (named_gone),
 ## her explicit death line (death_key; Playtest #2 roll call 2c-ii: was the list's last line, so an appended
-## wear line could have become her death line). A living citizen never gets the death line. "" when the
-## list is empty (and, once she is gone, when the death key is missing too: falls back to the last line).
+## wear line could have become her death line). A living citizen never gets the death line. Gone with no
+## death key: the most worn list line. Empty list (and no death line to use): "".
 func _named_banded(n: Dictionary, list_key: String, death_key: String) -> String:
 	var lines: Array = n.get(list_key, [])
 	var id := String(n["id"])
@@ -718,13 +718,18 @@ func roll_call() -> Dictionary:
 		if h["verdict"] == "approve" and not bool(h.get("named", false)):
 			uses[String(h.get("name", ""))] = int(uses.get(String(h.get("name", "")), 0)) + 1
 	var same := String(rc.get("same_name", ""))
+	var seen := {}  # "name|district" -> lines so far: a second one in the SAME district gets " (2)" (QA 12-08)
 	for h: Dictionary in history:
 		if h["verdict"] == "approve" and not bool(h.get("named", false)):
 			var before := float(h.get("years_before", 0.0))
 			var after := float(h.get("years_after", 0.0))
 			var who := String(h.get("name", ""))
 			if int(uses[who]) > 1 and same != "":
+				var key := "%s|%d" % [who, int(h.get("district", 0))]
+				seen[key] = int(seen.get(key, 0)) + 1
 				who = same.replace("{name}", who).replace("{district}", str(int(h.get("district", 0))))
+				if int(seen[key]) > 1:
+					who += " (%d)" % int(seen[key])
 			lines.append(_roll_line(rc, who, before - after, after))
 			dead.append(_roll_dead(after))
 	var named: Array[String] = []

@@ -4302,14 +4302,20 @@ func _test_roll_call_sim() -> void:
 
 ## The name a roll-call line shows for a history entry: bare, or "{name} of District {district}"
 ## (roll_call.same_name) when that name was approved more than once this run (independent of the sim code).
+## A second file with the same name AND district adds " (2)" (then " (3)"), so two people never read as one.
 func _roll_name(sim: ShiftSim, h: Dictionary) -> String:
 	var n := 0
+	var nth := 0  # same name AND district, up to and including this entry
+	var reached := false
 	for o: Dictionary in sim.history:
 		if o["verdict"] == "approve" and not o["named"] and o["name"] == h["name"]:
 			n += 1
+			if not reached and int(o["district"]) == int(h["district"]):
+				nth += 1
+			reached = reached or is_same(o, h)
 	if n < 2:
 		return String(h["name"])
-	return "%s of District %d" % [h["name"], int(h["district"])]
+	return "%s of District %d%s" % [h["name"], int(h["district"]), (" (%d)" % nth) if nth > 1 else ""]
 
 
 func _named_start(c: Dictionary, id: String) -> float:
@@ -4864,6 +4870,21 @@ func _test_roll_words_sim() -> void:
 			plain = plain and String(b.roll_call()["lines"][j]).begins_with(String(h["name"]) + "  -  ")
 			j += 1
 	check(plain, "no same_name in data -> names stay bare, no crash")
+	# Two people with the same name AND district still read as two (QA 12-08).
+	var twin := play(9, "approve_all", _all("refuse"), true)
+	var picked: Array[Dictionary] = []
+	for h: Dictionary in twin.history:
+		if h["verdict"] == "approve" and not h["named"] and picked.size() < 2:
+			picked.append(h)
+	for h: Dictionary in picked:
+		h["name"] = "Zed Twin"
+		h["district"] = 4
+	var tl: Array = twin.roll_call()["lines"]
+	var twins: Array[String] = []
+	for l: Variant in tl:
+		if String(l).begins_with("Zed Twin"):
+			twins.append(String(l).get_slice("  -  ", 0))
+	check(twins.size() == 2 and twins[0] == "Zed Twin of District 4" and twins[1] == "Zed Twin of District 4 (2)", "same name and district: the second reads ' (2)': %s" % [twins])
 
 
 func _test_desk_roll_words() -> void:
@@ -4908,9 +4929,18 @@ func _test_desk_roll_words() -> void:
 	var named := String(desk._roll_named.get_parsed_text())
 	check(named.contains(String(r["named"][0])) and named.contains(fate) and named.find(fate) > named.find(String(r["named"][0])), "ending: Mira's fate shows under her roll-call line")
 	check(not String(desk._overlay_text.get_parsed_text()).contains(fate), "ending: the recap no longer repeats Mira")
-	check(desk._roll_named.get_content_height() <= desk._roll_named.size.y + 1.0, "ending: Mira's line + fate are never cut")
 	desk._finish_reveal()
 	await process_frame
-	check(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y + 1.0, "ending: the ending text still fits with the fate moved up")
+	# fit_content labels always "fit" themselves; the real check is the card (QA 12-08): its content stays on screen.
+	var gone := play(9, "approve_all", _all("refuse"), true)  # Mira dead: the longest fate (gone) under her line
+	gone.flags = {"robot_has_code": true, "code_copied": true}
+	desk.sim = gone
+	desk._show_ending()
+	await process_frame
+	await process_frame
+	desk._finish_reveal()
+	await process_frame
+	var lim: float = 720.0 - 2.0 * desk.MARGIN
+	check(desk._overlay.get_combined_minimum_size().y <= lim and desk._ending_button.get_global_rect().end.y <= 720.0 - desk.MARGIN + 1.0, "ending (Mira gone + fate + both flag lines): the card and its button stay on screen (min %.0f of %.0f)" % [desk._overlay.get_combined_minimum_size().y, lim])
 	frame.queue_free()
 	await process_frame
