@@ -1,5 +1,5 @@
 {
-  "_doc": "Name parts and districts for generated citizens. Named citizens recur across shifts. years_left is lifespan in years (named: the starting value); the file shows it from Playtest #2 (wording by calibration). named[].summary_approved: the end-of-shift line after approving her file that shift, banded by wear like glass_after_approval (in both lists the LAST line is her death line, used only once her years are all spent; the others band her wear while she lives); summary_denied: the line after denying it. summary_concluded: the line on a shift whose file of hers came after her years were spent (it arrives pre-stamped; nobody stamps it). requests_by_day: her authored visit per shift, day 1 first: request (a requests.json id), note (her own words, shown with the request), optional wellness (overrides the dealt one; day 4 is below the shift-4 Wellness rule, so the rule says DENY on the day she most needs help; day 6 private_pod is over shift 6's 80-credit rule, so the rule also denies the trip that would spend her last years: deliberate; day 7 asks for the same trip again with the credits rule lifted, so a rules-follower who approved days 1-3 and 5 (3 years left) spends her last years on the final shift and sees her die on the desk, Playtest #2 'Mira reaches more players'). Her request costs add up so that approving all of them spends her years by shift 6.",
+  "_doc": "Name parts and districts for generated citizens. Named citizens recur across shifts. years_left is lifespan in years (named: the starting value); the file shows it from Playtest #2 (wording by calibration). named[].summary_approved: the end-of-shift line after approving her file that shift, banded by wear like glass_after_approval (both lists band her wear while she lives, first line while barely touched); glass_death / summary_death: her death lines, used only once her years are all spent (explicit keys, so an appended wear line can never become her death line); summary_denied: the line after denying it. summary_concluded: the line on a shift whose file of hers came after her years were spent (it arrives pre-stamped; nobody stamps it). requests_by_day: her authored visit per shift, day 1 first: request (a requests.json id), note (her own words, shown with the request), optional wellness (overrides the dealt one; day 4 is below the shift-4 Wellness rule, so the rule says DENY on the day she most needs help; day 6 private_pod is over shift 6's 80-credit rule, so the rule also denies the trip that would spend her last years: deliberate; day 7 asks for the same trip again with the credits rule lifted, so a rules-follower who approved days 1-3 and 5 (3 years left) spends her last years on the final shift and sees her die on the desk, Playtest #2 'Mira reaches more players'). Her request costs add up so that approving all of them spends her years by shift 6.",
   "first_names": ["Ana", "Ilie", "Mara", "Tomas", "Lena", "Petru", "Sofi", "Radu", "Elin", "Nico", "Ioana", "Dan", "Alma", "Vlad", "Rita", "Cezar"],
   "last_names": ["Vale", "Morrow", "Quill", "Stan", "Doru", "Bright", "Wren", "Ilin", "Sorrel", "Pike"],
   "districts": [1, 2, 3, 4, 5, 6, 7],
@@ -20,18 +20,18 @@
         "{name} rests a hand on the railing before the stairs. She is still smiling, mostly.",
         "{name} sits very still in her garden, white-haired and thin. She waves at the {glass} as if she knows who you are.",
         "{name} dozes in the sun. Someone has tucked a blanket round her.",
-        "{name} watches the {glass} from a wheelchair. She still waves.",
-        "{name}'s bench is empty. The lamp is still on."
+        "{name} watches the {glass} from a wheelchair. She still waves."
       ],
+      "glass_death": "{name}'s bench is empty. The lamp is still on.",
       "summary_approved": [
         "{name} left smiling. She asked you to thank whoever stamps these.",
         "{name} left smiling. She stopped once on the stairs to catch her breath.",
         "{name} left slowly, one hand on the rail. She still said thank you.",
         "{name} needed help to the door. She said thank you twice, in case you missed it.",
         "{name} was wheeled out. She waved the whole way.",
-        "{name} could not stand to leave. A nurse said thank you for her.",
-        "{name} was asleep when they took her out."
+        "{name} could not stand to leave. A nurse said thank you for her."
       ],
+      "summary_death": "{name} was asleep when they took her out.",
       "summary_denied": "{name} went home without it. She said she understood. She did not look as if she did.",
       "summary_concluded": "{name}'s file came to the desk already stamped. Nobody came with it."}
   ]

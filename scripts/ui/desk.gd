@@ -1274,7 +1274,14 @@ func _show_roll_call(rc: Dictionary) -> void:
 	var payoffs: Array[String] = rc.get("payoffs", [] as Array[String])
 	_roll_payoff.text = "[center][i]%s[/i][/center]" % _bb_escape("\n".join(payoffs)) if not payoffs.is_empty() else ""
 	_roll_payoff.visible = not payoffs.is_empty()
-	_roll_named.text = "[center][b]%s[/b][/center]" % _bb_escape("\n".join(rc["named"]))
+	# Each named citizen's line, then her fate under it in italics (not in the recap: said once, 2c-ii).
+	var named_txt := ""
+	var fates: Array = rc.get("fates", [])
+	for i in (rc["named"] as Array).size():
+		named_txt += ("\n" if i > 0 else "") + "[b]%s[/b]" % _bb_escape(String(rc["named"][i]))
+		if i < fates.size() and String(fates[i]) != "":
+			named_txt += "\n[i][font_size=%d]%s[/font_size][/i]" % [RECAP_FONT, _bb_escape(String(fates[i]))]
+	_roll_named.text = "[center]%s[/center]" % named_txt
 	_roll_tween = create_tween()
 	_roll_tween.tween_interval(_reveal_total() + ROLL_SCROLL_DELAY)  # counted from when the whole reveal is in
 	_roll_tween.tween_callback(_roll_up)
