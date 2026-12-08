@@ -475,6 +475,7 @@ func _test_reachability_sweep() -> void:
 		["obedient clerk (rules, comply)", "rules", 1, comply, false, "model_employee", 200],
 		["curious clerk (rules, peek every shift, broadcast on day 7)", "rules", 1, broadcast_late, true, "whistleblower", 200],
 		["quiet dissenter (rules, nod along, broadcast)", "rules", 1, nod_broadcast, false, "whistleblower", 200],
+		["incurious rebel (rules, comply, never peeks, broadcast)", "rules", 1, broadcast_late, false, "dead_air", 200],
 		["converted after the reveal (kind from shift 5, comply, vents)", "kind", 5, vents_late, false, "caretaker", 170],
 		["protects Mira only (rules + deny Mira, comply, vents)", "mira_no", 1, vents_late, false, "caretaker", 90],
 	]

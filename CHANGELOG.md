@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- New ending, Dead Air: broadcasting what the Glass shows without ever having looked at it yourself no longer hands you a seat on the Board. The broadcast goes out, and nobody can read it.
 - Stamps land with weight: the mark squashes onto the file and the file shakes for a moment, harder when the approval takes a citizen's last years. The stamp buttons never move.
 - Before the years are revealed, Vitality is a bar of 10 pips instead of a number, scaled to each citizen's own life. The pips this approval would take show hollow, and the bar turns red when the approval would push the citizen into danger.
 - What each stamp did is now easier to see: the line opens the bottom row, right under the file, larger and in full ink; the shift counter moved to the right.

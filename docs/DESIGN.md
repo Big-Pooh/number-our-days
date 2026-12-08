@@ -31,7 +31,7 @@ Labels peel away by shift: none → retired ("Retired" becomes "Concluded") → 
 Appears once every shift. Her years fall with each comfort you approve for her. She is the face of the currency.
 
 ## Endings
-Day-7 slice: Model Employee (fallback), Whistleblower, Caretaker. Later: Unification, The Empty Desk, Secret ending. Data: data/endings.json. Every in_slice ending must stay reachable (tested hourly).
+Day-7 slice: Model Employee (fallback), Whistleblower (broadcast + truth >= 3), Dead Air (broadcast + truth < 3: the broadcast goes out, nobody can read it; a broadcast never ends Model Employee), Caretaker. Later: Unification, The Empty Desk, Secret ending. Data: data/endings.json. Every in_slice ending must stay reachable (tested hourly).
 
 ## Sound (later milestones)
 No rhythm mechanics. The soundtrack's tempo rises as lifespan is spent: the music is the only lifespan meter before the reveal. The dome jingle slowly becomes a heartbeat. Outside the dome: silence, wind, the robot's servo.
