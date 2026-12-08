@@ -113,6 +113,8 @@ func _run() -> void:
 	await _test_desk_ending_sky()
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
+	_test_roll_words_sim()
+	await _test_desk_roll_words()
 	await _test_suite_watchdog()
 	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
 	print("%d passed, %d failed" % [passed, failed])
@@ -957,7 +959,7 @@ func _test_mira_sim() -> void:
 	check(is_zero_approx(sim.named_wear("mira")), "Mira starts unworn")
 	check(is_zero_approx(sim.named_wear("nobody")) and sim.named_glass_line("nobody") == "", "unknown citizen: no wear, no Glass line")
 	var named: Dictionary = content["citizens"]["named"][0]
-	var lines: Array = named.get("glass_after_approval", [])
+	var lines: Array = (named.get("glass_after_approval", []) as Array) + [named.get("glass_death", "")]  # 2c-ii migration: the death line moved to its own key; the list keeps it last
 	check(lines.size() >= 3, "Mira has at least 3 Glass lines (fresh to worn)")
 	var digit := RegEx.create_from_string("[0-9]")
 	for l: String in lines:
@@ -1553,7 +1555,8 @@ func _test_ending_recap() -> void:
 	# Counts: files over the whole run, directives refused of answered.
 	var s := play(5, "rules", _all("refuse"), false)
 	var lines := s.recap()
-	check(lines.size() == 2 + (content["citizens"]["named"] as Array).size(), "recap: files line, directives line, one line per named citizen")
+	# 2c-ii migration (logged): the named fate moved from the recap to under her roll-call line, said once.
+	check(lines.size() == 2 and s.roll_call()["fates"] == [s.named_fate_line("mira")] and s.named_fate_line("mira") != "", "recap: files line, directives line; each named citizen's fate is in the roll call instead")
 	var approved := 0
 	for h: Dictionary in s.history:
 		if h["verdict"] == "approve":
@@ -1979,8 +1982,8 @@ func _test_consequence_lines() -> void:
 		if id == "none" or id == "retired":
 			check(twist.search(line.to_lower()) == null, "level %s died line does not state the twist: %s" % [id, line])
 	var mira: Dictionary = content["citizens"]["named"][0]
-	var g_lines: Array = mira["glass_after_approval"]
-	var s_lines: Array = mira["summary_approved"]
+	var g_lines: Array = (mira["glass_after_approval"] as Array) + [mira["glass_death"]]  # 2c-ii migration: the death line moved to its own key; the list keeps it last
+	var s_lines: Array = (mira["summary_approved"] as Array) + [mira["summary_death"]]  # 2c-ii migration: the death line moved to its own key; the list keeps it last
 	check(g_lines.size() >= 6 and s_lines.size() >= 6, "Mira has >= 6 Glass and summary lines (narrative 12-06 extra wear lines)")
 	check(String(mira["requests_by_day"][5]["note"]) == "One trip outside the dome. I want to see Mother's river.", "day-6 note is the narrative's shorter one")
 	# Her last (death) line never shows while she has any years left; it shows once they are all spent.
@@ -2125,7 +2128,7 @@ func _test_desk_consequence() -> void:
 		lines.append(String(vg["denied"]).replace("{name}", long_name))
 		lines.append(String(vg["died"]).replace("{name}", long_name))
 	var mira: Dictionary = content["citizens"]["named"][0]
-	for l: Variant in (mira["glass_after_approval"] as Array) + [mira["summary_denied"]]:
+	for l: Variant in (mira["glass_after_approval"] as Array) + [mira["summary_denied"], mira["glass_death"]]:
 		lines.append(String(l).replace("{name}", String(mira["name"])))
 	var worst := 0.0
 	var worst_line := ""
@@ -2610,7 +2613,7 @@ func _test_shift_summary() -> void:
 		typed = typed and b is Dictionary and (b as Dictionary).get("text") is String
 	check(typed, "summary data types: summary_approved is an array of strings, summary_denied/title/files strings, mood bands {text}")
 	var timeless := true
-	for l: Variant in (mira.get("summary_approved", []) as Array) + [mira.get("summary_denied", "")]:
+	for l: Variant in (mira.get("summary_approved", []) as Array) + [mira.get("summary_denied", ""), mira.get("summary_death", "")]:
 		timeless = timeless and _check_soft(not String(l).to_lower().contains("tomorrow"), "Mira summary line shown on the last shift too: no 'tomorrow': %s" % l)
 	check(timeless, "Mira's summary lines read true on the last shift (no 'tomorrow')")
 	var probe := ShiftSim.new(content, 1)
@@ -2670,7 +2673,7 @@ func _test_shift_summary() -> void:
 	check(not String(dn.named_summary_lines()[0]).contains("{"), "no unfilled placeholder in Mira's line")
 	# Approving her every shift: the line never goes back to a younger band and reaches a later one.
 	var w := ShiftSim.new(content, 31)
-	var src: Array = mira["summary_approved"]
+	var src: Array = (mira["summary_approved"] as Array) + [mira["summary_death"]]  # 2c-ii migration: the death line moved to its own key; the list keeps it last
 	var last_i := 0
 	var mono := true
 	for d in SLICE_DAYS:
@@ -4235,7 +4238,8 @@ func _test_roll_call_sim() -> void:
 			var spent := minf(cost, before)
 			var line: String = r["lines"][want.size()] if want.size() < r["lines"].size() else ""
 			want.append(line)
-			ok = ok and _check_soft(line.begins_with(String(h["name"]) + "  -  ") and line.contains("%.1f %s" % [spent, cur]), "roll call: line for %s shows the years taken: %s" % [h["name"], line])
+			var shown := _roll_name(aa, h)  # 2c-ii migration (logged): a repeated name carries its district
+			ok = ok and _check_soft(line.begins_with(shown + "  -  ") and line.contains("%.1f %s taken" % [spent, cur]), "roll call: line for %s shows the years taken: %s" % [h["name"], line])
 			ok = ok and _check_soft(line.ends_with("  -  " + dead) == bool(h["killed"]), "roll call: %s reads %s exactly when the approval killed: %s" % [h["name"], dead, line])
 			if bool(h["killed"]):
 				deaths += 1
@@ -4277,7 +4281,7 @@ func _test_roll_call_sim() -> void:
 	for c in none.cases:
 		none.decide(c, "deny")
 	var nr := none.roll_call()
-	check(nr["lines"].is_empty() and String(nr["named"][0]) == "%s  -  0.0 %s  -  %.1f left" % [mira_name, cur, _named_start(content, "mira")], "roll call: deny everything -> no names, Mira keeps her years: %s" % nr["named"])
+	check(nr["lines"].is_empty() and String(nr["named"][0]) == "%s  -  0.0 %s taken  -  %.1f left" % [mira_name, cur, _named_start(content, "mira")], "roll call: deny everything -> no names, Mira keeps her years: %s" % nr["named"])
 	# Concluded files (her file after her death) never add a line; she is counted once, in named.
 	var concluded := 0
 	for h: Dictionary in aa.history:
@@ -4294,6 +4298,24 @@ func _test_roll_call_sim() -> void:
 	var b := ShiftSim.new(bare, 5)
 	b.start_shift()
 	check(b.roll_call().is_empty(), "no roll_call block in data -> no roll call")
+
+
+## The name a roll-call line shows for a history entry: bare, or "{name} of District {district}"
+## (roll_call.same_name) when that name was approved more than once this run (independent of the sim code).
+## A second file with the same name AND district adds " (2)" (then " (3)"), so two people never read as one.
+func _roll_name(sim: ShiftSim, h: Dictionary) -> String:
+	var n := 0
+	var nth := 0  # same name AND district, up to and including this entry
+	var reached := false
+	for o: Dictionary in sim.history:
+		if o["verdict"] == "approve" and not o["named"] and o["name"] == h["name"]:
+			n += 1
+			if not reached and int(o["district"]) == int(h["district"]):
+				nth += 1
+			reached = reached or is_same(o, h)
+	if n < 2:
+		return String(h["name"])
+	return "%s of District %d%s" % [h["name"], int(h["district"]), (" (%d)" % nth) if nth > 1 else ""]
 
 
 func _named_start(c: Dictionary, id: String) -> float:
@@ -4785,5 +4807,140 @@ func _test_desk_roll_reveal() -> void:
 	for t: Control in desk._ending_words():
 		back = back and is_equal_approx(t.self_modulate.a, 1.0) and is_equal_approx(t.modulate.a, 1.0)
 	check(back and String(desk._overlay_text.get_parsed_text()).contains(String(desk.sim.shift_title())), "reveal: Start over mid-sequence stops it and restores the intro text")
+	frame.queue_free()
+	await process_frame
+
+
+## Roll call slice 2c-ii (2026-12-08): Mira's death lines on explicit keys; the recap no longer repeats her
+## (her fate sits under her roll-call line); a repeated name carries its district; narrative's rewrites.
+func _test_roll_words_sim() -> void:
+	var mira: Dictionary = content["citizens"]["named"][0]
+	check(String(mira.get("glass_death", "")) == "{name}'s bench is empty. The lamp is still on." and String(mira.get("summary_death", "")) == "{name} was asleep when they took her out.", "Mira's death lines live on explicit keys (glass_death, summary_death)")
+	check(not (mira["glass_after_approval"] as Array).has(mira["glass_death"]) and not (mira["summary_approved"] as Array).has(mira["summary_death"]), "her death lines are no longer in the wear lists")
+	# The point of the keys: a wear line appended to the lists can never become her death line.
+	var more := content.duplicate(true)
+	(more["citizens"]["named"][0]["glass_after_approval"] as Array).append("{name} APPENDED WEAR LINE.")
+	(more["citizens"]["named"][0]["summary_approved"] as Array).append("{name} APPENDED WEAR LINE.")
+	var g := ShiftSim.new(more, 3)
+	g.start_shift()
+	g.named_years["mira"] = 0.0
+	check(g.named_glass_line("mira") == String(mira["glass_death"]).replace("{name}", String(mira["name"])), "an appended wear line does not replace her death Glass line")
+	var alive_ok := true
+	for k in 120:
+		g.named_years["mira"] = 12.0 - k * 0.1
+		if float(g.named_years["mira"]) > 0.0:
+			alive_ok = alive_ok and not g.named_glass_line("mira").contains("bench is empty")
+	check(alive_ok, "with an appended wear line a living Mira still never gets her death line")
+	# Narrative's 12-07 rewrites.
+	var rc: Dictionary = content["endings"]["roll_call"]
+	check(String(rc["payoffs"]["d_overtime"]["comply"]) == "You worked the overtime. It was paid in credits. Somebody else's years.", "payoff d_overtime.comply rewritten (no clerk-years mechanic)")
+	check(String(rc["payoffs"]["d_quota"]["refuse"]) == "You decided each file on its merits. Wellness sent you a pamphlet.", "payoff d_quota.refuse rewritten")
+	check(String(rc["living"]) == "{name}  -  {spent} {currency} taken  -  {left} left" and String(rc["same_name"]) == "{name} of District {district}", "roll_call.living says 'taken'; same_name has the district")
+	check(String(content["glass"]["levels"]["years"]["died"]) == "{name}'s number reaches zero. The {glass} moves on to someone else.", "glass years.died rewritten")
+	# Recap: no named line, whatever her fate; the fate is in the roll call, under her line.
+	var ok := true
+	for strat in ["approve_all", "rules", "kind"]:
+		var sim := play(9, strat, _all("comply"), true)
+		var fate := sim.named_fate_line("mira")
+		ok = ok and _check_soft(not sim.recap().has(fate) and sim.roll_call()["fates"] == [fate] and fate != "", "%s: fate in the roll call, not the recap" % strat)
+	check(ok, "the recap never repeats Mira: her fate is roll_call().fates only")
+	# Repeated names carry their district on every line; names used once stay bare.
+	var dup_seen := 0
+	var names_ok := true
+	for sd in 10:
+		var s2 := play(sd, "approve_all", _all("refuse"), true)
+		var lines: Array = s2.roll_call()["lines"]
+		var k := 0
+		for h: Dictionary in s2.history:
+			if h["verdict"] == "approve" and not h["named"]:
+				var shown := _roll_name(s2, h)
+				if shown != String(h["name"]):
+					dup_seen += 1
+				names_ok = names_ok and _check_soft(String(lines[k]).begins_with(shown + "  -  "), "seed %d: %s" % [sd, lines[k]])
+				k += 1
+	check(names_ok and dup_seen > 0, "a repeated name reads '<name> of District <n>' on each of its lines, a unique one stays bare (%d repeated lines over 10 seeds)" % dup_seen)
+	var bare := content.duplicate(true)
+	bare["endings"]["roll_call"].erase("same_name")
+	var b := play(9, "approve_all", _all("refuse"), true)
+	b.content = bare
+	var plain := true
+	var j := 0
+	for h: Dictionary in b.history:
+		if h["verdict"] == "approve" and not h["named"]:
+			plain = plain and String(b.roll_call()["lines"][j]).begins_with(String(h["name"]) + "  -  ")
+			j += 1
+	check(plain, "no same_name in data -> names stay bare, no crash")
+	# Two people with the same name AND district still read as two (QA 12-08).
+	var twin := play(9, "approve_all", _all("refuse"), true)
+	var picked: Array[Dictionary] = []
+	for h: Dictionary in twin.history:
+		if h["verdict"] == "approve" and not h["named"] and picked.size() < 2:
+			picked.append(h)
+	for h: Dictionary in picked:
+		h["name"] = "Zed Twin"
+		h["district"] = 4
+	var tl: Array = twin.roll_call()["lines"]
+	var twins: Array[String] = []
+	for l: Variant in tl:
+		if String(l).begins_with("Zed Twin"):
+			twins.append(String(l).get_slice("  -  ", 0))
+	check(twins.size() == 2 and twins[0] == "Zed Twin of District 4" and twins[1] == "Zed Twin of District 4 (2)", "same name and district: the second reads ' (2)': %s" % [twins])
+
+
+func _test_desk_roll_words() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	# Worst case for one cell: the longest first + last name with the highest district, living, two-digit years.
+	var cit: Dictionary = content["citizens"]
+	var longest := ""
+	for f: Variant in cit["first_names"]:
+		for l: Variant in cit["last_names"]:
+			var nm := "%s %s" % [f, l]
+			if nm.length() > longest.length():
+				longest = nm
+	var sim := play(9, "approve_all", _all("refuse"), true)
+	var max_d := 0
+	for d: Variant in cit["districts"]:
+		max_d = maxi(max_d, int(d))
+	var planted := 0
+	for h: Dictionary in sim.history:
+		if h["verdict"] == "approve" and not h["named"] and planted < 6:
+			h["name"] = longest
+			h["district"] = max_d
+			h["years_before"] = 99.9
+			h["years_after"] = 88.8
+			planted += 1
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	await process_frame
+	var r: Dictionary = sim.roll_call()
+	var want := "%s of District %d  -  11.1 Years of Life taken  -  88.8 left" % [longest, max_d]
+	check((r["lines"] as Array).has(want), "worst-case cell built: %s" % want)
+	var rows := ceili(r["lines"].size() / float(desk.ROLL_COLUMNS))
+	check(desk._roll_text.get_line_count() <= rows + 2, "roll call: the longest name with its district and 'taken' never wraps (%d lines for %d rows)" % [desk._roll_text.get_line_count(), rows])
+	# Mira's fate sits under her line in the roll call, and not in the ending text's recap.
+	var fate := sim.named_fate_line("mira")
+	var named := String(desk._roll_named.get_parsed_text())
+	check(named.contains(String(r["named"][0])) and named.contains(fate) and named.find(fate) > named.find(String(r["named"][0])), "ending: Mira's fate shows under her roll-call line")
+	check(not String(desk._overlay_text.get_parsed_text()).contains(fate), "ending: the recap no longer repeats Mira")
+	desk._finish_reveal()
+	await process_frame
+	# fit_content labels always "fit" themselves; the real check is the card (QA 12-08): its content stays on screen.
+	var gone := play(9, "approve_all", _all("refuse"), true)  # Mira dead: the longest fate (gone) under her line
+	gone.flags = {"robot_has_code": true, "code_copied": true}
+	desk.sim = gone
+	desk._show_ending()
+	await process_frame
+	await process_frame
+	desk._finish_reveal()
+	await process_frame
+	var lim: float = 720.0 - 2.0 * desk.MARGIN
+	check(desk._overlay.get_combined_minimum_size().y <= lim and desk._ending_button.get_global_rect().end.y <= 720.0 - desk.MARGIN + 1.0, "ending (Mira gone + fate + both flag lines): the card and its button stay on screen (min %.0f of %.0f)" % [desk._overlay.get_combined_minimum_size().y, lim])
 	frame.queue_free()
 	await process_frame

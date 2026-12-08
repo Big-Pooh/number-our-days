@@ -182,28 +182,37 @@ func named_wear(citizen_id: String) -> float:
 	return sqrt(clampf(1.0 - float(named_years.get(citizen_id, start)) / start, 0.0, 1.0))
 
 
-## What the Glass shows after approving a named citizen, by wear (data/citizens.json glass_after_approval).
+## What the Glass shows after approving a named citizen, by wear (data/citizens.json glass_after_approval;
+## glass_death once her years are all spent).
 func named_glass_line(citizen_id: String) -> String:
 	for n: Dictionary in content["citizens"]["named"]:
 		if n["id"] == citizen_id:
-			var lines: Array = n.get("glass_after_approval", [])
-			if lines.is_empty():
-				return ""
-			return String(lines[_wear_band(citizen_id, lines.size())]).replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
+			var text := _named_banded(n, "glass_after_approval", "glass_death")
+			return text.replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
 	return ""
 
 
-## Index 0..count-1 of a line banded by how worn a named citizen looks (named_wear), for data line lists.
-## The LAST line is kept for when her years are all spent (named_gone: her death line, Playtest #2 death
-## slice 2); while she lives the bands spread over the others, so a living Mira never gets it. Banded on
-## wear^1.5 (the share of years spent ^0.75): with 6 living lines her first small approval stays on line 0
-## and approving every authored request moves her one or more lines on each shift.
+## A named citizen's line from a wear-banded list (list_key) or, once her years are all spent (named_gone),
+## her explicit death line (death_key; Playtest #2 roll call 2c-ii: was the list's last line, so an appended
+## wear line could have become her death line). A living citizen never gets the death line. Gone with no
+## death key: the most worn list line. Empty list (and no death line to use): "".
+func _named_banded(n: Dictionary, list_key: String, death_key: String) -> String:
+	var lines: Array = n.get(list_key, [])
+	var id := String(n["id"])
+	if named_gone(id) and String(n.get(death_key, "")) != "":
+		return String(n[death_key])
+	if lines.is_empty():
+		return ""
+	return String(lines[_wear_band(id, lines.size())])
+
+
+## Index 0..count-1 of a living named citizen's line banded by how worn she looks (named_wear), for data
+## line lists. Banded on wear^1.5 (the share of years spent ^0.75): with 6 lines her first small approval
+## stays on line 0 and approving every authored request moves her one or more lines on each shift.
 func _wear_band(citizen_id: String, count: int) -> int:
 	if count <= 1:
 		return 0
-	if named_gone(citizen_id):
-		return count - 1
-	return clampi(int(pow(named_wear(citizen_id), 1.5) * (count - 1)), 0, count - 2)
+	return clampi(int(pow(named_wear(citizen_id), 1.5) * count), 0, count - 1)
 
 
 ## The end-of-shift card's lines (data/shifts.json summary), for the shift just played: files approved
@@ -276,9 +285,7 @@ func named_summary_line(citizen_id: String) -> String:
 			if verdict == "concluded":
 				text = String(n.get("summary_concluded", ""))
 			elif verdict == "approve":
-				var lines: Array = n.get("summary_approved", [])
-				if not lines.is_empty():
-					text = String(lines[_wear_band(citizen_id, lines.size())])
+				text = _named_banded(n, "summary_approved", "summary_death")
 			else:
 				text = String(n.get("summary_denied", ""))
 			return text.replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
@@ -545,6 +552,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
 		"request": String(req.get("id", "")), "named": bool(case.get("named", false)), "citizen": String(case.get("citizen", "")),
+		"district": int(case.get("district", 0)),
 		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed,
 		"years_before": years_left(case), "years_after": years_after(case, verdict),
 	}
@@ -623,7 +631,9 @@ func ending() -> Dictionary:
 
 ## The "your choices" recap under the ending (data/endings.json recap): one line for files approved and
 ## denied, one for directives defied (any option that costs compliance: every "refuse", and opening the
-## vents), one per named citizen about her fate. Empty when the recap block is missing.
+## vents). Empty when the recap block is missing. A named citizen's fate (named_fate_line) is NOT here:
+## the roll call carries it under her own line (roll_call()["fates"]), so the ending says it once
+## (Playtest #2 roll call 2c-ii; first-time player 12-07: "recap repeats Mira's line").
 func recap() -> Array[String]:
 	var out: Array[String] = []
 	var rc: Dictionary = content["endings"].get("recap", {})
@@ -642,10 +652,6 @@ func recap() -> Array[String]:
 		if bool(dl.get("defied", false)):
 			refused += 1
 	out.append(String(rc.get("directives", "")).replace("{refused}", str(refused)).replace("{total}", str(directive_log.size())))
-	for n: Dictionary in content["citizens"]["named"]:
-		var line := named_fate_line(String(n["id"]))
-		if line != "":
-			out.append(line)
 	return out
 
 
@@ -694,9 +700,12 @@ func named_fate_line(citizen_id: String) -> String:
 
 
 ## The roll call on the ending card (data/endings.json roll_call), always in the TRUTH labels (the last
-## calibration level: "Years of Life", "Dead"), whatever the day: {"title", "lines", "payoffs", "named"}.
-## lines: one per approved unnamed file, in the order stamped; named: one per named citizen (data order;
-## Mira is the only one), shown last, with every year she spent at the desk, approved or not.
+## calibration level: "Years of Life", "Dead"), whatever the day: {"title", "lines", "dead", "payoffs",
+## "named", "named_dead", "fates"}. lines: one per approved unnamed file, in the order stamped (a name that
+## appears on more than one line reads roll_call.same_name, "{name} of District {district}", on each of
+## them; a name used once stays bare); named: one per named citizen (data order; Mira is the only one),
+## shown last, with every year she spent at the desk, approved or not; fates: her named_fate_line for
+## each (parallel to named; "" when none), shown under her line instead of in the recap.
 ## {} when the roll_call block is missing. Pure; reads only history and named_years.
 func roll_call() -> Dictionary:
 	var rc: Dictionary = content["endings"].get("roll_call", {})
@@ -704,20 +713,35 @@ func roll_call() -> Dictionary:
 		return {}
 	var lines: Array[String] = []
 	var dead: Array[bool] = []  # parallel to lines: that name's years were spent to 0.0 (the "dead" format)
+	var uses := {}
+	for h: Dictionary in history:
+		if h["verdict"] == "approve" and not bool(h.get("named", false)):
+			uses[String(h.get("name", ""))] = int(uses.get(String(h.get("name", "")), 0)) + 1
+	var same := String(rc.get("same_name", ""))
+	var seen := {}  # "name|district" -> lines so far: a second one in the SAME district gets " (2)" (QA 12-08)
 	for h: Dictionary in history:
 		if h["verdict"] == "approve" and not bool(h.get("named", false)):
 			var before := float(h.get("years_before", 0.0))
 			var after := float(h.get("years_after", 0.0))
-			lines.append(_roll_line(rc, String(h.get("name", "")), before - after, after))
+			var who := String(h.get("name", ""))
+			if int(uses[who]) > 1 and same != "":
+				var key := "%s|%d" % [who, int(h.get("district", 0))]
+				seen[key] = int(seen.get(key, 0)) + 1
+				who = same.replace("{name}", who).replace("{district}", str(int(h.get("district", 0))))
+				if int(seen[key]) > 1:
+					who += " (%d)" % int(seen[key])
+			lines.append(_roll_line(rc, who, before - after, after))
 			dead.append(_roll_dead(after))
 	var named: Array[String] = []
 	var named_dead: Array[bool] = []
+	var fates: Array[String] = []
 	for n: Dictionary in content["citizens"]["named"]:
 		var id := String(n["id"])
 		var left := maxf(float(named_years.get(id, 0.0)), 0.0)
 		named.append(_roll_line(rc, String(n["name"]), _named_start_years(id) - left, left))
 		named_dead.append(_roll_dead(left))
-	return {"title": String(rc.get("title", "")), "lines": lines, "dead": dead, "payoffs": payoff_lines(), "named": named, "named_dead": named_dead}
+		fates.append(named_fate_line(id))
+	return {"title": String(rc.get("title", "")), "lines": lines, "dead": dead, "payoffs": payoff_lines(), "named": named, "named_dead": named_dead, "fates": fates}
 
 
 ## A roll-call line is "dead" when its years print as 0.0 (one rule for the text and the reveal).
