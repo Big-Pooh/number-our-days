@@ -225,7 +225,9 @@ def _ending_check(page, logs: list, problems: list, out_dir: str) -> str:
     """Key-play (A / 1 / Enter) from the heartbeat shift to the ending card, checking the log before every
     key so no Enter lands on the card while its sky is alone (that Enter would start over). Then: a
     screenshot of the sky alone, the reveal must reach "ending revealed" in time, the full card must look
-    different from the sky alone, and Enter must start a new run (a "shift 1" intro line)."""
+    different from the sky alone, and Enter must start a new run (a "shift 1" intro line).
+    Covers ONE ending: A / 1 / Enter always ends Model Employee with no dead unnamed names, so the
+    per-name beats and Mira's flatline are not run here. A skipped reveal prints no "ending revealed"."""
     start = len(logs)
     keys = 0
     while not _smoke_lines(logs, RE_ENDING, start):
@@ -237,7 +239,7 @@ def _ending_check(page, logs: list, problems: list, out_dir: str) -> str:
         keys += 1
         page.wait_for_timeout(END_KEY_MS)
     m = _smoke_lines(logs, RE_ENDING, start)[0]
-    ending_at = next(i for i, line in enumerate(logs) if m.group(0) in line)
+    ending_at = next(i for i, line in enumerate(logs[start:], start) if m.group(0) in line)
     ending_id, dead, reveal = m.group(1), int(m.group(2)), float(m.group(3))
     page.wait_for_timeout(1500)  # the sky fades in (1 s) and holds alone (1.5 s)
     sky = page.screenshot(path=os.path.join(out_dir, "web_smoke_ending_sky.png"))
@@ -246,6 +248,7 @@ def _ending_check(page, logs: list, problems: list, out_dir: str) -> str:
         return "ending: %s, reveal did not finish" % ending_id
     page.wait_for_timeout(1500)  # let the last fade settle (and the roll-up, if any, start)
     card = page.screenshot(path=os.path.join(out_dir, "web_smoke_ending.png"))
+    # A coarse check (PNG bytes): it only catches a frozen canvas, not a missing word.
     if card == sky:
         problems.append("ending %s: the card looked the same before and after the reveal" % ending_id)
     restart_at = len(logs)

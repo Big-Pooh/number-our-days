@@ -1378,10 +1378,11 @@ func _test_smoke_trace_stamp() -> void:
 func _test_smoke_trace_ending() -> void:
 	var py := FileAccess.get_file_as_string("res://tools/web_smoke.py")
 	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
-	check(desk_src.contains('SmokeTrace.say("ending %s dead %d reveal %.1f" % [String(e.get("id", "")), _reveal_marks.size(), _reveal_total()])'), "smoke trace: the ending card prints 'ending <id> dead <n> reveal <s>'")
-	check(desk_src.contains('tw.tween_callback(SmokeTrace.say.bind("ending revealed"))'), "smoke trace: the reveal tween prints 'ending revealed' last")
+	var ending_fn := desk_src.get_slice("func _show_ending(", 1).get_slice("\nfunc ", 0)
+	check(ending_fn.contains('SmokeTrace.say("ending %s dead %d reveal %.1f"'), "smoke trace: the ending card prints 'ending <id> dead <n> reveal <s>'")
 	var reveal_fn := desk_src.get_slice("func _add_reveal(", 1).get_slice("\nfunc ", 0)
-	check(reveal_fn.strip_edges().ends_with('tw.tween_callback(SmokeTrace.say.bind("ending revealed"))'), "smoke trace: 'ending revealed' is the reveal's last step")
+	var last_line := reveal_fn.strip_edges().get_slice("\n", reveal_fn.strip_edges().get_slice_count("\n") - 1)
+	check(last_line.contains("SmokeTrace.say") and last_line.contains('"ending revealed"'), "smoke trace: 'ending revealed' is the reveal's last step")
 	check(py.contains("ending (\\w+) dead (\\d+) reveal ([\\d.]+)") and py.contains("ending revealed"), "smoke trace: web_smoke.py parses both ending lines")
 	check(py.contains("_ending_check(page, logs, problems, out_dir)") and py.contains('again.group(1) != "1"'), "smoke trace: web_smoke.py plays to the ending and checks Start over")
 	var ending_ids: Array[String] = []
