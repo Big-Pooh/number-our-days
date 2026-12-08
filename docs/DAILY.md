@@ -2,6 +2,30 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-08 — merged dev → main (1617 tests passing; web: OK) — PLAYTEST #2 BUILD READY
+
+### Playtest #2 build (for the owner)
+- Ready on `main` as of today's merge. Build it with docs/WEB_EXPORT.md (`python3 -I tools/fetch_web_templates.py`, then `GODOT=... tools/export_web.sh`), serve `build/web/` on localhost and open index.html in a browser (1280x720 or larger). Checked in headless Chromium today: boots, title, shift 1, stamping, the shift-5 heartbeat price, and a whole run played on to the ending card (sky alone, roll-call reveal, Start over), no console errors. Sound still needs human ears.
+- Known before you play (panel, fix queued as the next item "Ending polish before the owner plays", 1-2 runs): the ending opens on the sky alone with a "Start over (Enter)" button; pressing Enter in those first ~2.5 s wipes the roll call. Wait for the names. Also: the final card still lists every living name before "And N others", and a district-suffixed name can wrap onto two lines. If you can wait, play after that item lands (the next daily entry will say).
+- What to look for (owner's 5 complaints): Mira's note and her death on day 7 if you follow the rules; the line after every stamp; pips before the reveal; the squash and shake; the ending sequence. The stamp rule-check is unchanged (your call); the clerk-stake options are in docs/CLERK_STAKE.md for you to decide.
+
+### Changelog (what a tester will notice, since the 12-07 merge)
+- Before the reveal, Vitality is 10 pips scaled to each citizen's own life; this approval's cost shows hollow, red when it pushes them into danger. From the years level the number returns.
+- The consequence line after each stamp leads the bottom row, larger and in full ink.
+- Stamps land with weight: the mark squashes, the file shakes (harder on a death); the stamp buttons never move.
+- New ending "Dead Air": broadcasting on day 7 without ever having looked at the Glass no longer gets you a seat on the Board.
+- The roll call says Mira's fate once under her line, shows districts on repeated names and "taken" years.
+- Design note only: docs/CLERK_STAKE.md (three ways to give the clerk a stake; streamliner recommends minimal A; owner decides).
+- Tests/tools: the web smoke plays a full run to the ending.
+
+### Panel summary (full notes: docs/panel/2026-12-08.md)
+- Designer: ready, ship. Mira, deaths, consequences answered; ending partly (the final card is a wall of living strangers); stamp still a chore by design. Pips too small to read as a cost.
+- First-time player: would finish; shift 1's "looks a little older" line is the hook; shifts 2-4 sag (tips do the thinking); pips read like a password field; the sky-alone card looks broken and Enter there loses the ending.
+- Balance: no drift, golden unchanged; 5 in-slice endings reachable by plain plans. Approve-all ends Model Employee like obedient (needs an honest ending); unnamed deaths ~0.3 per approve-all run.
+- Narrative: words hold; three one-line rewrites (Dead Air line, "taken" on dead names, "{n} still counting down."); Empty Tray and Rubber Stamp texts written.
+- GTM: one capturable moment (Mira Dead + "The seat is warm.", streamers only); district-name wrap and the sky-alone frame look like bugs on stream; #1 ask after playtest #2: pips drawn as shapes.
+- Streamliner: P1 Ending polish before the owner plays, P2 Honest fallbacks (Empty Tray + Rubber Stamp), P3 hold backlog reorganisation / clerk stake / unnamed deaths until the owner's verdict, Skin layer before the art pass. All three ACCEPTED by every touched agent (conditions recorded in the backlog) and APPLIED.
+
 ## 2026-12-07 — merged dev → main (1528 tests passing; web: OK)
 
 ### Changelog (what a tester will notice, since the 12-06 merge)
