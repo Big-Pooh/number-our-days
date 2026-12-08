@@ -25,7 +25,7 @@ const PORTRAIT_SIZE := Vector2(110, 132)
 const GLASS_PORTRAIT_SIZE := Vector2(120, 144)
 ## Height kept at the bottom of the Glass for the denied line (two lines of 15 px text plus padding).
 const GLASS_DENIED_H := 56.0
-const CONSEQUENCE_FONT := 15
+const CONSEQUENCE_FONT := 18  ## the consequence line; the largest size the 1280x720 one-line fit allows
 const CITATION_H := 136.0  ## space always reserved under the stamps for the slip, so they never jump
 
 ## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
@@ -231,20 +231,23 @@ func _build_ui() -> void:
 	_glass_btn = _button("Look into the City View", _peek)
 	right.add_child(_glass_btn)
 
-	# The status bar row: the shift and files left on the left; on the right, what the last stamp did
-	# (ShiftSim.consequence_line), one line, so every stamp shows its consequence without costing height.
+	# The bottom row: first, right under the file column, what the last stamp did (ShiftSim.consequence_line)
+	# in full ink, one line, so every stamp shows its consequence without costing height; the shift and
+	# files left sit at the right end. (12-08: a line inside the file column had neither the width for
+	# the longest lines nor the height at 1280x720; see docs/BACKLOG.md.)
 	var status_row := HBoxContainer.new()
 	status_row.add_theme_constant_override("separation", GAP * 2)
 	col.add_child(status_row)
-	_status = _label("", 16)
-	status_row.add_child(_status)
 	_consequence = _label("", CONSEQUENCE_FONT)
 	_consequence.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_consequence.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_consequence.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_consequence.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS  # a guard; tests keep every line inside
 	_consequence.clip_text = true
-	_consequence.add_theme_color_override("font_color", C_RECAP)
+	_consequence.add_theme_color_override("font_color", C_INK)
 	status_row.add_child(_consequence)
+	_status = _label("", 16)
+	_status.add_theme_color_override("font_color", C_RECAP)
+	status_row.add_child(_status)
 
 	_build_concluded_slot()
 
@@ -966,7 +969,7 @@ func _stamp(verdict: String) -> void:
 	_show_case()
 
 
-## Fades in the last stamp's consequence line ("" clears it), in muted ink: a report, not an order.
+## Fades in the last stamp's consequence line ("" clears it) under the file column: a report, not an order.
 func _show_consequence(line: String) -> void:
 	if _consequence_tween:
 		_consequence_tween.kill()
@@ -975,7 +978,7 @@ func _show_consequence(line: String) -> void:
 	if line == "":
 		return
 	_consequence_tween = create_tween()
-	_consequence_tween.tween_property(_consequence, "modulate:a", 0.85, 0.3).set_delay(SLAM_TIME)
+	_consequence_tween.tween_property(_consequence, "modulate:a", 1.0, 0.3).set_delay(SLAM_TIME)
 
 
 func _peek() -> void:
