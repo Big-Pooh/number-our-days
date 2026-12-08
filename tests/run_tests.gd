@@ -64,6 +64,7 @@ func _run() -> void:
 	_test_web_export_config()
 	_test_smoke_trace()
 	_test_smoke_trace_stamp()
+	_test_smoke_trace_ending()
 	_test_friction_fixes()
 	await _test_desk_friction()
 	_test_friction_slice2()
@@ -1369,6 +1370,25 @@ func _test_smoke_trace_stamp() -> void:
 	check(py.contains("stamp done pushed (\\d+) of (\\d+) frames"), "smoke trace: web_smoke.py parses the stamp line")
 	check(py.contains("d[0] == d[1]") and py.contains("_stamp_check(logs[stamp_at:], problems)") and py.contains("_wait_for(page, logs, RE_STAMP, stamp_at, 5)"), "smoke trace: web_smoke.py fails unless a stamp pushed every frame")
 	check(ss_src.contains("func _finished("), "smoke trace: StampSound prints from its own _finished")
+
+
+## The ending's smoke lines (Playtest #2 build, 2026-12-08): debug web builds print "ending <id> dead <n>
+## reveal <s>" when the ending card opens and "ending revealed" when its reveal is over; tools/web_smoke.py
+## key-plays to the card, waits for the reveal and presses Enter to start over.
+func _test_smoke_trace_ending() -> void:
+	var py := FileAccess.get_file_as_string("res://tools/web_smoke.py")
+	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	check(desk_src.contains('SmokeTrace.say("ending %s dead %d reveal %.1f" % [String(e.get("id", "")), _reveal_marks.size(), _reveal_total()])'), "smoke trace: the ending card prints 'ending <id> dead <n> reveal <s>'")
+	check(desk_src.contains('tw.tween_callback(SmokeTrace.say.bind("ending revealed"))'), "smoke trace: the reveal tween prints 'ending revealed' last")
+	var reveal_fn := desk_src.get_slice("func _add_reveal(", 1).get_slice("\nfunc ", 0)
+	check(reveal_fn.strip_edges().ends_with('tw.tween_callback(SmokeTrace.say.bind("ending revealed"))'), "smoke trace: 'ending revealed' is the reveal's last step")
+	check(py.contains("ending (\\w+) dead (\\d+) reveal ([\\d.]+)") and py.contains("ending revealed"), "smoke trace: web_smoke.py parses both ending lines")
+	check(py.contains("_ending_check(page, logs, problems, out_dir)") and py.contains('again.group(1) != "1"'), "smoke trace: web_smoke.py plays to the ending and checks Start over")
+	var ending_ids: Array[String] = []
+	for e in content["endings"]["endings"]:
+		ending_ids.append(String(e["id"]))
+		check(RegEx.create_from_string("^\\w+$").search(String(e["id"])) != null, "smoke trace: ending id '%s' matches web_smoke.py's (\\w+)" % e["id"])
+	check(ending_ids.size() >= 4, "smoke trace: every ending id checked")
 
 
 # ---------- first-tester friction fixes, slice 1 (Playtest by 6 Dec) ----------

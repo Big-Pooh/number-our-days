@@ -2,7 +2,9 @@
 """Smoke-check a (debug) web export in headless Chromium: boots, title, Enter opens shift 1, A stamps,
 then key-plays (A / 1 / Enter) to the first shift whose prices beat (calibration "years") and hovers,
 then clicks, a file's price: the heartbeat must start and finish with no console errors. The first
-stamp sound must also play out with every frame pushed ("stamp done pushed N of N").
+stamp sound must also play out with every frame pushed ("stamp done pushed N of N"). Then it key-plays
+on to the ending card (Playtest #2 build check): the sky alone, the roll-call reveal to its end
+("ending revealed"), and Enter starts a new run at shift 1.
 The canvas has no DOM, so the game's debug web build prints "[smoke] ..." lines (scripts/ui/smoke_trace.gd)
 and this script reads them from the console.
 
@@ -29,6 +31,10 @@ RE_PRICE = re.compile(r"\[smoke\] price bpm (\d+) beats (\d+) via (hover|click)"
 RE_CLICK = re.compile(r"\[smoke\] price bpm (\d+) beats (\d+) via click")
 RE_DONE = re.compile(r"\[smoke\] heartbeat done pushed (\d+) of (\d+) frames")
 RE_STAMP = re.compile(r"\[smoke\] stamp done pushed (\d+) of (\d+) frames")
+RE_ENDING = re.compile(r"\[smoke\] ending (\w+) dead (\d+) reveal ([\d.]+)")
+RE_REVEALED = re.compile(r"\[smoke\] ending revealed")
+MAX_END_KEYS = 300  # shifts 5-7 after the heartbeat check: ~25 files x 3 keys + cards; room to spare
+END_KEY_MS = 250  # slower than the first leg: an Enter while the ending's sky is alone starts over
 MAX_KEYS = 200  # shift 5 is reached after ~100 keys (26 files x 3 keys + cards); room to spare
 BAD = ("SCRIPT ERROR", "ERROR:", "Parse Error", "USER ERROR", "Uncaught", "RuntimeError")
 
@@ -92,10 +98,11 @@ def main() -> int:
                 "() => (typeof AudioContext !== 'undefined') ? 'AudioContext available' : 'no AudioContext'")
             heart = _heartbeat_check(page, logs, problems, out_dir)
             stamp = _stamp_check(logs[stamp_at:], problems)
+            ending = _ending_check(page, logs, problems, out_dir) if heart.startswith("heartbeat: shift") else "ending: not checked"
             browser.close()
     finally:
         server.shutdown()
-    return _report(logs, problems, ctx + "; " + heart + "; " + stamp, out_dir)
+    return _report(logs, problems, ctx + "; " + heart + "; " + stamp + "; " + ending, out_dir)
 
 
 def _stamp_check(logs: list, problems: list) -> str:
@@ -214,6 +221,42 @@ def _heartbeat_check(page, logs: list, problems: list, out_dir: str) -> str:
     return note
 
 
+def _ending_check(page, logs: list, problems: list, out_dir: str) -> str:
+    """Key-play (A / 1 / Enter) from the heartbeat shift to the ending card, checking the log before every
+    key so no Enter lands on the card while its sky is alone (that Enter would start over). Then: a
+    screenshot of the sky alone, the reveal must reach "ending revealed" in time, the full card must look
+    different from the sky alone, and Enter must start a new run (a "shift 1" intro line)."""
+    start = len(logs)
+    keys = 0
+    while not _smoke_lines(logs, RE_ENDING, start):
+        if keys >= MAX_END_KEYS:
+            problems.append("key-play: no ending card after %d more keys (last: %s)"
+                            % (keys, [m.group(0) for m in _smoke_lines(logs, RE_SHIFT)][-1:]))
+            return "ending: not reached"
+        page.keyboard.press(("a", "1", "Enter")[keys % 3])
+        keys += 1
+        page.wait_for_timeout(END_KEY_MS)
+    m = _smoke_lines(logs, RE_ENDING, start)[0]
+    ending_at = next(i for i, line in enumerate(logs) if m.group(0) in line)
+    ending_id, dead, reveal = m.group(1), int(m.group(2)), float(m.group(3))
+    page.wait_for_timeout(1500)  # the sky fades in (1 s) and holds alone (1.5 s)
+    sky = page.screenshot(path=os.path.join(out_dir, "web_smoke_ending_sky.png"))
+    if _wait_for(page, logs, RE_REVEALED, ending_at, reveal + 15) is None:
+        problems.append("ending %s: the reveal never finished (expected ~%.1f s)" % (ending_id, reveal))
+        return "ending: %s, reveal did not finish" % ending_id
+    page.wait_for_timeout(1500)  # let the last fade settle (and the roll-up, if any, start)
+    card = page.screenshot(path=os.path.join(out_dir, "web_smoke_ending.png"))
+    if card == sky:
+        problems.append("ending %s: the card looked the same before and after the reveal" % ending_id)
+    restart_at = len(logs)
+    page.keyboard.press("Enter")  # Start over
+    again = _wait_for(page, logs, RE_SHIFT, restart_at, 5)
+    if again is None or again.group(1) != "1":
+        problems.append("ending %s: Enter after the reveal did not start a new run at shift 1" % ending_id)
+        return "ending: %s, Start over failed" % ending_id
+    return "ending: %s after %d more keys, %d dead name(s), reveal %.1f s, Start over OK" % (ending_id, keys, dead, reveal)
+
+
 def _report(logs: list, problems: list, ctx: str, out_dir: str) -> int:
     for line in logs:
         if any(b in line for b in BAD):
@@ -225,7 +268,7 @@ def _report(logs: list, problems: list, ctx: str, out_dir: str) -> int:
         print("FAILED: web smoke check")
         return 1
     print("WEB SMOKE OK: boots, title shows, Enter opens shift 1, first file stamped, heartbeat price"
-          " hovered and clicked, a stamp sound played out (screenshots in %s). The heartbeat itself still needs human ears." % out_dir)
+          " hovered and clicked, a stamp sound played out, played on to the ending card and its reveal (screenshots in %s). The heartbeat itself still needs human ears." % out_dir)
     return 0
 
 
