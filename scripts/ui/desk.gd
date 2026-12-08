@@ -31,7 +31,16 @@ const CITATION_H := 136.0  ## space always reserved under the stamps for the sli
 ## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
 const SLAM_TIME := 0.12
 const SLAM_SCALE := 1.8  ## the stamp mark's size as it starts to land (shrunk for words that would overflow the file)
-const GHOST_HOLD := 0.08
+const GHOST_HOLD := 0.08  ## the mark springs back from its squash over this hold
+## Stamp squash: the mark lands flattened (wider, shorter), then springs back to its shape during GHOST_HOLD.
+## The width never exceeds the file (same clamp as the slam).
+const SQUASH := Vector2(1.15, 0.85)
+## Screen shake when a stamp lands: the file area (card + ghost, under the mark) steps through these FIXED
+## offsets, SHAKE_STEP seconds each, ending at rest. Fixed, not random (no random calls outside the sim's seeded rng).
+## Only the file area moves; the stamp buttons, rules and Glass never do (their click areas stay put).
+const SHAKE_OFFSETS: Array[Vector2] = [Vector2(7, -4), Vector2(-6, 3), Vector2(4, 2), Vector2(-2, -1), Vector2.ZERO]
+const SHAKE_STEP := 0.035
+const SHAKE_DEAD := 1.6  ## a stamp that spends a citizen's last years lands harder
 const GHOST_TIME := 0.3
 const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves
 const SLIDE_TIME := 0.25
@@ -102,6 +111,9 @@ var _card_tween: Tween
 var _ghost_tween: Tween
 var _tick_tween: Tween  ## the years count-down on the departing file
 var _slam_from := SLAM_SCALE  ## test hook: the scale the last stamp mark slammed down from
+var _squash_to := SQUASH  ## test hook: the squashed scale the last stamp mark landed at
+var _shake: Control  ## holds the file card and ghost; only this moves in the screen shake (test hook)
+var _shake_tween: Tween  ## test hook
 var _approve: Button
 var _deny: Button
 var _rules_text: RichTextLabel
@@ -376,6 +388,10 @@ func _build_file_slot() -> void:
 	_file_slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_file_slot.clip_contents = true
 	_file_box.add_child(_file_slot)
+	_shake = Control.new()
+	_shake.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_shake.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_file_slot.add_child(_shake)
 	_file_text = _rich(20)
 	_file_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# From calibration "years" the price is a link: hovering or clicking it plays a heartbeat.
@@ -394,7 +410,7 @@ func _build_file_slot() -> void:
 	_file_portrait = _portrait(PORTRAIT_SIZE)
 	_file_card = _panel(_card_row(_file_text, _file_portrait))
 	_file_card.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_file_slot.add_child(_file_card)
+	_shake.add_child(_file_card)
 	_ghost_text = _rich(20)
 	_ghost_text.scroll_active = false
 	_ghost_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -416,7 +432,7 @@ func _build_file_slot() -> void:
 	_file_mark.add_theme_color_override("font_color", C_DEAD)
 	_file_mark.visible = false
 	_file_ghost.visible = false
-	_file_slot.add_child(_file_ghost)
+	_shake.add_child(_file_ghost)
 
 
 func _mark_label(holder: Control) -> Label:
@@ -468,18 +484,40 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 	_slam_from = clampf(_file_slot.size.x / maxf(_stamp_mark.size.x, 1.0), 1.0, SLAM_SCALE)
 	if verdict == "concluded":  # pre-stamped: the mark is already down, the file only leaves
 		_slam_from = 1.0
+	# It lands squashed (wider and flatter, never wider than the file), then springs back during the hold.
+	_squash_to = Vector2(clampf(_file_slot.size.x / maxf(_stamp_mark.size.x, 1.0), 1.0, SQUASH.x), SQUASH.y)
+	if verdict == "concluded":
+		_squash_to = Vector2.ONE
 	_stamp_mark.scale = Vector2(_slam_from, _slam_from)
 	_stamp_mark.modulate.a = 1.0 if verdict == "concluded" else 0.0  # a pre-inked mark never blinks
 	_ghost_tween = create_tween()
-	_ghost_tween.tween_property(_stamp_mark, "scale", Vector2.ONE, SLAM_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	_ghost_tween.tween_property(_stamp_mark, "scale", _squash_to, SLAM_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	_ghost_tween.parallel().tween_property(_stamp_mark, "modulate:a", 1.0, SLAM_TIME * 0.6)
-	_ghost_tween.tween_interval(GHOST_HOLD)
+	_ghost_tween.tween_property(_stamp_mark, "scale", Vector2.ONE, GHOST_HOLD).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	var away := Vector2(-_file_slot.size.x * 0.35, 30.0)
 	_ghost_tween.tween_property(_file_ghost, "position", away, GHOST_TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	_ghost_tween.parallel().tween_property(_file_ghost, "modulate:a", 0.0, GHOST_TIME)
 	_ghost_tween.tween_callback(func(): _file_ghost.visible = false)
 	if verdict != "concluded":
 		_bump(_approve if verdict == "approve" else _deny)
+		_shake_desk(SLAM_TIME, SHAKE_DEAD if dead else 1.0)
+
+
+## Screen shake as the mark lands: after `delay`, the file area steps through SHAKE_OFFSETS (x strength)
+## and ends at rest. A new stamp restarts it from rest; Start over (_show_intro) stops it.
+func _shake_desk(delay: float, strength: float) -> void:
+	_stop_shake()
+	_shake_tween = create_tween()
+	_shake_tween.tween_interval(delay)
+	for o: Vector2 in SHAKE_OFFSETS:
+		_shake_tween.tween_property(_shake, "position", o * strength, SHAKE_STEP)
+
+
+func _stop_shake() -> void:
+	if _shake_tween:
+		_shake_tween.kill()
+		_shake_tween = null
+	_shake.position = Vector2.ZERO
 
 
 ## On an approval the departing file's years line counts down from its years to what is left after the
@@ -818,6 +856,7 @@ func _show_intro() -> void:
 	_heartbeat.stop()
 	_stamp_sound.stop()
 	_stop_conclude()
+	_stop_shake()
 	var shift := sim.start_shift()
 	case_index = 0
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day

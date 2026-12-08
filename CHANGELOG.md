@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Stamps land with weight: the mark squashes onto the file and the file shakes for a moment, harder when the approval takes a citizen's last years. The stamp buttons never move.
 - Before the years are revealed, Vitality is a bar of 10 pips instead of a number, scaled to each citizen's own life. The pips this approval would take show hollow, and the bar turns red when the approval would push the citizen into danger.
 - What each stamp did is now easier to see: the line opens the bottom row, right under the file, larger and in full ink; the shift counter moved to the right.
 - The ending says Mira's fate once, under her own line in the roll call, instead of repeating it in the recap. Names that crossed your desk more than once now show their district ("Ana Vale of District 3"), and the roll call says how many years were "taken". New lines from the narrative writer for the overtime and quota payoffs and for a citizen dying at the years level.
