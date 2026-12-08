@@ -20,6 +20,10 @@ var day := 0
 var scores := {}
 var flags := {}
 var named_years := {}
+## A named citizen's filled Vitality pips as dealt today (PIPS until her first approval): her bar never
+## gains back a pip overnight when the ">= 1 pip per approval" rule took more than the rounding would.
+var named_pips := {}
+var _named_pips_left := {}  ## kept pips after today's approval; becomes named_pips at the next deal
 var cases: Array = []
 var shift: Dictionary = {}
 var peeked_this_shift := false
@@ -38,10 +42,13 @@ func _init(p_content: Dictionary = {}, p_seed: int = 1) -> void:
 	scores["clock"] = START_CLOCK
 	for n in content["citizens"]["named"]:
 		named_years[n["id"]] = float(n["years_left"])
+		named_pips[n["id"]] = PIPS
 
 
 func start_shift() -> Dictionary:
 	day += 1
+	named_pips.merge(_named_pips_left, true)
+	_named_pips_left.clear()
 	shift = Content.shift_for_day(content, day)
 	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)), bool(shift.get("deny_under_tips", false)))
 	peeked_this_shift = false
@@ -528,7 +535,10 @@ func _raw_pips(case: Dictionary, years: float) -> int:
 	var start := start_years(case)
 	if years <= 0.0 or start <= 0.0:
 		return 0
-	return clampi(ceili(float(PIPS) * years / start - 0.0001), 1, PIPS)
+	var n := clampi(ceili(float(PIPS) * years / start - 0.0001), 1, PIPS)
+	if bool(case.get("named", false)):  # never more than the bar she was left with (named_pips)
+		n = mini(n, int(named_pips.get(String(case.get("citizen", "")), PIPS)))
+	return n
 
 
 ## True when the pips show red: before the number comes back, exactly when approving this file would
@@ -609,6 +619,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 			delta["conscience"] = -1
 		if case.get("named", false):
 			named_years[case["citizen"]] = max(0.0, float(named_years[case["citizen"]]) - cost)
+			_named_pips_left[case["citizen"]] = vitality_pips(case, years_after(case, "approve"))
 	elif correct == "approve" and after < PROTECT_THRESHOLD_YEARS:
 		delta["conscience"] = 1
 	_apply(delta)

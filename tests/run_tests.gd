@@ -3741,9 +3741,48 @@ func _test_vitality_pips_sim() -> void:
 	# Mira (12.0 at the start): full bar on day 1, 10 pips scaled to her own start.
 	var m := ShiftSim.new(content, 3)
 	m.start_shift()
+	var found := 0
 	for c: Dictionary in m.cases:
 		if bool(c["named"]):
+			found += 1
 			check(is_equal_approx(m.start_years(c), 12.0) and m.vitality_pips(c, m.years_left(c)) == ShiftSim.PIPS, "pips: Mira starts at 12.0 years = a full bar of %d" % ShiftSim.PIPS)
+	check(found == 1, "pips: seed 3 day 1 deals Mira exactly once (%d)" % found)
+	# Fixed numbers pin the formula (not checked against itself): start 12 -> ceil(10 * y / 12).
+	var f := {"named": false, "years_left": 12.0, "request": {"years_cost": 0.5}}
+	var fixed_ok := m.vitality_pips(f, 12.0) == 10 and m.vitality_pips(f, 6.0) == 5 and m.vitality_pips(f, 0.5) == 1 and m.vitality_pips(f, 0.0) == 0
+	fixed_ok = fixed_ok and m.vitality_pips(f, 11.5) == 9  # 11.5 rounds up to 10, but an approval takes a pip
+	var g := {"named": false, "years_left": 40.0, "request": {"years_cost": 1.0}}
+	fixed_ok = fixed_ok and m.vitality_pips(g, 40.0) == 10 and m.vitality_pips(g, 39.0) == 9 and m.vitality_pips(g, 20.0) == 5 and m.vitality_pips(g, 3.9) == 1
+	check(fixed_ok, "pips: fixed values (12 -> 10/5/1/0 at 12/6/0.5/0 years, 11.5 -> 9; 40 -> 9 at 39, 5 at 20, 1 at 3.9)")
+	var lvl_ids: Array[String] = []
+	for lvl: Dictionary in content["calibration"]["levels"]:
+		lvl_ids.append(String(lvl["id"]))
+	check(lvl_ids.has(ShiftSim.NUMBER_FROM_LEVEL), "pips: NUMBER_FROM_LEVEL '%s' is a calibration level id, so the number comes back" % ShiftSim.NUMBER_FROM_LEVEL)
+	# Mira's bar never gains a pip overnight: day N+1 starts with the pips her day-N approval left.
+	var carry_ok := true
+	var carries := 0
+	var carry_detail := ""
+	for sd in range(1, 21):
+		var ms := ShiftSim.new(content, sd)
+		var left_pips := -1
+		for d in 4:
+			ms.start_shift()
+			for c: Dictionary in ms.cases:
+				if ms.is_concluded(c):
+					ms.conclude(c)
+					continue
+				if bool(c["named"]):
+					var now := ms.vitality_pips(c, ms.years_left(c))
+					if left_pips >= 0:
+						carries += 1
+						if now != left_pips:
+							carry_ok = false
+							carry_detail = "seed %d day %d: %d pips, %d left yesterday" % [sd, ms.day, now, left_pips]
+					left_pips = ms.years_line(c, ms.years_after(c, "approve")).count(ShiftSim.PIP_KEPT)
+				ms.decide(c, "approve")
+			ms.choose_directive("comply")
+			ms.end_shift()
+	check(carry_ok and carries >= 60, "pips: Mira's next file shows exactly the pips her last approval left (%d carries) %s" % [carries, carry_detail])
 
 
 ## Desk side of the pips: a red file wraps its pips in citation red, a plain one does not; the departing
