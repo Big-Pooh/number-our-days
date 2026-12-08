@@ -85,6 +85,7 @@ func _run() -> void:
 	_test_test_sh_error_grep()
 	_test_stamp_sound()
 	await _test_desk_stamp_sound()
+	await _test_desk_shake()
 	_test_shift_summary()
 	_test_words_pass()
 	await _test_desk_shift_summary()
@@ -2607,6 +2608,53 @@ func _test_desk_stamp_sound() -> void:
 		check(not snd.is_sounding(), "desk stamp sound: the intro card (and Start over) stops a ringing chime")
 	# The heartbeat is a separate voice: a stamp sound never blocks the next price's heartbeat.
 	check(desk._heartbeat != null and desk._heartbeat != snd, "desk stamp sound: its own voice, apart from the heartbeat")
+	desk.queue_free()
+	await process_frame
+
+
+## 2D art pass slice 1: the stamp mark lands squashed and the file area shakes, on FIXED offsets, without ever
+## moving or disabling the stamp buttons; Start over (_show_intro, the button's last step) stops it at rest.
+func _test_desk_shake() -> void:
+	var src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	check(not src.contains("randf") and not src.contains("randi"), "desk shake: no randf/randi in the desk (fixed offsets only)")
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 7)
+	desk._show_intro()
+	desk._begin_cases()
+	await _settle()
+	check(desk._file_card.get_parent() == desk._shake and desk._file_ghost.get_parent() == desk._shake and not desk._stamps_row.is_ancestor_of(desk._shake) and not desk._shake.is_ancestor_of(desk._stamps_row), "desk shake: only the file area (card + ghost) is in the shaking holder, not the stamps")
+	var offs: Array = desk.SHAKE_OFFSETS
+	check(offs.size() >= 2 and offs[offs.size() - 1] == Vector2.ZERO and desk.SHAKE_DEAD > 1.0, "desk shake: fixed offsets end at rest; a death lands harder")
+	# The pressed button's own squash (_bump) scales it about its centre (get_rect includes scale);
+	# its layout position and size, and the stamps row, must never move.
+	var row_rect: Rect2 = desk._stamps_row.get_global_rect()
+	var a_rect := Rect2(desk._approve.position, desk._approve.size)
+	var d_rect := Rect2(desk._deny.position, desk._deny.size)
+	desk._stamp("approve")
+	check(desk._shake.position == Vector2.ZERO and desk._shake_tween != null and desk._shake_tween.is_running(), "desk shake: a stamp starts the shake from rest")
+	check(desk._squash_to.y < 1.0 and desk._squash_to.x >= 1.0 and desk._stamp_mark.size.x * desk._squash_to.x <= desk._file_ghost.size.x + 0.5, "desk shake: the mark lands squashed (flatter, never wider than the file)")
+	var moved := false
+	var buttons_still := true
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 400:
+		await process_frame
+		moved = moved or desk._shake.position != Vector2.ZERO
+		buttons_still = buttons_still and desk._stamps_row.get_global_rect() == row_rect and Rect2(desk._approve.position, desk._approve.size) == a_rect and Rect2(desk._deny.position, desk._deny.size) == d_rect and not desk._approve.disabled and not desk._deny.disabled
+	check(moved, "desk shake: the file area moves while the stamp lands")
+	check(buttons_still, "desk shake: the stamp buttons never move and are never disabled during the shake")
+	await _settle()
+	check(desk._shake.position == Vector2.ZERO and desk._stamp_mark.scale == Vector2.ONE, "desk shake: the file area returns to rest and the mark to its shape")
+	# Stamp twice fast, then Start over mid-shake: the shake tween is stopped and the desk is at its origin.
+	desk._stamp("deny")
+	desk._stamp("approve")
+	await create_timer(desk.SLAM_TIME + desk.SHAKE_STEP * 1.5).timeout
+	desk._show_intro()
+	check((desk._shake_tween == null or not desk._shake_tween.is_valid()) and desk._shake.position == Vector2.ZERO, "desk shake: Start over stops the shake with the desk at its origin")
+	await process_frame
+	check(desk._shake.position == Vector2.ZERO, "desk shake: stays at rest after Start over")
 	desk.queue_free()
 	await process_frame
 
