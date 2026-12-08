@@ -74,6 +74,7 @@ func _run() -> void:
 	await _test_desk_glass_vignette()
 	await _test_desk_glass_denial()
 	await _test_desk_consequence()
+	await _test_consequence_under_file()
 	await _test_desk_status_bar()
 	_test_friction_slice4_text()
 	await _test_heartbeat_restart()
@@ -2143,6 +2144,33 @@ func _test_desk_consequence() -> void:
 	# A new shift clears it.
 	desk._show_intro()
 	check(desk._consequence.text == "", "a new shift clears the consequence line")
+	frame.queue_free()
+	await process_frame
+
+
+## Backlog "Vitality pips + bigger consequence line" (consequence half, 2026-12-08): the line sits under
+## the stamped file and above the stamps, larger than the old status-bar line, and showing it moves nothing.
+func _test_consequence_under_file() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._begin_cases()
+	await process_frame
+	check(desk.CONSEQUENCE_FONT > 15 and desk.CONSEQUENCE_FONT > desk._status.get_theme_font_size("font_size"), "the consequence line is larger than the old 15 px line and than the status text")
+	var stamps_y: float = desk._stamps_row.get_global_rect().position.y
+	var slot_h: float = desk._file_slot.get_global_rect().size.y
+	desk._stamp("deny")
+	await process_frame
+	var line_r: Rect2 = desk._consequence.get_global_rect()
+	var file_r: Rect2 = desk._file_box.get_global_rect()
+	check(desk._consequence.text != "", "a stamp shows its consequence line")
+	check(line_r.position.y >= file_r.end.y - 0.5 and absf(line_r.position.x - file_r.position.x) <= 0.5, "the consequence line starts right under the file column (x %.0f vs %.0f, y %.0f under %.0f)" % [line_r.position.x, file_r.position.x, line_r.position.y, file_r.end.y])
+	check(desk._consequence.get_theme_color("font_color") == desk.C_INK, "the consequence line is in full ink, not muted")
+	check(desk._status.get_global_rect().position.x > line_r.position.x, "the shift status sits after the consequence line")
+	check(is_equal_approx(desk._stamps_row.get_global_rect().position.y, stamps_y) and is_equal_approx(desk._file_slot.get_global_rect().size.y, slot_h), "showing the line moves neither the stamps nor the file")
 	frame.queue_free()
 	await process_frame
 
