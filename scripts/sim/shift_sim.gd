@@ -6,6 +6,11 @@ extends RefCounted
 const SCORE_KEYS := ["compliance", "conscience", "planet", "clock", "truth"]
 const START_CLOCK := 10
 const PROTECT_THRESHOLD_YEARS := 10.0
+const PIPS := 10  ## Vitality pips on a file before the years are a number (Playtest #2)
+const PIP_KEPT := "•"  ## built-in font glyphs only (the default font has no geometric shapes)
+const PIP_STAKE := "o"  ## a pip this approval would remove
+const PIP_GONE := "·"
+const NUMBER_FROM_LEVEL := "years"  ## calibration level from which a file's years are a number
 const LAST_DAY := 7
 
 var content: Dictionary
@@ -15,6 +20,10 @@ var day := 0
 var scores := {}
 var flags := {}
 var named_years := {}
+## A named citizen's filled Vitality pips as dealt today (PIPS until her first approval): her bar never
+## gains back a pip overnight when the ">= 1 pip per approval" rule took more than the rounding would.
+var named_pips := {}
+var _named_pips_left := {}  ## kept pips after today's approval; becomes named_pips at the next deal
 var cases: Array = []
 var shift: Dictionary = {}
 var peeked_this_shift := false
@@ -33,10 +42,13 @@ func _init(p_content: Dictionary = {}, p_seed: int = 1) -> void:
 	scores["clock"] = START_CLOCK
 	for n in content["citizens"]["named"]:
 		named_years[n["id"]] = float(n["years_left"])
+		named_pips[n["id"]] = PIPS
 
 
 func start_shift() -> Dictionary:
 	day += 1
+	named_pips.merge(_named_pips_left, true)
+	_named_pips_left.clear()
 	shift = Content.shift_for_day(content, day)
 	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)), bool(shift.get("deny_under_tips", false)))
 	peeked_this_shift = false
@@ -182,28 +194,37 @@ func named_wear(citizen_id: String) -> float:
 	return sqrt(clampf(1.0 - float(named_years.get(citizen_id, start)) / start, 0.0, 1.0))
 
 
-## What the Glass shows after approving a named citizen, by wear (data/citizens.json glass_after_approval).
+## What the Glass shows after approving a named citizen, by wear (data/citizens.json glass_after_approval;
+## glass_death once her years are all spent).
 func named_glass_line(citizen_id: String) -> String:
 	for n: Dictionary in content["citizens"]["named"]:
 		if n["id"] == citizen_id:
-			var lines: Array = n.get("glass_after_approval", [])
-			if lines.is_empty():
-				return ""
-			return String(lines[_wear_band(citizen_id, lines.size())]).replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
+			var text := _named_banded(n, "glass_after_approval", "glass_death")
+			return text.replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
 	return ""
 
 
-## Index 0..count-1 of a line banded by how worn a named citizen looks (named_wear), for data line lists.
-## The LAST line is kept for when her years are all spent (named_gone: her death line, Playtest #2 death
-## slice 2); while she lives the bands spread over the others, so a living Mira never gets it. Banded on
-## wear^1.5 (the share of years spent ^0.75): with 6 living lines her first small approval stays on line 0
-## and approving every authored request moves her one or more lines on each shift.
+## A named citizen's line from a wear-banded list (list_key) or, once her years are all spent (named_gone),
+## her explicit death line (death_key; Playtest #2 roll call 2c-ii: was the list's last line, so an appended
+## wear line could have become her death line). A living citizen never gets the death line. Gone with no
+## death key: the most worn list line. Empty list (and no death line to use): "".
+func _named_banded(n: Dictionary, list_key: String, death_key: String) -> String:
+	var lines: Array = n.get(list_key, [])
+	var id := String(n["id"])
+	if named_gone(id) and String(n.get(death_key, "")) != "":
+		return String(n[death_key])
+	if lines.is_empty():
+		return ""
+	return String(lines[_wear_band(id, lines.size())])
+
+
+## Index 0..count-1 of a living named citizen's line banded by how worn she looks (named_wear), for data
+## line lists. Banded on wear^1.5 (the share of years spent ^0.75): with 6 lines her first small approval
+## stays on line 0 and approving every authored request moves her one or more lines on each shift.
 func _wear_band(citizen_id: String, count: int) -> int:
 	if count <= 1:
 		return 0
-	if named_gone(citizen_id):
-		return count - 1
-	return clampi(int(pow(named_wear(citizen_id), 1.5) * (count - 1)), 0, count - 2)
+	return clampi(int(pow(named_wear(citizen_id), 1.5) * count), 0, count - 1)
 
 
 ## The end-of-shift card's lines (data/shifts.json summary), for the shift just played: files approved
@@ -276,9 +297,7 @@ func named_summary_line(citizen_id: String) -> String:
 			if verdict == "concluded":
 				text = String(n.get("summary_concluded", ""))
 			elif verdict == "approve":
-				var lines: Array = n.get("summary_approved", [])
-				if not lines.is_empty():
-					text = String(lines[_wear_band(citizen_id, lines.size())])
+				text = _named_banded(n, "summary_approved", "summary_death")
 			else:
 				text = String(n.get("summary_denied", ""))
 			return text.replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
@@ -461,12 +480,73 @@ func years_left(case: Dictionary) -> float:
 	return maxf(float(case.get("years_left", 0.0)), 0.0)
 
 
-## The years line on a file: the calibration's years_label (data/calibration.json, a neutral
-## word such as "Vitality" before level "years") and the number, e.g. "Vitality 12.0" / "Years left 9.0".
-## value < 0 = the file's own years_left; the desk passes in-between values while the number ticks down.
+## The years line on a file: the calibration's years_label (data/calibration.json, a neutral word
+## such as "Vitality" before level "years") and the years. From level NUMBER_FROM_LEVEL on they are a
+## number ("Years left 9.0"); before it they are PIPS pips with no number (vitality_pips), so the player
+## sees a share of a life, not a lifespan. value < 0 = the file as dealt: before the number, the pips this
+## approval would remove are hollow (PIP_STAKE). value >= 0 = that many years (the desk's countdown): kept
+## pips and gone pips only.
 func years_line(case: Dictionary, value := -1.0) -> String:
 	var v := years_left(case) if value < 0.0 else value
-	return "%s %.1f" % [years_label(), v]
+	if years_as_number():
+		return "%s %.1f" % [years_label(), v]
+	var kept := vitality_pips(case, v)
+	var stake := 0
+	if value < 0.0:
+		kept = vitality_pips(case, years_after(case, "approve"))
+		stake = vitality_pips(case, v) - kept
+	return "%s %s%s%s" % [years_label(), PIP_KEPT.repeat(kept), PIP_STAKE.repeat(stake), PIP_GONE.repeat(PIPS - kept - stake)]
+
+
+## True from calibration level NUMBER_FROM_LEVEL ("years") on: the file shows its years as a number.
+func years_as_number() -> bool:
+	var levels: Array = content["calibration"]["levels"]
+	var from_i := levels.size()
+	for i in levels.size():
+		if String(levels[i]["id"]) == NUMBER_FROM_LEVEL:
+			from_i = i
+		if String(levels[i]["id"]) == calibration_id():
+			return i >= from_i
+	return false
+
+
+## A citizen's own starting years: a named citizen's data years_left (Mira 12.0), else the file's own
+## years (an unnamed citizen is dealt once). The pips are scaled to this, so a pip is worth a different
+## number of years on every life.
+func start_years(case: Dictionary) -> float:
+	if bool(case.get("named", false)):
+		return _named_start_years(String(case.get("citizen", "")))
+	return years_left(case)
+
+
+## Filled pips (0..PIPS) for `years` on this citizen's life: ceil(PIPS * years / start_years); 0 only at
+## 0 years. Any drop below the file's own years removes at least one pip (agreed designer + balance,
+## 2026-12-08), except the last pip, which only empties at 0 years so an empty bar never shows a living
+## citizen. Pure.
+func vitality_pips(case: Dictionary, years: float) -> int:
+	var n := _raw_pips(case, years)
+	var before := _raw_pips(case, years_left(case))
+	if years < years_left(case) - 0.0001 and n >= before and before > 1:
+		n = before - 1
+	return n
+
+
+func _raw_pips(case: Dictionary, years: float) -> int:
+	var start := start_years(case)
+	if years <= 0.0 or start <= 0.0:
+		return 0
+	var n := clampi(ceili(float(PIPS) * years / start - 0.0001), 1, PIPS)
+	if bool(case.get("named", false)):  # never more than the bar she was left with (named_pips)
+		n = mini(n, int(named_pips.get(String(case.get("citizen", "")), PIPS)))
+	return n
+
+
+## True when the pips show red: before the number comes back, exactly when approving this file would
+## leave it under PROTECT_THRESHOLD_YEARS (the same test as decide()'s conscience check). Pure.
+func pips_red(case: Dictionary) -> bool:
+	if years_as_number():
+		return false
+	return float(case.get("years_left", 0.0)) - float(case.get("request", {}).get("years_cost", 0.0)) < PROTECT_THRESHOLD_YEARS
 
 
 ## The word before a file's years (data/calibration.json levels[].years_label for today's level).
@@ -539,12 +619,14 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 			delta["conscience"] = -1
 		if case.get("named", false):
 			named_years[case["citizen"]] = max(0.0, float(named_years[case["citizen"]]) - cost)
+			_named_pips_left[case["citizen"]] = vitality_pips(case, years_after(case, "approve"))
 	elif correct == "approve" and after < PROTECT_THRESHOLD_YEARS:
 		delta["conscience"] = 1
 	_apply(delta)
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
 		"request": String(req.get("id", "")), "named": bool(case.get("named", false)), "citizen": String(case.get("citizen", "")),
+		"district": int(case.get("district", 0)),
 		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed,
 		"years_before": years_left(case), "years_after": years_after(case, verdict),
 	}
@@ -623,7 +705,9 @@ func ending() -> Dictionary:
 
 ## The "your choices" recap under the ending (data/endings.json recap): one line for files approved and
 ## denied, one for directives defied (any option that costs compliance: every "refuse", and opening the
-## vents), one per named citizen about her fate. Empty when the recap block is missing.
+## vents). Empty when the recap block is missing. A named citizen's fate (named_fate_line) is NOT here:
+## the roll call carries it under her own line (roll_call()["fates"]), so the ending says it once
+## (Playtest #2 roll call 2c-ii; first-time player 12-07: "recap repeats Mira's line").
 func recap() -> Array[String]:
 	var out: Array[String] = []
 	var rc: Dictionary = content["endings"].get("recap", {})
@@ -642,10 +726,6 @@ func recap() -> Array[String]:
 		if bool(dl.get("defied", false)):
 			refused += 1
 	out.append(String(rc.get("directives", "")).replace("{refused}", str(refused)).replace("{total}", str(directive_log.size())))
-	for n: Dictionary in content["citizens"]["named"]:
-		var line := named_fate_line(String(n["id"]))
-		if line != "":
-			out.append(line)
 	return out
 
 
@@ -694,26 +774,53 @@ func named_fate_line(citizen_id: String) -> String:
 
 
 ## The roll call on the ending card (data/endings.json roll_call), always in the TRUTH labels (the last
-## calibration level: "Years of Life", "Dead"), whatever the day: {"title", "lines", "payoffs", "named"}.
-## lines: one per approved unnamed file, in the order stamped; named: one per named citizen (data order;
-## Mira is the only one), shown last, with every year she spent at the desk, approved or not.
+## calibration level: "Years of Life", "Dead"), whatever the day: {"title", "lines", "dead", "payoffs",
+## "named", "named_dead", "fates"}. lines: one per approved unnamed file, in the order stamped (a name that
+## appears on more than one line reads roll_call.same_name, "{name} of District {district}", on each of
+## them; a name used once stays bare); named: one per named citizen (data order; Mira is the only one),
+## shown last, with every year she spent at the desk, approved or not; fates: her named_fate_line for
+## each (parallel to named; "" when none), shown under her line instead of in the recap.
 ## {} when the roll_call block is missing. Pure; reads only history and named_years.
 func roll_call() -> Dictionary:
 	var rc: Dictionary = content["endings"].get("roll_call", {})
 	if rc.is_empty():
 		return {}
 	var lines: Array[String] = []
+	var dead: Array[bool] = []  # parallel to lines: that name's years were spent to 0.0 (the "dead" format)
+	var uses := {}
+	for h: Dictionary in history:
+		if h["verdict"] == "approve" and not bool(h.get("named", false)):
+			uses[String(h.get("name", ""))] = int(uses.get(String(h.get("name", "")), 0)) + 1
+	var same := String(rc.get("same_name", ""))
+	var seen := {}  # "name|district" -> lines so far: a second one in the SAME district gets " (2)" (QA 12-08)
 	for h: Dictionary in history:
 		if h["verdict"] == "approve" and not bool(h.get("named", false)):
 			var before := float(h.get("years_before", 0.0))
 			var after := float(h.get("years_after", 0.0))
-			lines.append(_roll_line(rc, String(h.get("name", "")), before - after, after))
+			var who := String(h.get("name", ""))
+			if int(uses[who]) > 1 and same != "":
+				var key := "%s|%d" % [who, int(h.get("district", 0))]
+				seen[key] = int(seen.get(key, 0)) + 1
+				who = same.replace("{name}", who).replace("{district}", str(int(h.get("district", 0))))
+				if int(seen[key]) > 1:
+					who += " (%d)" % int(seen[key])
+			lines.append(_roll_line(rc, who, before - after, after))
+			dead.append(_roll_dead(after))
 	var named: Array[String] = []
+	var named_dead: Array[bool] = []
+	var fates: Array[String] = []
 	for n: Dictionary in content["citizens"]["named"]:
 		var id := String(n["id"])
 		var left := maxf(float(named_years.get(id, 0.0)), 0.0)
 		named.append(_roll_line(rc, String(n["name"]), _named_start_years(id) - left, left))
-	return {"title": String(rc.get("title", "")), "lines": lines, "payoffs": payoff_lines(), "named": named}
+		named_dead.append(_roll_dead(left))
+		fates.append(named_fate_line(id))
+	return {"title": String(rc.get("title", "")), "lines": lines, "dead": dead, "payoffs": payoff_lines(), "named": named, "named_dead": named_dead, "fates": fates}
+
+
+## A roll-call line is "dead" when its years print as 0.0 (one rule for the text and the reveal).
+static func _roll_dead(left: float) -> bool:
+	return left < 0.05
 
 
 ## The directive payoffs (data/endings.json roll_call.payoffs): one line per answered directive that has
@@ -730,7 +837,7 @@ func payoff_lines() -> Array[String]:
 
 func _roll_line(rc: Dictionary, who: String, spent: float, left: float) -> String:
 	var truth: Dictionary = content["calibration"]["levels"][-1]["labels"]
-	var fmt := String(rc.get("dead" if left < 0.05 else "living", ""))  # dead when it prints as 0.0
+	var fmt := String(rc.get("dead" if _roll_dead(left) else "living", ""))  # dead when it prints as 0.0
 	return fmt.replace("{name}", who).replace("{spent}", "%.1f" % maxf(spent, 0.0)).replace("{left}", "%.1f" % left) \
 		.replace("{currency}", String(truth.get("currency", ""))).replace("{dead}", String(truth.get("retired", "")))
 

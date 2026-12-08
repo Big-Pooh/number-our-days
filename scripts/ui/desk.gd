@@ -25,13 +25,22 @@ const PORTRAIT_SIZE := Vector2(110, 132)
 const GLASS_PORTRAIT_SIZE := Vector2(120, 144)
 ## Height kept at the bottom of the Glass for the denied line (two lines of 15 px text plus padding).
 const GLASS_DENIED_H := 56.0
-const CONSEQUENCE_FONT := 15
+const CONSEQUENCE_FONT := 18  ## the consequence line; the largest size the 1280x720 one-line fit allows
 const CITATION_H := 136.0  ## space always reserved under the stamps for the slip, so they never jump
 
 ## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
 const SLAM_TIME := 0.12
 const SLAM_SCALE := 1.8  ## the stamp mark's size as it starts to land (shrunk for words that would overflow the file)
-const GHOST_HOLD := 0.08
+const GHOST_HOLD := 0.08  ## the mark springs back from its squash over this hold
+## Stamp squash: the mark lands flattened (wider, shorter), then springs back to its shape during GHOST_HOLD.
+## The width never exceeds the file (same clamp as the slam).
+const SQUASH := Vector2(1.15, 0.85)
+## Screen shake when a stamp lands: the file area (card + ghost, under the mark) steps through these FIXED
+## offsets, SHAKE_STEP seconds each, ending at rest. Fixed, not random (no random calls outside the sim's seeded rng).
+## Only the file area moves; the stamp buttons, rules and Glass never do (their click areas stay put).
+const SHAKE_OFFSETS: Array[Vector2] = [Vector2(7, -4), Vector2(-6, 3), Vector2(4, 2), Vector2(-2, -1), Vector2.ZERO]
+const SHAKE_STEP := 0.035
+const SHAKE_DEAD := 1.6  ## a stamp that spends a citizen's last years lands harder
 const GHOST_TIME := 0.3
 const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves
 const SLIDE_TIME := 0.25
@@ -57,6 +66,19 @@ const SKY_HOLD := 1.5  ## holds alone this long,
 const SKY_SETTLE := 1.0  ## then settles to its faint tint while the words fade in over this long
 const SKY_REVEAL := SKY_FADE_IN + SKY_HOLD + SKY_SETTLE
 const ROLL_SCROLL_PER_PX := 0.04  ## seconds per pixel of overflow (~1 s per row)
+## The ending in sequence (slice 2c-i), on the sky's tween after it settles: the DEAD names one at a time with
+## one soft beat each, then the living ("And {n} others"), the payoffs, Mira (flatline if she is dead), silence,
+## then the ending title. Enter skips it once the sky has settled; the whole reveal stays <= REVEAL_MAX.
+const REVEAL_DEAD_STEP := 0.8  ## seconds per dead name,
+const REVEAL_DEAD_BUDGET := 12.0  ## shared out when there are many dead names
+const REVEAL_OTHERS_HOLD := 1.0
+const REVEAL_FADE := 0.8
+const REVEAL_SILENCE := 2.0  ## after Mira, before the ending title
+const REVEAL_MAX := 30.0
+const REVEAL_BPM := 72.0  ## the soft beat under each dead name (one lub-dub, ~0.8 s)
+const START_OVER_TEXT := "Start over  (Enter)"
+const SKIP_TEXT := "Skip  (Enter)"
+const C_ROLL_DEAD := C_INK  ## dead names stand out from the muted living ones
 
 ## Keyboard shortcuts. Each key presses the matching on-screen button, so a key can never do
 ## anything the mouse could not do at that moment (disabled/hidden buttons ignore their key).
@@ -89,6 +111,9 @@ var _card_tween: Tween
 var _ghost_tween: Tween
 var _tick_tween: Tween  ## the years count-down on the departing file
 var _slam_from := SLAM_SCALE  ## test hook: the scale the last stamp mark slammed down from
+var _squash_to := SQUASH  ## test hook: the squashed scale the last stamp mark landed at
+var _shake: Control  ## holds the file card and ghost; only this moves in the screen shake (test hook)
+var _shake_tween: Tween  ## test hook
 var _approve: Button
 var _deny: Button
 var _rules_text: RichTextLabel
@@ -111,7 +136,11 @@ var _roll_payoff: RichTextLabel  ## ending card only: one line per answered dire
 var _roll_named: RichTextLabel  ## ending card only: the named citizen(s), last, never scrolled away (test hook)
 var _roll_tween: Tween  ## scrolls a long roll call up once (test hook)
 var _ending_sky: EndingSky  ## ending card only: the final sky behind the roll call, as the Planet score left it (test hook)
-var _sky_tween: Tween  ## fades the final sky in (test hook)
+var _sky_tween: Tween  ## THE ending tween: the final sky, then the roll-call reveal (test hook)
+var _reveal_marks: Array[int] = []  ## _roll_text.visible_characters after each dead name (test hook)
+var _reveal_named_dead := false  ## Mira's line is a death: the reveal flatlines on it
+var _reveal_living := 0  ## the "others" count shown after the dead
+var _ending_button: Button  ## the ending card's only button: "Skip" during the names reveal, else "Start over"
 var _overlay_buttons: BoxContainer
 var _recal_box: VBoxContainer
 var _recal_tween: Tween
@@ -214,20 +243,23 @@ func _build_ui() -> void:
 	_glass_btn = _button("Look into the City View", _peek)
 	right.add_child(_glass_btn)
 
-	# The status bar row: the shift and files left on the left; on the right, what the last stamp did
-	# (ShiftSim.consequence_line), one line, so every stamp shows its consequence without costing height.
+	# The bottom row: first, right under the file column, what the last stamp did (ShiftSim.consequence_line)
+	# in full ink, one line, so every stamp shows its consequence without costing height; the shift and
+	# files left sit at the right end. (12-08: a line inside the file column had neither the width for
+	# the longest lines nor the height at 1280x720; see docs/BACKLOG.md.)
 	var status_row := HBoxContainer.new()
 	status_row.add_theme_constant_override("separation", GAP * 2)
 	col.add_child(status_row)
-	_status = _label("", 16)
-	status_row.add_child(_status)
 	_consequence = _label("", CONSEQUENCE_FONT)
 	_consequence.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_consequence.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_consequence.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_consequence.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS  # a guard; tests keep every line inside
 	_consequence.clip_text = true
-	_consequence.add_theme_color_override("font_color", C_RECAP)
+	_consequence.add_theme_color_override("font_color", C_INK)
 	status_row.add_child(_consequence)
+	_status = _label("", 16)
+	_status.add_theme_color_override("font_color", C_RECAP)
+	status_row.add_child(_status)
 
 	_build_concluded_slot()
 
@@ -356,6 +388,10 @@ func _build_file_slot() -> void:
 	_file_slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_file_slot.clip_contents = true
 	_file_box.add_child(_file_slot)
+	_shake = Control.new()
+	_shake.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_shake.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_file_slot.add_child(_shake)
 	_file_text = _rich(20)
 	_file_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# From calibration "years" the price is a link: hovering or clicking it plays a heartbeat.
@@ -374,7 +410,7 @@ func _build_file_slot() -> void:
 	_file_portrait = _portrait(PORTRAIT_SIZE)
 	_file_card = _panel(_card_row(_file_text, _file_portrait))
 	_file_card.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_file_slot.add_child(_file_card)
+	_shake.add_child(_file_card)
 	_ghost_text = _rich(20)
 	_ghost_text.scroll_active = false
 	_ghost_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -396,7 +432,7 @@ func _build_file_slot() -> void:
 	_file_mark.add_theme_color_override("font_color", C_DEAD)
 	_file_mark.visible = false
 	_file_ghost.visible = false
-	_file_slot.add_child(_file_ghost)
+	_shake.add_child(_file_ghost)
 
 
 func _mark_label(holder: Control) -> Label:
@@ -448,18 +484,40 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 	_slam_from = clampf(_file_slot.size.x / maxf(_stamp_mark.size.x, 1.0), 1.0, SLAM_SCALE)
 	if verdict == "concluded":  # pre-stamped: the mark is already down, the file only leaves
 		_slam_from = 1.0
+	# It lands squashed (wider and flatter, never wider than the file), then springs back during the hold.
+	_squash_to = Vector2(clampf(_file_slot.size.x / maxf(_stamp_mark.size.x, 1.0), 1.0, SQUASH.x), SQUASH.y)
+	if verdict == "concluded":
+		_squash_to = Vector2.ONE
 	_stamp_mark.scale = Vector2(_slam_from, _slam_from)
 	_stamp_mark.modulate.a = 1.0 if verdict == "concluded" else 0.0  # a pre-inked mark never blinks
 	_ghost_tween = create_tween()
-	_ghost_tween.tween_property(_stamp_mark, "scale", Vector2.ONE, SLAM_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	_ghost_tween.tween_property(_stamp_mark, "scale", _squash_to, SLAM_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	_ghost_tween.parallel().tween_property(_stamp_mark, "modulate:a", 1.0, SLAM_TIME * 0.6)
-	_ghost_tween.tween_interval(GHOST_HOLD)
+	_ghost_tween.tween_property(_stamp_mark, "scale", Vector2.ONE, GHOST_HOLD).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	var away := Vector2(-_file_slot.size.x * 0.35, 30.0)
 	_ghost_tween.tween_property(_file_ghost, "position", away, GHOST_TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	_ghost_tween.parallel().tween_property(_file_ghost, "modulate:a", 0.0, GHOST_TIME)
 	_ghost_tween.tween_callback(func(): _file_ghost.visible = false)
 	if verdict != "concluded":
 		_bump(_approve if verdict == "approve" else _deny)
+		_shake_desk(SLAM_TIME, SHAKE_DEAD if dead else 1.0)
+
+
+## Screen shake as the mark lands: after `delay`, the file area steps through SHAKE_OFFSETS (x strength)
+## and ends at rest. A new stamp restarts it from rest; Start over (_show_intro) stops it.
+func _shake_desk(delay: float, strength: float) -> void:
+	_stop_shake()
+	_shake_tween = create_tween()
+	_shake_tween.tween_interval(delay)
+	for o: Vector2 in SHAKE_OFFSETS:
+		_shake_tween.tween_property(_shake, "position", o * strength, SHAKE_STEP)
+
+
+func _stop_shake() -> void:
+	if _shake_tween:
+		_shake_tween.kill()
+		_shake_tween = null
+	_shake.position = Vector2.ZERO
 
 
 ## On an approval the departing file's years line counts down from its years to what is left after the
@@ -469,17 +527,28 @@ func _tick_years(c: Dictionary, verdict: String, old_text: String) -> void:
 		_tick_tween.kill()
 	var from := sim.years_left(c)
 	var to := sim.years_after(c, verdict)
-	var seg := YEARS_SEP + _bb_escape(sim.years_line(c))
+	var seg := YEARS_SEP + _years_bb(c)
 	var at := old_text.find(seg)
 	if is_equal_approx(from, to) or at < 0:
 		return
-	# Built once: the label stays the one the file was stamped under (even if the run restarts mid-tick),
-	# and each frame only formats the number.
-	var head := old_text.substr(0, at) + YEARS_SEP + _bb_escape(sim.years_label()) + " "
-	var tail := old_text.substr(at + seg.length())
+	# Built once on the sim the file was stamped under (even if the run restarts mid-tick), so the label
+	# and the number-or-pips form stay that shift's; each frame only re-formats the years (pips keep red).
+	var s := sim
+	var line := _bb_escape(s.years_line(c))
+	var head := old_text.substr(0, at) + seg.substr(0, seg.find(line))
+	var tail := old_text.substr(at + seg.find(line) + line.length())
 	_tick_tween = create_tween()
 	_tick_tween.tween_method(func(v: float) -> void:
-		_ghost_text.text = head + ("%.1f" % v) + tail, from, to, TICK_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_ghost_text.text = head + _bb_escape(s.years_line(c, v)) + tail, from, to, TICK_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+## The file's years line as BBCode: escaped, and in citation red while sim.pips_red (before level "years",
+## approving would leave the citizen under the protect threshold).
+func _years_bb(c: Dictionary) -> String:
+	var line := _bb_escape(sim.years_line(c))
+	if sim.pips_red(c):
+		return "[color=#%s]%s[/color]" % [C_CITATION.to_html(false), line]
+	return line
 
 
 ## The next file slides in from the right (under the ghost, if one is leaving).
@@ -769,9 +838,13 @@ func _set_overlay_full(on: bool) -> void:
 		if _roll_tween:
 			_roll_tween.kill()
 		if _sky_tween:
+			if _sky_tween.is_valid() and _sky_tween.is_running():
+				_heartbeat.stop()  # a reveal beat or Mira's flatline never outlives the ending card
 			_sky_tween.kill()
 		for t: Control in _ending_words():
 			t.modulate.a = 1.0
+			t.self_modulate.a = 1.0
+		_roll_text.visible_characters = -1
 		_roll_text.text = ""
 		_roll_payoff.text = ""
 		_roll_named.text = ""
@@ -783,6 +856,7 @@ func _show_intro() -> void:
 	_heartbeat.stop()
 	_stamp_sound.stop()
 	_stop_conclude()
+	_stop_shake()
 	var shift := sim.start_shift()
 	case_index = 0
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
@@ -839,7 +913,7 @@ func _show_case() -> void:
 	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
 	var note := sim.request_note(c)
 	# A file with the citizen's own words drops the spacer line above the request, so the note costs no height.
-	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _bb_escape(sim.years_line(c)), "" if note != "" else "\n"]
+	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _years_bb(c), "" if note != "" else "\n"]
 	txt += "Requests: [b]%s[/b]\nPrice: %s" % [_bb_escape(String(req["label"])), price]
 	if note != "":
 		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)
@@ -945,7 +1019,7 @@ func _stamp(verdict: String) -> void:
 	_show_case()
 
 
-## Fades in the last stamp's consequence line ("" clears it), in muted ink: a report, not an order.
+## Fades in the last stamp's consequence line ("" clears it) under the file column: a report, not an order.
 func _show_consequence(line: String) -> void:
 	if _consequence_tween:
 		_consequence_tween.kill()
@@ -954,7 +1028,7 @@ func _show_consequence(line: String) -> void:
 	if line == "":
 		return
 	_consequence_tween = create_tween()
-	_consequence_tween.tween_property(_consequence, "modulate:a", 0.85, 0.3).set_delay(SLAM_TIME)
+	_consequence_tween.tween_property(_consequence, "modulate:a", 1.0, 0.3).set_delay(SLAM_TIME)
 
 
 func _peek() -> void:
@@ -1059,7 +1133,6 @@ static func _bb_escape(t: String) -> String:
 
 func _show_ending() -> void:
 	_set_overlay_full(true)
-	_show_final_sky()
 	_show_roll_call(sim.roll_call())
 	var e := sim.ending()
 	var txt := "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(String(e["title"])), _bb_escape(String(e["text"]))]
@@ -1071,14 +1144,20 @@ func _show_ending() -> void:
 		txt += "\n[center][color=#%s][font_size=%d]%s%s[/font_size][/color][/center]" % [C_RECAP.to_html(false), RECAP_FONT, ("[b]%s[/b]\n" % _bb_escape(title)) if title != "" else "", _bb_escape("\n".join(lines))]
 	_overlay_text.text = txt
 	_clear_overlay_buttons()
-	_overlay_buttons.add_child(_button("Start over  (Enter)", func():
+	_ending_button = _button(START_OVER_TEXT, func():
+		if _reveal_skippable():  # during the names reveal the button reads "Skip" and shows the card at once
+			_finish_reveal()
+			return
 		if _tick_tween:
 			_tick_tween.kill()
 		_heartbeat.stop()
 		_ghost_portrait.set_dead(false)
 		_glass_portrait.set_dead(false)
 		sim = Game.new_run()
-		_show_intro()))
+		_show_intro())
+	_overlay_buttons.add_child(_ending_button)
+	_show_final_sky()  # last: its tween reveals what is built above
+	SmokeTrace.say("ending %s dead %d reveal %.1f" % [String(e.get("id", "")), _reveal_marks.size(), _reveal_total()])
 
 
 ## The ending card opens on its sky alone (sim.smog(), the Glass colour): the sky fades in at full strength
@@ -1098,6 +1177,92 @@ func _show_final_sky() -> void:
 	_sky_tween.tween_property(_ending_sky, "strength", 0.0, SKY_SETTLE)
 	for t: Control in _ending_words():
 		_sky_tween.parallel().tween_property(t, "modulate:a", 1.0, SKY_SETTLE)
+	_add_reveal(_sky_tween)
+
+
+## Slice 2c-i: the roll call in sequence on the ending tween, after the sky settles. The card's words are
+## faded in by then (modulate), but held back by self_modulate / visible_characters until their turn:
+## the roll call's title, each DEAD name with one soft beat, the living and "And {n} others", the payoffs,
+## Mira (flatline if she is dead), REVEAL_SILENCE, then the ending title and text.
+func _add_reveal(tw: Tween) -> void:
+	for t: Control in [_roll_payoff, _roll_named, _overlay_text]:
+		t.self_modulate.a = 0.0
+	var step := _reveal_dead_step()
+	tw.tween_callback(_set_skip_label.bind(true))
+	for i in _reveal_marks.size():
+		tw.tween_callback(_reveal_dead_name.bind(i))
+		tw.tween_interval(step)
+	tw.tween_callback(func() -> void: _roll_text.visible_characters = -1)
+	if _reveal_living > 0:
+		tw.tween_interval(REVEAL_OTHERS_HOLD)
+	if _has_payoffs():
+		tw.tween_property(_roll_payoff, "self_modulate:a", 1.0, REVEAL_FADE)
+	tw.tween_callback(_reveal_named)
+	tw.tween_property(_roll_named, "self_modulate:a", 1.0, REVEAL_FADE)
+	tw.tween_interval(REVEAL_SILENCE)
+	tw.tween_property(_overlay_text, "self_modulate:a", 1.0, REVEAL_FADE)
+	tw.tween_callback(_set_skip_label.bind(false))
+	tw.tween_callback(SmokeTrace.say.bind("ending revealed"))
+
+
+func _has_payoffs() -> bool:
+	return not _roll_payoff.text.is_empty()
+
+
+## The ending button says what a click (or Enter) does now: skip the reveal, or start over.
+func _set_skip_label(skip: bool) -> void:
+	if is_instance_valid(_ending_button):
+		_ending_button.text = SKIP_TEXT if skip else START_OVER_TEXT
+
+
+func _reveal_dead_step() -> float:
+	return minf(REVEAL_DEAD_STEP, REVEAL_DEAD_BUDGET / maxf(1.0, float(_reveal_marks.size())))
+
+
+## Seconds from the ending card opening to the ending title fully in (test hook; <= REVEAL_MAX).
+func _reveal_total() -> float:
+	var t := SKY_REVEAL + _reveal_marks.size() * _reveal_dead_step()
+	t += REVEAL_OTHERS_HOLD if _reveal_living > 0 else 0.0
+	t += REVEAL_FADE if _has_payoffs() else 0.0
+	return t + REVEAL_FADE + REVEAL_SILENCE + REVEAL_FADE
+
+
+func _reveal_dead_name(i: int) -> void:
+	_roll_text.visible_characters = _reveal_marks[i]
+	_roll_text.scroll_to_line(_roll_text.get_character_line(_reveal_marks[i] - 1))  # a long list: keep the new name in view
+	_heartbeat.stop()  # each name gets its own beat, even when the names come faster than one beat
+	_heartbeat.play(REVEAL_BPM, 1)
+
+
+func _reveal_named() -> void:
+	if _reveal_named_dead and _flat_hz > 0.0:
+		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
+
+
+## Enter skips the reveal only once the sky has settled (an Enter while the sky is alone still starts over,
+## as before; tested). Afterwards Enter starts over.
+func _reveal_skippable() -> bool:
+	return _sky_tween != null and _sky_tween.is_valid() and _sky_tween.is_running() \
+		and _sky_tween.get_total_elapsed_time() >= SKY_REVEAL
+
+
+## Shows the whole ending card at once (Enter during the reveal); the roll-up follows after its usual pause.
+func _finish_reveal() -> void:
+	_sky_tween.kill()
+	_ending_sky.modulate.a = 1.0
+	_ending_sky.strength = 0.0
+	for t: Control in _ending_words():
+		t.modulate.a = 1.0
+		t.self_modulate.a = 1.0
+	_roll_text.visible_characters = -1
+	_set_skip_label(false)
+	if not _heartbeat.is_flatlining():
+		_heartbeat.stop()
+	if _roll_tween and _roll_tween.is_valid():
+		_roll_tween.kill()
+		_roll_tween = create_tween()
+		_roll_tween.tween_interval(ROLL_SCROLL_DELAY)
+		_roll_tween.tween_callback(_roll_up)
 
 
 ## The ending card's words, faded in over the final sky (the buttons are not among them).
@@ -1114,6 +1279,10 @@ func _show_roll_call(rc: Dictionary) -> void:
 	_roll_text.text = ""
 	_roll_payoff.text = ""
 	_roll_named.text = ""
+	_roll_text.visible_characters = -1
+	_reveal_marks.clear()
+	_reveal_living = 0
+	_reveal_named_dead = false
 	if rc.is_empty():
 		_roll_text.visible = false
 		_roll_payoff.visible = false
@@ -1121,21 +1290,55 @@ func _show_roll_call(rc: Dictionary) -> void:
 		return
 	var txt := "[center][b]%s[/b][/center]\n" % _bb_escape(String(rc["title"]))
 	var lines: Array = rc["lines"]
+	var dead: Array = rc.get("dead", [])
+	# The dead first, each in full (ink), then the living (muted), in desk order within each group.
+	var dead_lines: Array[String] = []
+	var living_lines: Array[String] = []
+	for i in lines.size():
+		if i < dead.size() and bool(dead[i]):
+			dead_lines.append(String(lines[i]))
+		else:
+			living_lines.append(String(lines[i]))
+	_reveal_living = living_lines.size()
 	if not lines.is_empty():
 		txt += "[table=%d]" % ROLL_COLUMNS
-		for i in range(0, lines.size()):
-			txt += "[cell expand=1]%s[/cell]" % _bb_escape(String(lines[i]))
+		for l: String in dead_lines:
+			txt += "[cell expand=1][color=#%s]%s[/color][/cell]" % [C_ROLL_DEAD.to_html(false), _bb_escape(l)]
+		for l: String in living_lines:
+			txt += "[cell expand=1]%s[/cell]" % _bb_escape(l)
 		for i in range((ROLL_COLUMNS - lines.size() % ROLL_COLUMNS) % ROLL_COLUMNS):
 			txt += "[cell expand=1] [/cell]"
 		txt += "[/table]"
+	var others := String(sim.content["endings"].get("roll_call", {}).get("others", "")) if sim else ""
+	if _reveal_living > 0 and others != "":
+		txt += "\n[center][i]%s[/i][/center]" % _bb_escape(others.replace("{n}", str(_reveal_living)))
 	_roll_text.text = txt
 	_roll_text.scroll_to_line(0)
+	# Where each dead name ends in the parsed text: the reveal shows the title, then one more name per beat.
+	var parsed := _roll_text.get_parsed_text()
+	var at := parsed.find(String(rc["title"])) + String(rc["title"]).length()
+	_roll_text.visible_characters = at if not lines.is_empty() else -1
+	for l: String in dead_lines:
+		var f := parsed.find(l, at)
+		if f < 0:
+			break
+		at = f + l.length()
+		_reveal_marks.append(at)
+	var nd: Array = rc.get("named_dead", [])
+	_reveal_named_dead = not nd.is_empty() and bool(nd[-1])  # one named citizen (Mira) today; revisit for a second
 	var payoffs: Array[String] = rc.get("payoffs", [] as Array[String])
 	_roll_payoff.text = "[center][i]%s[/i][/center]" % _bb_escape("\n".join(payoffs)) if not payoffs.is_empty() else ""
 	_roll_payoff.visible = not payoffs.is_empty()
-	_roll_named.text = "[center][b]%s[/b][/center]" % _bb_escape("\n".join(rc["named"]))
+	# Each named citizen's line, then her fate under it in italics (not in the recap: said once, 2c-ii).
+	var named_txt := ""
+	var fates: Array = rc.get("fates", [])
+	for i in (rc["named"] as Array).size():
+		named_txt += ("\n" if i > 0 else "") + "[b]%s[/b]" % _bb_escape(String(rc["named"][i]))
+		if i < fates.size() and String(fates[i]) != "":
+			named_txt += "\n[i][font_size=%d]%s[/font_size][/i]" % [RECAP_FONT, _bb_escape(String(fates[i]))]
+	_roll_named.text = "[center]%s[/center]" % named_txt
 	_roll_tween = create_tween()
-	_roll_tween.tween_interval(SKY_REVEAL + ROLL_SCROLL_DELAY)  # counted from when the words have faded in
+	_roll_tween.tween_interval(_reveal_total() + ROLL_SCROLL_DELAY)  # counted from when the whole reveal is in
 	_roll_tween.tween_callback(_roll_up)
 
 

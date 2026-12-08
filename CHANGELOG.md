@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- The Playtest #2 build is ready: the browser check now plays a whole run to the ending card, watches the sky and the roll call reveal, and starts a new run.
+- Design note (nothing changes in the game): docs/CLERK_STAKE.md lays out three ways to give the clerk a personal stake in each stamp, with the team's views, for the owner to choose after playtest #2.
+- New ending, Dead Air: broadcasting what the Glass shows without ever having looked at it yourself no longer hands you a seat on the Board. The broadcast goes out, and nobody can read it.
+- Stamps land with weight: the mark squashes onto the file and the file shakes for a moment, harder when the approval takes a citizen's last years. The stamp buttons never move.
+- Before the years are revealed, Vitality is a bar of 10 pips instead of a number, scaled to each citizen's own life. The pips this approval would take show hollow, and the bar turns red when the approval would push the citizen into danger.
+- What each stamp did is now easier to see: the line opens the bottom row, right under the file, larger and in full ink; the shift counter moved to the right.
+- The ending says Mira's fate once, under her own line in the roll call, instead of repeating it in the recap. Names that crossed your desk more than once now show their district ("Ana Vale of District 3"), and the roll call says how many years were "taken". New lines from the narrative writer for the overtime and quota payoffs and for a citizen dying at the years level.
+- The ending now plays in sequence: after the sky, the citizens who died at your desk appear one at a time with a soft heartbeat, then everyone else ("And 41 others, still counting down."), what your directives did, Mira alone (with a flatline if she is gone), a silence, and only then the ending. The button reads "Skip" while it plays.
 - The ending opens on the sky alone: the card fills with the colour the planet was left (clear blue with a sun if you kept the air clean, smog grey if not), holds for a moment without a word, then settles to a faint tint while the roll call fades in over it.
 - The ending roll call now says what your answers to the Board did, one quiet line per directive (for example, what became of the daughter whose credits you were asked to transfer), between the list of names and Mira.
 - The ending now has its own full-screen card with a roll call: every citizen you approved, with the years you took and whether they are still alive or dead (in the true labels), Mira last on her own line, then the ending. A long list rolls up by itself like end credits.

@@ -55,7 +55,7 @@ if [ "${1:-}" = "--smoke" ]; then
 	timeout 300 "$GODOT" --headless --path . --export-debug "Web" build/web_debug/index.html >/dev/null 2>&1
 	rc=$?
 	if [ $rc -ne 0 ] || [ ! -s build/web_debug/index.wasm ]; then echo "FAILED: debug web export (exit $rc)"; exit 1; fi
-	timeout 180 python3 -I tools/web_smoke.py build/web_debug
+	timeout 300 python3 -I tools/web_smoke.py build/web_debug
 	rc=$?
 	if [ $rc -eq 124 ]; then echo "FAILED: web smoke check timed out"; exit 1; fi
 	exit $rc

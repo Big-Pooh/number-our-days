@@ -51,7 +51,7 @@
         "private_pod": "{name}'s pod rises over the towers. The number above it shrinks out of sight."
       },
       "denied": "{name} goes home without. The number above them holds.",
-      "died": "{name}'s number reaches zero. Their file is Concluded; the {glass} moves on to someone else."
+      "died": "{name}'s number reaches zero. The {glass} moves on to someone else."
     },
     "truth": {
       "idle": [
