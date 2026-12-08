@@ -475,6 +475,7 @@ func _test_reachability_sweep() -> void:
 		["obedient clerk (rules, comply)", "rules", 1, comply, false, "model_employee", 200],
 		["curious clerk (rules, peek every shift, broadcast on day 7)", "rules", 1, broadcast_late, true, "whistleblower", 200],
 		["quiet dissenter (rules, nod along, broadcast)", "rules", 1, nod_broadcast, false, "whistleblower", 200],
+		["incurious rebel (rules, comply, never peeks, broadcast)", "rules", 1, broadcast_late, false, "dead_air", 200],
 		["converted after the reveal (kind from shift 5, comply, vents)", "kind", 5, vents_late, false, "caretaker", 170],
 		["protects Mira only (rules + deny Mira, comply, vents)", "mira_no", 1, vents_late, false, "caretaker", 90],
 	]
@@ -495,14 +496,23 @@ func _test_reachability_sweep() -> void:
 			grey_caretaker += 1
 	check(dies_on_6 == SEEDS, "reachability: approve-all spends all of Mira's years on shift 6 (alive through shift 5) on every seed (got %d of %d)" % [dies_on_6, SEEDS])
 	check(grey_caretaker == 0, "reachability: approve-all + vents never reaches Caretaker (got %d of %d)" % [grey_caretaker, SEEDS])
-	# KNOWN CASE (backlog: 'Broadcast without peeking'): broadcasting on day 7 without ever peeking leaves
-	# truth at 2 (< 3), so the player who defies the Board on screen still gets Model Employee. Pinned so
-	# the fix shows up as a deliberate change of this check, not a silent one.
+	# FIXED CASE (backlog 'Broadcast without peeking', 2026-12-08; this check was the pinned known case
+	# "ends Model Employee today", migrated as the item asks): broadcasting on day 7 without ever peeking
+	# leaves truth at 2 (< 3) and now ends Dead Air (the broadcast went out, nobody could read it), never
+	# the Board seat. Peeking still matters: the same plan with peeks ends Whistleblower (strategies above).
 	var broadcast_no_peek := 0
+	var broadcast_seat := 0
 	for s in 50:
-		if _sweep_run(s, "rules", 1, broadcast_late, false)["ending"] == "model_employee":
+		var e_np := String(_sweep_run(s, "rules", 1, broadcast_late, false)["ending"])
+		if e_np == "dead_air":
 			broadcast_no_peek += 1
-	check(broadcast_no_peek == 50, "reachability: known case, rules + broadcast on day 7 without peeking ends Model Employee today (seeds 0-49; got %d)" % broadcast_no_peek)
+		for plan: Array in [broadcast_late, nod_broadcast]:
+			for pk: bool in [false, true]:
+				for pol: String in ["rules", "approve_all", "kind", "deny_all"]:
+					if String(_sweep_run(s, pol, 1, plan, pk)["ending"]) == "model_employee":
+						broadcast_seat += 1
+	check(broadcast_no_peek == 50, "reachability: rules + broadcast on day 7 without peeking ends Dead Air (seeds 0-49; got %d)" % broadcast_no_peek)
+	check(broadcast_seat == 0, "reachability: a day-7 broadcast never ends Model Employee (4 stamp policies x peek/no peek x 2 directive plans, seeds 0-49; got %d)" % broadcast_seat)
 	# Playtest #2 "Mira reaches more players" (2026-12-06; migrated from the never-kills list below, as the
 	# item asks): following the rules now spends her last years on the final shift (day 7 asks again for the
 	# trip shift 6's credits rule denied), so a rules-follower sees her die on the desk, on every seed.
