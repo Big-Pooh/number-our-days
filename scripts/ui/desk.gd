@@ -1157,6 +1157,7 @@ func _show_ending() -> void:
 		_show_intro())
 	_overlay_buttons.add_child(_ending_button)
 	_show_final_sky()  # last: its tween reveals what is built above
+	SmokeTrace.say("ending %s dead %d reveal %.1f" % [String(e.get("id", "")), _reveal_marks.size(), _reveal_total()])
 
 
 ## The ending card opens on its sky alone (sim.smog(), the Glass colour): the sky fades in at full strength
@@ -1201,6 +1202,7 @@ func _add_reveal(tw: Tween) -> void:
 	tw.tween_interval(REVEAL_SILENCE)
 	tw.tween_property(_overlay_text, "self_modulate:a", 1.0, REVEAL_FADE)
 	tw.tween_callback(_set_skip_label.bind(false))
+	tw.tween_callback(SmokeTrace.say.bind("ending revealed"))
 
 
 func _has_payoffs() -> bool:
