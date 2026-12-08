@@ -25,7 +25,7 @@ const PORTRAIT_SIZE := Vector2(110, 132)
 const GLASS_PORTRAIT_SIZE := Vector2(120, 144)
 ## Height kept at the bottom of the Glass for the denied line (two lines of 15 px text plus padding).
 const GLASS_DENIED_H := 56.0
-const CONSEQUENCE_FONT := 18  ## the consequence line (was 15, right-aligned and muted, until 12-08)
+const CONSEQUENCE_FONT := 18  ## the consequence line; the largest size the 1280x720 one-line fit allows
 const CITATION_H := 136.0  ## space always reserved under the stamps for the slip, so they never jump
 
 ## Feel timings (seconds). The sim is updated instantly; these only animate what you see.

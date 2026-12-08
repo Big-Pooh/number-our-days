@@ -2149,7 +2149,8 @@ func _test_desk_consequence() -> void:
 
 
 ## Backlog "Vitality pips + bigger consequence line" (consequence half, 2026-12-08): the line sits under
-## the stamped file and above the stamps, larger than the old status-bar line, and showing it moves nothing.
+## the bottom row, left-aligned under the file column (below the stamps and the citation slip space), larger
+## than the old status-bar line, and showing it moves nothing.
 func _test_consequence_under_file() -> void:
 	var frame := Control.new()
 	frame.size = Vector2(1280, 720)
@@ -2168,6 +2169,8 @@ func _test_consequence_under_file() -> void:
 	var file_r: Rect2 = desk._file_box.get_global_rect()
 	check(desk._consequence.text != "", "a stamp shows its consequence line")
 	check(line_r.position.y >= file_r.end.y - 0.5 and absf(line_r.position.x - file_r.position.x) <= 0.5, "the consequence line starts right under the file column (x %.0f vs %.0f, y %.0f under %.0f)" % [line_r.position.x, file_r.position.x, line_r.position.y, file_r.end.y])
+	var holder_end: float = desk._citation_holder.get_global_rect().end.y
+	check(line_r.position.y >= holder_end - 0.5 and line_r.position.y - holder_end <= desk.GAP + 0.5, "the consequence line follows the citation slip space within one gap (%.0f px)" % (line_r.position.y - holder_end))
 	check(desk._consequence.get_theme_color("font_color") == desk.C_INK, "the consequence line is in full ink, not muted")
 	check(desk._status.get_global_rect().position.x > line_r.position.x, "the shift status sits after the consequence line")
 	check(is_equal_approx(desk._stamps_row.get_global_rect().position.y, stamps_y) and is_equal_approx(desk._file_slot.get_global_rect().size.y, slot_h), "showing the line moves neither the stamps nor the file")

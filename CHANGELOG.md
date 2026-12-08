@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- What each stamp did is now easier to see: the line opens the bottom row, right under the file, larger and in full ink; the shift counter moved to the right.
 - The ending says Mira's fate once, under her own line in the roll call, instead of repeating it in the recap. Names that crossed your desk more than once now show their district ("Ana Vale of District 3"), and the roll call says how many years were "taken". New lines from the narrative writer for the overtime and quota payoffs and for a citizen dying at the years level.
 - The ending now plays in sequence: after the sky, the citizens who died at your desk appear one at a time with a soft heartbeat, then everyone else ("And 41 others, still counting down."), what your directives did, Mira alone (with a flatline if she is gone), a silence, and only then the ending. The button reads "Skip" while it plays.
 - The ending opens on the sky alone: the card fills with the colour the planet was left (clear blue with a sun if you kept the air clean, smog grey if not), holds for a moment without a word, then settles to a faint tint while the roll call fades in over it.
