@@ -6,6 +6,11 @@ extends RefCounted
 const SCORE_KEYS := ["compliance", "conscience", "planet", "clock", "truth"]
 const START_CLOCK := 10
 const PROTECT_THRESHOLD_YEARS := 10.0
+const PIPS := 10  ## Vitality pips on a file before the years are a number (Playtest #2)
+const PIP_KEPT := "•"  ## built-in font glyphs only (the default font has no geometric shapes)
+const PIP_STAKE := "o"  ## a pip this approval would remove
+const PIP_GONE := "·"
+const NUMBER_FROM_LEVEL := "years"  ## calibration level from which a file's years are a number
 const LAST_DAY := 7
 
 var content: Dictionary
@@ -468,12 +473,70 @@ func years_left(case: Dictionary) -> float:
 	return maxf(float(case.get("years_left", 0.0)), 0.0)
 
 
-## The years line on a file: the calibration's years_label (data/calibration.json, a neutral
-## word such as "Vitality" before level "years") and the number, e.g. "Vitality 12.0" / "Years left 9.0".
-## value < 0 = the file's own years_left; the desk passes in-between values while the number ticks down.
+## The years line on a file: the calibration's years_label (data/calibration.json, a neutral word
+## such as "Vitality" before level "years") and the years. From level NUMBER_FROM_LEVEL on they are a
+## number ("Years left 9.0"); before it they are PIPS pips with no number (vitality_pips), so the player
+## sees a share of a life, not a lifespan. value < 0 = the file as dealt: before the number, the pips this
+## approval would remove are hollow (PIP_STAKE). value >= 0 = that many years (the desk's countdown): kept
+## pips and gone pips only.
 func years_line(case: Dictionary, value := -1.0) -> String:
 	var v := years_left(case) if value < 0.0 else value
-	return "%s %.1f" % [years_label(), v]
+	if years_as_number():
+		return "%s %.1f" % [years_label(), v]
+	var kept := vitality_pips(case, v)
+	var stake := 0
+	if value < 0.0:
+		kept = vitality_pips(case, years_after(case, "approve"))
+		stake = vitality_pips(case, v) - kept
+	return "%s %s%s%s" % [years_label(), PIP_KEPT.repeat(kept), PIP_STAKE.repeat(stake), PIP_GONE.repeat(PIPS - kept - stake)]
+
+
+## True from calibration level NUMBER_FROM_LEVEL ("years") on: the file shows its years as a number.
+func years_as_number() -> bool:
+	var levels: Array = content["calibration"]["levels"]
+	var from_i := levels.size()
+	for i in levels.size():
+		if String(levels[i]["id"]) == NUMBER_FROM_LEVEL:
+			from_i = i
+		if String(levels[i]["id"]) == calibration_id():
+			return i >= from_i
+	return false
+
+
+## A citizen's own starting years: a named citizen's data years_left (Mira 12.0), else the file's own
+## years (an unnamed citizen is dealt once). The pips are scaled to this, so a pip is worth a different
+## number of years on every life.
+func start_years(case: Dictionary) -> float:
+	if bool(case.get("named", false)):
+		return _named_start_years(String(case.get("citizen", "")))
+	return years_left(case)
+
+
+## Filled pips (0..PIPS) for `years` on this citizen's life: ceil(PIPS * years / start_years); 0 only at
+## 0 years. Any drop below the file's own years removes at least one pip (agreed designer + balance,
+## 2026-12-08), except the last pip, which only empties at 0 years so an empty bar never shows a living
+## citizen. Pure.
+func vitality_pips(case: Dictionary, years: float) -> int:
+	var n := _raw_pips(case, years)
+	var before := _raw_pips(case, years_left(case))
+	if years < years_left(case) - 0.0001 and n >= before and before > 1:
+		n = before - 1
+	return n
+
+
+func _raw_pips(case: Dictionary, years: float) -> int:
+	var start := start_years(case)
+	if years <= 0.0 or start <= 0.0:
+		return 0
+	return clampi(ceili(float(PIPS) * years / start - 0.0001), 1, PIPS)
+
+
+## True when the pips show red: before the number comes back, exactly when approving this file would
+## leave it under PROTECT_THRESHOLD_YEARS (the same test as decide()'s conscience check). Pure.
+func pips_red(case: Dictionary) -> bool:
+	if years_as_number():
+		return false
+	return float(case.get("years_left", 0.0)) - float(case.get("request", {}).get("years_cost", 0.0)) < PROTECT_THRESHOLD_YEARS
 
 
 ## The word before a file's years (data/calibration.json levels[].years_label for today's level).

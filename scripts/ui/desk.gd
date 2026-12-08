@@ -489,17 +489,28 @@ func _tick_years(c: Dictionary, verdict: String, old_text: String) -> void:
 		_tick_tween.kill()
 	var from := sim.years_left(c)
 	var to := sim.years_after(c, verdict)
-	var seg := YEARS_SEP + _bb_escape(sim.years_line(c))
+	var seg := YEARS_SEP + _years_bb(c)
 	var at := old_text.find(seg)
 	if is_equal_approx(from, to) or at < 0:
 		return
-	# Built once: the label stays the one the file was stamped under (even if the run restarts mid-tick),
-	# and each frame only formats the number.
-	var head := old_text.substr(0, at) + YEARS_SEP + _bb_escape(sim.years_label()) + " "
-	var tail := old_text.substr(at + seg.length())
+	# Built once on the sim the file was stamped under (even if the run restarts mid-tick), so the label
+	# and the number-or-pips form stay that shift's; each frame only re-formats the years (pips keep red).
+	var s := sim
+	var line := _bb_escape(s.years_line(c))
+	var head := old_text.substr(0, at) + seg.substr(0, seg.find(line))
+	var tail := old_text.substr(at + seg.find(line) + line.length())
 	_tick_tween = create_tween()
 	_tick_tween.tween_method(func(v: float) -> void:
-		_ghost_text.text = head + ("%.1f" % v) + tail, from, to, TICK_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_ghost_text.text = head + _bb_escape(s.years_line(c, v)) + tail, from, to, TICK_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+## The file's years line as BBCode: escaped, and in citation red while sim.pips_red (before level "years",
+## approving would leave the citizen under the protect threshold).
+func _years_bb(c: Dictionary) -> String:
+	var line := _bb_escape(sim.years_line(c))
+	if sim.pips_red(c):
+		return "[color=#%s]%s[/color]" % [C_CITATION.to_html(false), line]
+	return line
 
 
 ## The next file slides in from the right (under the ghost, if one is leaving).
@@ -863,7 +874,7 @@ func _show_case() -> void:
 	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
 	var note := sim.request_note(c)
 	# A file with the citizen's own words drops the spacer line above the request, so the note costs no height.
-	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _bb_escape(sim.years_line(c)), "" if note != "" else "\n"]
+	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _years_bb(c), "" if note != "" else "\n"]
 	txt += "Requests: [b]%s[/b]\nPrice: %s" % [_bb_escape(String(req["label"])), price]
 	if note != "":
 		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)

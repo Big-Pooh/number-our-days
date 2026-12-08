@@ -100,6 +100,8 @@ func _run() -> void:
 	_test_visible_years_mira()
 	_test_years_label_sim()
 	await _test_desk_visible_years()
+	_test_vitality_pips_sim()
+	await _test_desk_vitality_pips()
 	await _test_mira_note_fit()
 	_test_death_sim()
 	await _test_desk_death()
@@ -3640,7 +3642,13 @@ func _test_years_label_sim() -> void:
 		seen_levels[sim.calibration_id()] = true
 		for c: Dictionary in sim.cases:
 			var line := sim.years_line(c)
-			lines_ok = lines_ok and line == "%s %.1f" % [String(per_level[sim.calibration_id()]), float(c["years_left"])]
+			# Vitality pips migration (logged 2026-12-08, the item mandates no number before level "years"):
+			# from "years" on the line is still exactly label + the number; before it, label + PIPS pips.
+			if sim.years_as_number():
+				lines_ok = lines_ok and line == "%s %.1f" % [String(per_level[sim.calibration_id()]), float(c["years_left"])]
+			else:
+				var pips := line.trim_prefix(String(per_level[sim.calibration_id()]) + " ")
+				lines_ok = lines_ok and line.begins_with(String(per_level[sim.calibration_id()]) + " ") and pips.length() == ShiftSim.PIPS and pips.count(ShiftSim.PIP_KEPT) + pips.count(ShiftSim.PIP_STAKE) + pips.count(ShiftSim.PIP_GONE) == ShiftSim.PIPS
 			var cost := float(c["request"]["years_cost"])
 			after_ok = after_ok and is_equal_approx(sim.years_after(c, "approve"), maxf(float(c["years_left"]) - cost, 0.0)) and is_equal_approx(sim.years_after(c, "deny"), float(c["years_left"]))
 			sim.decide(c, "approve")
@@ -3662,6 +3670,130 @@ func _test_years_label_sim() -> void:
 				crossed = crossed or String(ch["old"]) == String(per_level[id]) or String(ch["new"]) == String(per_level[id])
 		probe.end_shift()
 	check(not crossed and changes > 0, "years UI: the years label does not add a line to the intro card's crossed-out labels (%d label changes seen)" % changes)
+
+
+## Backlog "Vitality pips" (agreed 2026-12-08, designer + balance): before level "years" a file's years
+## are PIPS pips scaled to the citizen's own start, red exactly when the conscience check would fire, every
+## approval takes a pip (bar the last, which only empties at 0), a killing approval leaves none, no digits.
+func _test_vitality_pips_sim() -> void:
+	var per_pip := {}
+	var pre_lines := 0
+	var red_ok := true
+	var red_seen := 0
+	var plain_seen := 0
+	var drop_ok := true
+	var drops := 0
+	var last_pip := 0
+	var kill_ok := true
+	var kills := 0
+	var digits_ok := true
+	var stake_ok := true
+	var number_ok := true
+	var detail := ""
+	var digit := RegEx.create_from_string("[0-9]")
+	for sd in 200:
+		var sim := ShiftSim.new(content, sd)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			for c: Dictionary in sim.cases:
+				if sim.is_concluded(c):
+					sim.conclude(c)
+					continue
+				var line := sim.years_line(c)
+				if sim.years_as_number():
+					number_ok = number_ok and line.ends_with("%.1f" % sim.years_left(c)) and not sim.pips_red(c)
+					sim.decide(c, "approve")
+					continue
+				pre_lines += 1
+				per_pip["%.2f" % (sim.start_years(c) / ShiftSim.PIPS)] = true
+				var after := sim.years_after(c, "approve")
+				var before_n := sim.vitality_pips(c, sim.years_left(c))
+				var after_line := sim.years_line(c, after)
+				var after_n := after_line.count(ShiftSim.PIP_KEPT)
+				digits_ok = digits_ok and digit.search(line) == null and digit.search(after_line) == null
+				stake_ok = stake_ok and line.count(ShiftSim.PIP_KEPT) == after_n and line.count(ShiftSim.PIP_STAKE) == before_n - after_n and after_line.count(ShiftSim.PIP_STAKE) == 0
+				var red := sim.pips_red(c)
+				var entry := sim.decide(c, "approve")
+				var fired := int(entry["delta"].get("conscience", 0)) < 0
+				if red != fired:
+					red_ok = false
+					detail = "seed %d day %d %s red=%s conscience=%s" % [sd, sim.day, c["name"], red, fired]
+				red_seen += int(red)
+				plain_seen += int(not red)
+				if bool(entry["killed"]) or after <= 0.0:
+					kills += 1
+					kill_ok = kill_ok and after_n == 0 and not after_line.contains(ShiftSim.PIP_KEPT)
+				elif before_n == 1:
+					last_pip += 1  # the last pip only empties at 0 years
+					drop_ok = drop_ok and after_n == 1
+				else:
+					drops += 1
+					drop_ok = drop_ok and after_n <= before_n - 1 and after_n >= 1
+			sim.choose_directive("comply")
+			sim.end_shift()
+	check(pre_lines > 1000 and number_ok, "pips: before level 'years' files show pips (%d files); from 'years' the number is back" % pre_lines)
+	check(per_pip.size() > 10, "pips: years-per-pip differs from case to case (%d different values)" % per_pip.size())
+	check(red_ok and red_seen > 50 and plain_seen > 50, "pips: red exactly when the approval fires the conscience check (%d red, %d not) %s" % [red_seen, plain_seen, detail])
+	check(drop_ok and drops > 1000, "pips: every approval removes at least one pip (%d approvals; %d on a last pip that stays until 0 years)" % [drops, last_pip])
+	check(kill_ok and kills > 0, "pips: a killing approval leaves 0 pips (%d kills)" % kills)
+	check(digits_ok, "pips: no digits in the pre-years Vitality line, before or after the stamp")
+	check(stake_ok, "pips: the file shows exactly the pips this approval would remove as hollow pips")
+	# Mira (12.0 at the start): full bar on day 1, 10 pips scaled to her own start.
+	var m := ShiftSim.new(content, 3)
+	m.start_shift()
+	for c: Dictionary in m.cases:
+		if bool(c["named"]):
+			check(is_equal_approx(m.start_years(c), 12.0) and m.vitality_pips(c, m.years_left(c)) == ShiftSim.PIPS, "pips: Mira starts at 12.0 years = a full bar of %d" % ShiftSim.PIPS)
+
+
+## Desk side of the pips: a red file wraps its pips in citation red, a plain one does not; the departing
+## file ends on its pips after the approval (still red when it was red).
+func _test_desk_vitality_pips() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	var red_tag := "[color=#%s]" % desk.C_CITATION.to_html(false)
+	var red_ok := true
+	var reds := 0
+	var plains := 0
+	var ghost_ok := true
+	var detail := ""
+	for sd in 3:
+		desk.sim = ShiftSim.new(content, 20 + sd)
+		for day in 2:
+			desk._show_intro()
+			desk._begin_cases()
+			while desk.case_index < desk.sim.cases.size():
+				var c: Dictionary = desk.sim.cases[desk.case_index]
+				var line: String = desk._bb_escape(desk.sim.years_line(c))
+				var txt := String(desk._file_text.text)
+				var red: bool = desk.sim.pips_red(c)
+				if red:
+					reds += 1
+					red_ok = red_ok and txt.contains(red_tag + line + "[/color]")
+				else:
+					plains += 1
+					red_ok = red_ok and txt.contains(line) and not txt.contains(red_tag + line)
+				if not red_ok and detail == "":
+					detail = "seed %d day %d file %d" % [20 + sd, desk.sim.day, desk.case_index + 1]
+				var want: String = desk.sim.years_line(c, desk.sim.years_after(c, "approve"))
+				desk._stamp("approve")
+				await create_timer(desk.TICK_TIME + 0.05).timeout
+				var ghost := String(desk._ghost_text.text)
+				ghost_ok = ghost_ok and ghost.contains(want) and (not red or ghost.contains(red_tag + want))
+			var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+			desk._directive_chosen(d["options"][0]["id"])
+	check(red_ok and reds > 0 and plains > 0, "pips UI: red files show their pips in citation red, others do not (%d red, %d plain) %s" % [reds, plains, detail])
+	check(ghost_ok, "pips UI: an approved file's pips tick down to what is left, keeping the red")
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
 
 
 func _test_desk_visible_years() -> void:
