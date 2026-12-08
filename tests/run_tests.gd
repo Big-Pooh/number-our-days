@@ -2615,8 +2615,12 @@ func _test_desk_stamp_sound() -> void:
 ## 2D art pass slice 1: the stamp mark lands squashed and the file area shakes, on FIXED offsets, without ever
 ## moving or disabling the stamp buttons; Start over (_show_intro, the button's last step) stops it at rest.
 func _test_desk_shake() -> void:
-	var src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
-	check(not src.contains("randf") and not src.contains("randi"), "desk shake: no randf/randi in the desk (fixed offsets only)")
+	var rand_free := true
+	for f in DirAccess.get_files_at("res://scripts/ui"):
+		if f.ends_with(".gd"):
+			var src := FileAccess.get_file_as_string("res://scripts/ui/" + f)
+			rand_free = rand_free and _check_soft(not src.contains("randf") and not src.contains("randi"), "scripts/ui/%s calls no randf/randi" % f)
+	check(rand_free, "desk shake: no randf/randi anywhere in scripts/ui (fixed offsets only)")
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	var desk := packed.instantiate()
 	root.add_child(desk)
@@ -2638,8 +2642,9 @@ func _test_desk_shake() -> void:
 	check(desk._squash_to.y < 1.0 and desk._squash_to.x >= 1.0 and desk._stamp_mark.size.x * desk._squash_to.x <= desk._file_ghost.size.x + 0.5, "desk shake: the mark lands squashed (flatter, never wider than the file)")
 	var moved := false
 	var buttons_still := true
-	var t0 := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - t0 < 400:
+	# Stepped by hand (not wall-clock), so a slow or fast runner sees the same shake.
+	for i in 20:
+		desk._shake_tween.custom_step(0.02)
 		await process_frame
 		moved = moved or desk._shake.position != Vector2.ZERO
 		buttons_still = buttons_still and desk._stamps_row.get_global_rect() == row_rect and Rect2(desk._approve.position, desk._approve.size) == a_rect and Rect2(desk._deny.position, desk._deny.size) == d_rect and not desk._approve.disabled and not desk._deny.disabled
@@ -2650,11 +2655,25 @@ func _test_desk_shake() -> void:
 	# Stamp twice fast, then Start over mid-shake: the shake tween is stopped and the desk is at its origin.
 	desk._stamp("deny")
 	desk._stamp("approve")
-	await create_timer(desk.SLAM_TIME + desk.SHAKE_STEP * 1.5).timeout
+	desk._shake_tween.custom_step(desk.SLAM_TIME + desk.SHAKE_STEP * 1.5)
+	check(desk._shake.position != Vector2.ZERO and desk._shake_tween.is_running(), "desk shake: mid-shake before Start over (the next check is not vacuous)")
 	desk._show_intro()
 	check((desk._shake_tween == null or not desk._shake_tween.is_valid()) and desk._shake.position == Vector2.ZERO, "desk shake: Start over stops the shake with the desk at its origin")
 	await process_frame
 	check(desk._shake.position == Vector2.ZERO, "desk shake: stays at rest after Start over")
+	# A death lands harder: the shake at SHAKE_DEAD strength goes further than a normal stamp's largest offset.
+	var normal_max := 0.0
+	for o: Vector2 in offs:
+		normal_max = maxf(normal_max, absf(o.x))
+	desk._shake_desk(0.0, desk.SHAKE_DEAD)
+	var dead_max := 0.0
+	for i in 12:
+		desk._shake_tween.custom_step(desk.SHAKE_STEP * 0.5)
+		dead_max = maxf(dead_max, absf(desk._shake.position.x))
+	check(dead_max > normal_max + 0.5, "desk shake: a death shakes further (%s px) than a normal stamp's largest offset (%s px)" % [dead_max, normal_max])
+	var ps_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	check(ps_src.contains("_shake_desk(SLAM_TIME, SHAKE_DEAD if dead else 1.0)"), "desk shake: _play_stamp passes the death flag to the shake")
+	desk._stop_shake()
 	desk.queue_free()
 	await process_frame
 
