@@ -141,6 +141,7 @@ var _ending_sky: EndingSky  ## ending card only: the final sky behind the roll c
 var _sky_tween: Tween  ## THE ending tween: the final sky, then the roll-call reveal (test hook)
 var _reveal_marks: Array[int] = []  ## _roll_text.visible_characters after each dead name (test hook)
 var _reveal_named_dead := false  ## Mira's line is a death: the reveal flatlines on it
+var _roll_user_scrolled := false  ## the player scrolled the roll call this ending: no automatic scroll pulls it back
 var _named_revealed := false  ## _reveal_named ran for this ending (a skip calls it too, never twice)
 var _reveal_living := 0  ## the "others" count shown after the dead
 var _ending_button: Button  ## the ending card's only button: "Skip" during the names reveal, else "Start over"
@@ -304,8 +305,10 @@ func _build_ui() -> void:
 	_roll_text.visible = false
 	# The player scrolling the list themselves stops the roll-up (it never pulls the view back).
 	_roll_text.gui_input.connect(func(ev: InputEvent):
-		if (ev is InputEventMouseButton or ev is InputEventPanGesture) and _roll_tween:
-			_roll_tween.kill())
+		if ev is InputEventMouseButton or ev is InputEventPanGesture:
+			_roll_user_scrolled = true  # nor does the reveal's row-by-row scroll afterwards (QA 12-09)
+			if _roll_tween:
+				_roll_tween.kill())
 	ov.add_child(_roll_text)
 	# Then what the directives did (ShiftSim.payoff_lines), between the list and the named line.
 	_roll_payoff = _rich(RECAP_FONT)
@@ -1196,7 +1199,7 @@ func _add_reveal(tw: Tween) -> void:
 	for i in _reveal_marks.size():
 		tw.tween_callback(_reveal_dead_name.bind(i))
 		tw.tween_interval(step)
-	tw.tween_callback(func() -> void: _roll_text.visible_characters = -1)
+	tw.tween_callback(_reveal_others)
 	if _reveal_living > 0:
 		tw.tween_interval(REVEAL_OTHERS_HOLD)
 	if _has_payoffs():
@@ -1231,6 +1234,15 @@ func _reveal_total() -> float:
 	return t + REVEAL_FADE + REVEAL_SILENCE + REVEAL_FADE
 
 
+## All of the list at once, "{n} still counting down." included, scrolled into view (QA 12-09: it was read
+## unseen under a long list until the roll-up).
+func _reveal_others() -> void:
+	_roll_text.visible_characters = -1
+	if _reveal_living > 0 and not _roll_user_scrolled:
+		var bar := _roll_text.get_v_scroll_bar()
+		bar.value = bar.max_value - bar.page
+
+
 func _reveal_dead_name(i: int) -> void:
 	_roll_text.visible_characters = _reveal_marks[i]
 	_scroll_to_dead_row(i)  # a long list: keep the new name in view
@@ -1240,17 +1252,17 @@ func _reveal_dead_name(i: int) -> void:
 
 ## The dead names sit in one [table], which RichTextLabel counts as ONE line, so scrolling to a name's
 ## line always lands on the table's top (QA 12-09). Scroll by row instead: the table's height split into
-## its rows, and only far enough down that the row of name i is fully in view.
+## its rows (assumes no cell wraps: ROLL_COLUMNS and the no-wrap tests keep it so), and only far enough down that the row of name i is fully in view.
 func _scroll_to_dead_row(i: int) -> void:
 	var table_line := _roll_text.get_character_line(_reveal_marks[i] - 1)
 	var rows := ceili(_reveal_marks.size() / float(ROLL_COLUMNS))
-	if table_line < 0 or rows <= 0:
+	if table_line < 0 or rows <= 0 or _roll_user_scrolled:
 		return
 	var row_h := _roll_text.get_line_height(table_line) / float(rows)
 	var bottom := _roll_text.get_line_offset(table_line) + (floori(i / float(ROLL_COLUMNS)) + 1) * row_h
 	var bar := _roll_text.get_v_scroll_bar()
 	if bottom > bar.value + bar.page:
-		bar.value = minf(bottom - bar.page, bar.max_value - bar.page)
+		bar.value = bottom - bar.page
 
 
 func _reveal_named() -> void:
@@ -1306,6 +1318,7 @@ func _show_roll_call(rc: Dictionary) -> void:
 	_reveal_living = 0
 	_reveal_named_dead = false
 	_named_revealed = false
+	_roll_user_scrolled = false
 	if rc.is_empty():
 		_roll_text.visible = false
 		_roll_payoff.visible = false

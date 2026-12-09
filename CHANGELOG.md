@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- On a long ending roll call, each dead name now scrolls into view as it is read, and so does the count of the living; scrolling back to reread is never pulled down again.
 - Two new endings so nobody gets a seat on the Board they did not earn: Empty Tray (you opened the vents but the sky or your conscience could not carry it: "Out of habit, you stamp it.") and Rubber Stamp (you ended the week out of the Board's favour). Model Employee now only closes a run that opened nothing, broadcast nothing and stayed in good standing.
 - The ending card names only the dead, each in full; everyone you approved who is still alive is one line: "41 still counting down." Long district names no longer break across two lines.
 - The ending can no longer be wiped by an early key: Enter or a click while the ending sky is still alone now skips to the full card instead of starting a new run (a double press on Clock out is ignored), and Mira still flatlines if she died. Dead Air and the dead roll-call lines use the narrative's final wording ("... taken  -  Dead").
