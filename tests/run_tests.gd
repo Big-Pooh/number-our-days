@@ -120,6 +120,8 @@ func _run() -> void:
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
 	await _test_desk_roll_words()
+	await _test_sky_alone_enter()
+	_test_ending_polish_texts()
 	await _test_suite_watchdog()
 	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
 	print("%d passed, %d failed" % [passed, failed])
@@ -756,6 +758,7 @@ func _test_desk_keys() -> void:
 	_test_key_events(desk)
 	check(desk.handle_key(KEY_ENTER), "Enter clocks out")
 	check(String(desk._overlay_text.text).contains(String(desk.sim.ending()["title"])), "Enter shows the ending")
+	_skip_reveal(desk)  # Ending polish (a): the first Enter on the ending card skips its reveal
 	check(desk.handle_key(KEY_ENTER) and int(desk.sim.day) == 1 and desk.sim.history.is_empty(), "Enter starts over on the ending card")
 	desk.queue_free()
 	await process_frame
@@ -877,6 +880,7 @@ func _test_desk_polish() -> void:
 	await _settle()
 	check(is_equal_approx(desk._file_card.modulate.a, 0.0) and not desk._file_ghost.visible, "desk is empty and still at the end of the run")
 	desk._show_ending()
+	_skip_reveal(desk)  # Ending polish (a): the first press skips the reveal
 	desk._overlay_buttons.get_child(0).pressed.emit()
 	desk._begin_cases()
 	await _settle()
@@ -1689,6 +1693,7 @@ func _test_desk_ending_recap() -> void:
 			fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "ending %s (gone=%s) fits without scrolling" % [e["id"], gone])
 	check(shows, "every ending card shows its text and the 'your choices' recap")
 	check(fits, "every ending card with its recap fits the overlay without scrolling (1280x720)")
+	_skip_reveal(desk)  # Ending polish (a)
 	check(desk.handle_key(KEY_ENTER) and int(desk.sim.day) == 1 and desk.sim.directive_log.is_empty(), "Start over clears the directive log")
 	check(desk.sim.flags.is_empty() and desk.sim.flag_recap().is_empty(), "Start over clears story flags (no code label or flag recap line carries over)")
 	desk.queue_free()
@@ -2931,6 +2936,7 @@ func _test_desk_shift_summary() -> void:
 	check(desk._overlay_buttons.get_child_count() == 1, "summary has one button (Clock out on the last shift)")
 	# Start over after a full run: shift 1's summary counts and judges shift 1 alone.
 	desk._show_ending()
+	_skip_reveal(desk)  # Ending polish (a)
 	desk.handle_key(KEY_ENTER)
 	var fresh: ShiftSim = desk.sim
 	check(fresh != null and fresh.day == 1 and fresh.shift_start_compliance == 0, "Start over: a fresh run, compliance baseline 0")
@@ -4239,6 +4245,7 @@ func _test_desk_death() -> void:
 	check(words_fit, "death UI: every level's death word fits on the stamped file at 1280x720")
 	# Start over (the ending card's button) gives both portraits their colours back and silences the flatline.
 	desk._show_ending()
+	_skip_reveal(desk)  # Ending polish (a): the first press skips the reveal
 	var restart: Button = desk._overlay_buttons.get_child(desk._overlay_buttons.get_child_count() - 1)
 	restart.pressed.emit()
 	check(not desk._glass_portrait.dead and not desk._ghost_portrait.dead and not desk._heartbeat.is_sounding(), "death UI: Start over clears the grey portraits and the flatline")
@@ -4374,6 +4381,7 @@ func _test_desk_concluded() -> void:
 	while not bool(desk.sim.cases[desk.case_index]["named"]):
 		desk._stamp("deny")
 	desk._show_ending()
+	_skip_reveal(desk)  # Ending polish (a): the first press skips the reveal
 	var restart: Button = desk._overlay_buttons.get_child(desk._overlay_buttons.get_child_count() - 1)
 	restart.pressed.emit()
 	await create_timer(desk.CONCLUDE_HOLD + desk.SLIDE_TIME + 0.3).timeout
@@ -4556,14 +4564,15 @@ func _test_roll_call_sim() -> void:
 		for h: Dictionary in s2.history:
 			if h["verdict"] == "approve" and not h["named"]:
 				if bool(h["killed"]):
-					found = String(lines2[k]) == "%s  -  %.1f %s  -  %s" % [h["name"], float(h["years_before"]), cur, dead]
+					# INTENT CHANGE (Ending polish (c), 2026-12-09): the narrative's dead line adds "taken".
+					found = String(lines2[k]) == "%s  -  %.1f %s taken  -  %s" % [h["name"], float(h["years_before"]), cur, dead]
 					break
 				k += 1
 		if found:
 			break
-	check(found, "roll call: an unnamed citizen killed by an approval reads '<name>  -  <all their years> %s  -  %s'" % [cur, dead])
+	check(found, "roll call: an unnamed citizen killed by an approval reads '<name>  -  <all their years> %s taken  -  %s'" % [cur, dead])
 	check(String(r["title"]) == String(rc["title"]), "roll call: title from data/endings.json roll_call")
-	check(r["named"].size() == content["citizens"]["named"].size() and String(r["named"][-1]) == "%s  -  %.1f %s  -  %s" % [mira_name, _named_start(content, "mira"), cur, dead], "roll call: Mira last, every year spent, %s: %s" % [dead, r["named"]])
+	check(r["named"].size() == content["citizens"]["named"].size() and String(r["named"][-1]) == "%s  -  %.1f %s taken  -  %s" % [mira_name, _named_start(content, "mira"), cur, dead], "roll call: Mira last, every year spent, %s: %s" % [dead, r["named"]])
 	var braces := true
 	for line: String in r["lines"] + r["named"]:
 		braces = braces and not line.contains("{") and not line.contains("}")
@@ -4695,6 +4704,7 @@ func _test_desk_roll_call() -> void:
 		worst = worst and _check_soft(desk._roll_text.size.y >= desk.ROLL_MIN_H and desk._overlay_text.get_content_height() <= desk._overlay_text.size.y + 1.0, "ending %s worst case: roll call %.0f px, ending text not cut" % [e["id"], desk._roll_text.size.y])
 	check(worst, "every ending, Mira gone, both flag lines, a long roll call: fits the full-screen card at 1280x720")
 	# Start over: the next card is the centred one again, no roll call.
+	_skip_reveal(desk)  # Ending polish (a)
 	check(desk.handle_key(KEY_ENTER), "ending: Enter starts over")
 	await process_frame
 	check(is_equal_approx(desk._overlay.offset_right - desk._overlay.offset_left, desk.OVERLAY_SIZE.x) and is_equal_approx(desk._overlay.offset_bottom - desk._overlay.offset_top, desk.OVERLAY_SIZE.y) and desk._overlay.anchor_left == 0.5, "Start over: the intro card is the centred card again")
@@ -4841,6 +4851,7 @@ func _test_desk_payoffs() -> void:
 	desk.sim = sim
 	desk._show_ending()
 	await process_frame
+	_skip_reveal(desk)  # Ending polish (a)
 	check(desk.handle_key(KEY_ENTER), "ending: Enter starts over")
 	await process_frame
 	check(not desk._roll_payoff.visible and String(desk._roll_payoff.text) == "", "Start over: no payoff lines on the intro card")
@@ -4977,14 +4988,18 @@ func _test_desk_ending_sky() -> void:
 	# Note: the golden bots' planet scores can move with data (e.g. "Mira reaches more players"); approve-all
 	# (planet ~100) vs deny-all (planet < 0) is a wide gap, but re-check it if either plan changes.
 	check(smogs[0] > smogs[1], "final sky: approve-all leaves a smoggier sky than deny-all (%.2f vs %.2f)" % [smogs[0], smogs[1]])
-	# Start over (mid-reveal) and any later centred card: no sky, fade stopped.
+	# Start over and any later centred card: no sky, fade stopped.
+	# INTENT CHANGE (Ending polish, 2026-12-09, allowed by the item): was "Enter starts over, even while the sky is
+	# still alone"; now that Enter skips the reveal (no new run, see _test_sky_alone_enter) and the next one starts over.
 	desk._show_ending()
-	check(desk.handle_key(KEY_ENTER), "final sky: Enter starts over, even while the sky is still alone")
+	var sim_alone: ShiftSim = desk.sim
+	check(desk.handle_key(KEY_ENTER) and desk.sim == sim_alone, "final sky: Enter while the sky is still alone skips, no new run")
+	check(desk.handle_key(KEY_ENTER) and desk.sim != sim_alone, "final sky: the next Enter starts over")
 	await process_frame
 	var words_back := true
 	for t: Control in desk._ending_words():
 		words_back = words_back and is_equal_approx(t.modulate.a, 1.0)
-	check(not sky.visible and not desk._sky_tween.is_valid() and words_back, "Start over mid-reveal: no final sky on the intro card, fade stopped, its text not left invisible")
+	check(not sky.visible and not desk._sky_tween.is_valid() and words_back, "Start over after a skipped reveal: no final sky on the intro card, fade stopped, its text not left invisible")
 	desk._show_ending()
 	await process_frame
 	desk._show_summary()
@@ -5053,10 +5068,12 @@ func _test_desk_roll_reveal() -> void:
 		marks_ok = marks_ok and _check_soft(shown.contains(dead_lines[k]) and (k + 1 == marks.size() or not shown.contains(dead_lines[k + 1])), "reveal mark %d shows dead name %d only" % [k, k])
 	check(marks_ok, "reveal: the roll call opens on its title, then one more dead name per step")
 	check(desk._roll_text.get_total_character_count() == parsed.length(), "reveal: visible_characters counts the parsed text (table cells add no separator) %d vs %d" % [desk._roll_text.get_total_character_count(), parsed.length()])
-	check(desk._ending_button.text == desk.START_OVER_TEXT, "reveal: while the sky is alone the button still starts over")
+	# INTENT CHANGE (Ending polish (a), 2026-12-09, allowed by the item): was "while the sky is alone the button
+	# still starts over"; now the sky alone is part of the reveal, so the button reads Skip from the first frame.
+	check(desk._ending_button.text == desk.SKIP_TEXT and desk._reveal_skippable(), "reveal: while the sky is alone the button already says Skip")
 	check(is_zero_approx(desk._roll_named.self_modulate.a) and is_zero_approx(desk._overlay_text.self_modulate.a) and is_zero_approx(desk._roll_payoff.self_modulate.a), "reveal: Mira, the payoffs and the ending title wait their turn")
 	check(desk._reveal_total() <= desk.REVEAL_MAX, "reveal: %.1f s <= %.0f s" % [desk._reveal_total(), desk.REVEAL_MAX])
-	# Enter while the sky is alone still starts over (protected behaviour), so step past the sky first.
+	# Step past the sky alone to the names (Enter while the sky is alone is checked in _test_sky_alone_enter).
 	var tw: Tween = desk._sky_tween
 	tw.custom_step(desk.SKY_REVEAL + 0.01)
 	check(desk._roll_text.visible_characters == marks[0] and desk._heartbeat.plays == plays0 + 1, "reveal: the first dead name appears with one beat")
@@ -5244,3 +5261,76 @@ func _test_desk_roll_words() -> void:
 	check(desk._overlay.get_combined_minimum_size().y <= lim and desk._ending_button.get_global_rect().end.y <= 720.0 - desk.MARGIN + 1.0, "ending (Mira gone + fate + both flag lines): the card and its button stay on screen (min %.0f of %.0f)" % [desk._overlay.get_combined_minimum_size().y, lim])
 	frame.queue_free()
 	await process_frame
+
+
+## Ending polish (a), 2026-12-09: Enter (or a click) while the ending sky is alone must not start over (it
+## wiped the roll call unseen in the playtest #2 build); it skips the reveal, and the NEXT Enter starts over.
+## The button is shown, reading Skip, from the first frame, and stays shown after the skip, after a full
+## reveal and after Start over.
+func _test_sky_alone_enter() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var sim := play(9, "approve_all", _all("refuse"), true)
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	var tw: Tween = desk._sky_tween
+	check(tw.is_running() and tw.get_total_elapsed_time() < desk.SKY_FADE_IN + desk.SKY_HOLD, "sky alone: the test starts while the sky is alone (%.2f s)" % tw.get_total_elapsed_time())
+	check(desk._ending_button.visible and desk._overlay_buttons.visible and desk._ending_button.text == desk.SKIP_TEXT, "sky alone: the button is shown and says Skip from the first frame")
+	var day_before: int = desk.sim.day
+	check(desk.handle_key(KEY_ENTER), "sky alone: Enter is handled")
+	check(desk.sim == sim and int(desk.sim.day) == day_before and desk._overlay.anchor_left == 0.0, "sky alone: Enter does not start a new run (still the same sim on the full ending card)")
+	var all_in: bool = not tw.is_valid() and desk._roll_text.visible_characters == -1 and is_equal_approx(desk._ending_sky.modulate.a, 1.0)
+	for t: Control in desk._ending_words():
+		all_in = all_in and is_equal_approx(t.modulate.a, 1.0) and is_equal_approx(t.self_modulate.a, 1.0)
+	check(all_in, "sky alone: Enter skips to the whole ending card")
+	check(desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT, "sky alone: after the skip the button is shown and says Start over")
+	check(desk.handle_key(KEY_ENTER) and desk.sim != sim and int(desk.sim.day) == 1 and desk._overlay.anchor_left == 0.5, "sky alone: the next Enter starts over")
+	await process_frame
+	check(desk._overlay_buttons.get_child_count() == 1 and (desk._overlay_buttons.get_child(0) as Button).visible, "sky alone: after Start over the intro card's button is shown")
+	# A click while the sky is alone skips the same way (the mouse does what the key does).
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	desk._overlay_buttons.get_child(0).pressed.emit()
+	check(desk.sim == sim and not desk._sky_tween.is_valid() and desk._roll_text.visible_characters == -1, "sky alone: a click skips too, no new run")
+	# A full reveal, untouched, ends with the button shown and reading Start over.
+	desk._show_ending()
+	await process_frame
+	desk._sky_tween.custom_step(desk._reveal_total() + 0.1)
+	check(not desk._sky_tween.is_running() and desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT and not desk._reveal_skippable(), "sky alone: after the full reveal the button is shown and says Start over")
+	frame.queue_free()
+	await process_frame
+
+
+## Ending polish (c), 2026-12-09: the narrative's texts, verbatim.
+func _test_ending_polish_texts() -> void:
+	var dead_air := {}
+	for e: Dictionary in content["endings"]["endings"]:
+		if String(e["id"]) == "dead_air":
+			dead_air = e
+	check(String(dead_air.get("text", "")) == "Every screen in the dome shows what the Glass shows. Nobody knows how to read it. You never looked long enough to learn. By lunch the music is back, and the Board calls it a test.", "ending polish: Dead Air text verbatim")
+	check(String(content["endings"]["roll_call"]["dead"]) == "{name}  -  {spent} {currency} taken  -  {dead}", "ending polish: roll_call.dead says 'taken'")
+	var sim := play(9, "approve_all", _all("refuse"), true)
+	sim.named_years[String(content["citizens"]["named"][0]["id"])] = 0.0
+	var rc := sim.roll_call()
+	var truth_dead := String(content["calibration"]["levels"][-1]["labels"].get("retired", ""))
+	check(String(rc["named"][-1]).contains(" taken  -  " + truth_dead), "ending polish: a dead line reads '... taken  -  %s': %s" % [truth_dead, rc["named"][-1]])
+
+
+## Ending polish (a): any press while the ending's reveal runs (the sky alone included) skips it, so a test
+## that starts over from the ending card presses once to skip first. Fails loudly if there was no reveal.
+## Presses the ending button itself (what Enter presses): the old card's button may still be queued for
+## deletion in this frame, and Enter only presses a lone button.
+func _skip_reveal(desk: Control) -> void:
+	var before: ShiftSim = desk.sim
+	var ok: bool = desk._reveal_skippable() and desk._ending_button.text == desk.SKIP_TEXT
+	desk._ending_button.pressed.emit()
+	check(ok and desk.sim == before and not desk._reveal_skippable() and desk._ending_button.text == desk.START_OVER_TEXT, "ending card: the first press skips the reveal (no new run)")
+

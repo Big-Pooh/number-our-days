@@ -68,7 +68,8 @@ const SKY_REVEAL := SKY_FADE_IN + SKY_HOLD + SKY_SETTLE
 const ROLL_SCROLL_PER_PX := 0.04  ## seconds per pixel of overflow (~1 s per row)
 ## The ending in sequence (slice 2c-i), on the sky's tween after it settles: the DEAD names one at a time with
 ## one soft beat each, then the living ("And {n} others"), the payoffs, Mira (flatline if she is dead), silence,
-## then the ending title. Enter skips it once the sky has settled; the whole reveal stays <= REVEAL_MAX.
+## then the ending title. Enter (or a click) skips it from the first frame, even while the sky is alone, so an
+## early key never wipes the ending; the whole reveal stays <= REVEAL_MAX.
 const REVEAL_DEAD_STEP := 0.8  ## seconds per dead name,
 const REVEAL_DEAD_BUDGET := 12.0  ## shared out when there are many dead names
 const REVEAL_OTHERS_HOLD := 1.0
@@ -1162,7 +1163,7 @@ func _show_ending() -> void:
 
 ## The ending card opens on its sky alone (sim.smog(), the Glass colour): the sky fades in at full strength
 ## and holds, then settles to its faint tint while the words fade in over it (wordless; backlog slice 2b).
-## The Start over button stays usable throughout.
+## The ending button stays usable throughout: it reads Skip until the reveal is in, then Start over.
 func _show_final_sky() -> void:
 	if _sky_tween:
 		_sky_tween.kill()
@@ -1188,7 +1189,7 @@ func _add_reveal(tw: Tween) -> void:
 	for t: Control in [_roll_payoff, _roll_named, _overlay_text]:
 		t.self_modulate.a = 0.0
 	var step := _reveal_dead_step()
-	tw.tween_callback(_set_skip_label.bind(true))
+	_set_skip_label(true)  # from the first frame: the sky alone is part of the reveal
 	for i in _reveal_marks.size():
 		tw.tween_callback(_reveal_dead_name.bind(i))
 		tw.tween_interval(step)
@@ -1239,11 +1240,10 @@ func _reveal_named() -> void:
 		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
 
 
-## Enter skips the reveal only once the sky has settled (an Enter while the sky is alone still starts over,
-## as before; tested). Afterwards Enter starts over.
+## Enter (or a click) skips the reveal while any of it is still running, the sky alone included (Ending
+## polish (a): an early Enter used to start over and wipe the ending unseen). Afterwards Enter starts over.
 func _reveal_skippable() -> bool:
-	return _sky_tween != null and _sky_tween.is_valid() and _sky_tween.is_running() \
-		and _sky_tween.get_total_elapsed_time() >= SKY_REVEAL
+	return _sky_tween != null and _sky_tween.is_valid() and _sky_tween.is_running()
 
 
 ## Shows the whole ending card at once (Enter during the reveal); the roll-up follows after its usual pause.

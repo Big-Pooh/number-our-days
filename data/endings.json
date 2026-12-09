@@ -4,7 +4,7 @@
     "title": "The names that crossed your desk",
     "living": "{name}  -  {spent} {currency} taken  -  {left} left",
     "same_name": "{name} of District {district}",
-    "dead": "{name}  -  {spent} {currency}  -  {dead}",
+    "dead": "{name}  -  {spent} {currency} taken  -  {dead}",
     "others": "And {n} others, still counting down.",
     "payoffs": {
       "d_quota": {
@@ -55,7 +55,7 @@
      "text": "Every screen in the dome shows what the Glass shows. The music stops. Somewhere, a citizen counts her years for the first time.",
      "conditions": [{"flag": "broadcast"}, {"score": "truth", "op": ">=", "value": 3}]},
     {"id": "dead_air", "title": "Dead Air", "in_slice": true,
-     "text": "Every screen in the dome shows what the Glass shows. Nobody knows how to read it. Neither do you. By lunch the music is back, and the Board calls it a test.",
+     "text": "Every screen in the dome shows what the Glass shows. Nobody knows how to read it. You never looked long enough to learn. By lunch the music is back, and the Board calls it a test.",
      "conditions": [{"flag": "broadcast"}, {"score": "truth", "op": "<", "value": 3}]},
     {"id": "model_employee", "title": "Model Employee", "in_slice": true,
      "text": "Your new office has no window and no Glass. You are given a seat on the Board. The seat is warm.",
