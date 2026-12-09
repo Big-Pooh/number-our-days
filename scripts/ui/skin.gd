@@ -4,9 +4,9 @@ extends RefCounted
 ## resource file, no downloaded fonts). Named GameSkin because Godot has a native 3D class Skin.
 ## Static helpers only (no autoload). Backlog "Skin layer": slice 1 moved the desk's palette and style
 ## boxes here, slice 2a the title screen, portrait and ending-sky palettes and the title's buttons, slice 2b-i
-## the desk's font sizes, its Label/RichTextLabel/Button font overrides and its feel timings, all with NO
-## visual change; applying the Theme (and dropping the overrides it duplicates) follows in slice 2b-ii, so
-## the art pass only edits this file.
+## the desk's font sizes, its Label/RichTextLabel/Button font overrides and its feel timings, and slice 2b-ii
+## applies build_theme() at the desk root (dropping the desk overrides it duplicated), all with NO visual
+## change, so the art pass only edits this file.
 
 ## Desk palette (values unchanged from desk.gd).
 const BG := Color("#f4efe6")
@@ -194,8 +194,9 @@ static func style_button(b: Button) -> void:
 	b.add_theme_font_size_override("font_size", BUTTON_FONT)
 
 
-## The game's Theme, built in code. Not applied yet (slice 2b-ii applies it and drops the per-node
-## overrides it duplicates); built now so tests can pin it to the desk's current look.
+## The game's Theme, built in code and applied at the desk root (desk._build_ui). The desk's plain panels take
+## their box from it. style_label/style_rich/style_button still set ink and size per node, so a widget built
+## before it joins the tree (and anything outside the desk) looks the same.
 static func build_theme() -> Theme:
 	var t := Theme.new()
 	t.set_color("font_color", "Label", INK)
