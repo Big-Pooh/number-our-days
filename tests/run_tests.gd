@@ -5649,7 +5649,8 @@ func _test_skin_slice2a() -> void:
 
 
 ## Skin layer, slice 2b-i: the desk's font sizes, its _label/_rich/_button font overrides and its feel timings moved
-## into GameSkin with NO visual change. Every value below is the literal desk.gd had before the move.
+## into GameSkin with NO visual change. Every value below is the literal desk.gd had before the move. The 2D art pass
+## may re-bless these literals when it changes the look on purpose (an item that says so; log each one).
 func _test_skin_slice2b() -> void:
 	var pins := {
 		"RECAP_FONT": 16, "STAMP_FONT": 26, "CONSEQUENCE_FONT": 18, "ROLL_FONT": 14,

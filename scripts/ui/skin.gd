@@ -193,7 +193,8 @@ static func style_rich(r: RichTextLabel, size: int) -> void:
 static func style_button(b: Button) -> void:
 	b.add_theme_font_size_override("font_size", BUTTON_FONT)
 
-## The game's Theme, built in code. Not applied yet (slice 2 applies it and drops the per-node
+
+## The game's Theme, built in code. Not applied yet (slice 2b-ii applies it and drops the per-node
 ## overrides it duplicates); built now so tests can pin it to the desk's current look.
 static func build_theme() -> Theme:
 	var t := Theme.new()
