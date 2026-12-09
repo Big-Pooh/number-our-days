@@ -91,6 +91,7 @@ func _run() -> void:
 	await _test_skin()
 	await _test_skin_slice2a()
 	await _test_skin_slice2b()
+	await _test_skin_slice2b_ii()
 	_test_shift_summary()
 	_test_words_pass()
 	await _test_desk_shift_summary()
@@ -5689,3 +5690,58 @@ func _test_skin_slice2b() -> void:
 		n.free()
 	desk.queue_free()
 	await process_frame
+
+
+## Skin layer, slice 2b-ii: build_theme() is applied at the desk root and the per-node overrides it duplicated are
+## gone (the _panel box, the consequence line's second ink), with NO visual change. The count pins the number of
+## add_theme_*_override calls left in desk.gd: it must not go up (a new inline look belongs in GameSkin) nor down
+## (a dropped override needs this test updated on purpose, i.e. a look check below). Was 31, now 29 (QA 12-09).
+func _test_skin_slice2b_ii() -> void:
+	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	# Code lines only: a comment that mentions an override call must not move the count (QA).
+	var code_lines := PackedStringArray()
+	for line: String in desk_src.split("\n"):
+		if not line.strip_edges().begins_with("#"):
+			code_lines.append(line)
+	var calls := RegEx.create_from_string("add_theme_[a-z_]+_override\\(").search_all("\n".join(code_lines)).size()
+	check(calls == 29, "skin 2b-ii: desk.gd has exactly 29 add_theme_*_override calls (was 31; got %d)" % calls)
+	check(desk_src.contains("theme = GameSkin.build_theme()"), "skin 2b-ii: the desk applies GameSkin.build_theme() at its root")
+	# Every widget the desk makes at runtime (recal rows, card buttons, roll call) goes through _label/_rich/_button,
+	# which set their own ink and size, so the Theme cannot restyle one later (QA: the tree walk below is one moment).
+	for ctor: String in ["Label.new()", "RichTextLabel.new()", "Button.new()"]:
+		var n := RegEx.create_from_string("(?<![A-Za-z])" + ctor.replace("(", "\\(").replace(")", "\\)")).search_all(desk_src).size()
+		check(n == 1, "skin 2b-ii: desk.gd creates %s only in its styling helper (got %d)" % [ctor, n])
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var th: Theme = desk.theme
+	check(th != null and th.get_color("font_color", "Label") == Color("#2b2a33") and th.get_font_size("font_size", "Button") == 18 and th.get_color("default_color", "RichTextLabel") == Color("#2b2a33"), "skin 2b-ii: the desk root carries the game Theme")
+	# Every PanelContainer in the desk (title screen included) either keeps its own box or shows the Theme's desk
+	# panel exactly as before (white, ink border 2 on every side, square, padding PAD); only the 3 desk panels rely on it.
+	var themed: Array[Node] = []
+	for n: Node in desk.find_children("*", "PanelContainer", true, false):
+		var pc := n as PanelContainer
+		if pc.has_theme_stylebox_override("panel"):
+			continue
+		themed.append(pc)
+		var sb := pc.get_theme_stylebox("panel") as StyleBoxFlat
+		check(sb != null and sb.bg_color == Color.WHITE and sb.border_color == Color("#2b2a33") and sb.border_width_left == 2 and sb.border_width_top == 2 and sb.border_width_right == 2 and sb.border_width_bottom == 2 and sb.corner_radius_top_left == 0 and sb.content_margin_left == 16 and sb.content_margin_top == 16 and sb.content_margin_right == 16 and sb.content_margin_bottom == 16, "skin 2b-ii: themed panel %s keeps the desk panel look" % pc.name)
+	check(themed.size() == 3 and desk._file_card in themed and desk._file_ghost in themed, "skin 2b-ii: exactly the 3 desk panels (rules, file card, ghost) take their box from the Theme (got %d)" % themed.size())
+	check(desk._title_screen.find_children("*", "PanelContainer", true, false).is_empty(), "skin 2b-ii: the title screen has no PanelContainer the Theme could restyle")
+	# The Theme must not restyle anything else: every Label, RichTextLabel and Button in the desk (title screen
+	# included) still sets the ink and size the Theme would otherwise change from the engine default.
+	var labels := desk.find_children("*", "Label", true, false)
+	var riches := desk.find_children("*", "RichTextLabel", true, false)
+	var buttons := desk.find_children("*", "Button", true, false)
+	check(labels.size() > 3 and riches.size() > 3 and buttons.size() > 3, "skin 2b-ii: the walk sees the desk's labels, rich labels and buttons (not vacuous)")
+	for n: Node in labels:
+		check(n.has_theme_color_override("font_color") and n.has_theme_font_size_override("font_size"), "skin 2b-ii: label %s sets its own ink and size (Theme changes nothing)" % n.name)
+	for n: Node in riches:
+		check(n.has_theme_color_override("default_color"), "skin 2b-ii: rich label %s sets its own ink" % n.name)
+	for n: Node in buttons:
+		check(n.has_theme_font_size_override("font_size"), "skin 2b-ii: button %s sets its own font size" % n.name)
+	check(desk._consequence.get_theme_color("font_color") == Color("#2b2a33") and desk._consequence.get_theme_font_size("font_size") == 18, "skin 2b-ii: the consequence line keeps ink and size 18")
+	desk.queue_free()
+	await process_frame
+

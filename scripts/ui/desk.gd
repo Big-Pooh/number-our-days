@@ -168,6 +168,9 @@ func _ready() -> void:
 # ---------- UI construction ----------
 
 func _build_ui() -> void:
+	# The game's Theme (GameSkin.build_theme) at the desk root: every Label/RichTextLabel/Button/PanelContainer
+	# below inherits its ink, font sizes and panel box, so the per-node overrides it duplicates are gone (skin 2b-ii).
+	theme = GameSkin.build_theme()
 	_bg = ColorRect.new()
 	_bg.color = C_BG
 	_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -260,7 +263,6 @@ func _build_ui() -> void:
 	_consequence.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_consequence.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS  # a guard; tests keep every line inside
 	_consequence.clip_text = true
-	_consequence.add_theme_color_override("font_color", C_INK)
 	status_row.add_child(_consequence)
 	_status = _label("", 16)
 	_status.add_theme_color_override("font_color", C_RECAP)
@@ -623,10 +625,11 @@ func _rich(size: int) -> RichTextLabel:
 	return r
 
 
+## A desk panel: white, ink border 2, PAD padding. The box comes from the desk's Theme, so the panel must sit
+## under the desk root to show it (every caller adds it there).
 func _panel(child: Control) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	p.add_theme_stylebox_override("panel", GameSkin.panel_box(PAD))
 	p.add_child(child)
 	return p
 
