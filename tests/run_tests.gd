@@ -462,6 +462,11 @@ func _test_honest_fallbacks() -> void:
 	check(bad_seat == 0, "honest fallbacks: Model Employee never follows open vents, a broadcast or compliance < 0 (got %d)" % bad_seat)
 	check(bad_vents == 0, "honest fallbacks: opening the vents always ends on the robot (Caretaker or Empty Tray) (got %d)" % bad_vents)
 	check(bad_stamp == 0, "honest fallbacks: Rubber Stamp only with compliance < 0 (got %d)" % bad_stamp)
+	# QA 12-09: most Empty Tray runs are a rules stamper whose conscience gave out under a half-clean sky
+	# (planet 30-70), so its text must make no claim that the planet is dead.
+	for e: Dictionary in content["endings"]["endings"]:
+		if String(e["id"]) == "empty_tray":
+			check(not String(e["text"]).to_lower().contains("plant") and not String(e["text"]).to_lower().contains("dead"), "honest fallbacks: Empty Tray's text makes no dead-planet claim (it also closes grey-sky runs)")
 	for id: String in ["caretaker", "empty_tray", "rubber_stamp", "model_employee"]:
 		check(seen.has(id), "honest fallbacks: %s is reached by at least one plan in this sweep" % id)
 
