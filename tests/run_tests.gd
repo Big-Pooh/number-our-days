@@ -46,6 +46,7 @@ func _run() -> void:
 	_test_balance_pass()
 	_test_endings_honesty()
 	_test_reachability_sweep()
+	_test_honest_fallbacks()
 	await _test_boot()
 	await _test_desk_citation()
 	_test_tutorial_data()
@@ -279,7 +280,10 @@ func _test_endings_reachable() -> void:
 		for i in SLICE_DAYS:
 			choices.append(opts[x % opts.size()])
 			x = x / opts.size()
-		for policy in ["rules", "kind"]:
+		# MIGRATED (Honest fallbacks 2026-12-09, logged): + "approve_all" (the golden's own play style), because
+		# Rubber Stamp (compliance < 0) is only reached by a clerk who stamps against the rules. Same rule: every
+		# in_slice ending must be reached by some enumerated plausible run.
+		for policy in ["rules", "kind", "approve_all"]:
 			for peek in [false, true]:
 				var e := play(11, policy, choices, peek).ending()
 				reached[e["id"]] = true
@@ -423,6 +427,45 @@ func _test_endings_honesty() -> void:
 	check(grey.ending()["id"] != "caretaker" and int(grey.scores["planet"]) > 70, "endings honesty: pinned seed 42 (approve all, refuse, vents) ends grey and not Caretaker")
 
 
+# Honest fallbacks (Playtest #2, 2026-12-09): nothing falls through to Model Employee dishonestly. Its text
+# ("You are given a seat on the Board") must only close a run that opened no vents, broadcast nothing and
+# kept compliance >= 0; the vents always end on a robot (Caretaker or Empty Tray), negative compliance on
+# Rubber Stamp. Every policy x every directive plan below x peek, seeds 0-19.
+func _test_honest_fallbacks() -> void:
+	var ids: Array = []
+	for e: Dictionary in content["endings"]["endings"]:
+		ids.append(String(e["id"]))
+	check(ids == ["caretaker", "whistleblower", "dead_air", "empty_tray", "rubber_stamp", "model_employee"], "honest fallbacks: endings checked in the agreed order (got %s)" % [ids])
+	check((content["endings"]["endings"][ids.size() - 1]["conditions"] as Array).is_empty(), "honest fallbacks: Model Employee is still the unconditional fallback")
+	var plans := [_all("comply"), _all("refuse"), _all("fudge"),
+		["comply", "comply", "comply", "comply", "comply", "comply", "fudge"],
+		["refuse", "refuse", "refuse", "refuse", "refuse", "refuse", "fudge"],
+		["fudge", "fudge", "fudge", "fudge", "fudge", "fudge", "comply"]]
+	var bad_seat := 0
+	var bad_vents := 0
+	var bad_stamp := 0
+	var seen := {}
+	for s in 20:
+		for pol: String in ["rules", "kind", "approve_all"]:
+			for plan: Array in plans:
+				for pk: bool in [false, true]:
+					var sim := play(s, pol, plan, pk)
+					var id := String(sim.ending()["id"])
+					seen[id] = true
+					var vents := bool(sim.flags.get("vents_opened", false))
+					if id == "model_employee" and (vents or bool(sim.flags.get("broadcast", false)) or int(sim.scores["compliance"]) < 0):
+						bad_seat += 1
+					if vents and not bool(sim.flags.get("broadcast", false)) and not (id in ["caretaker", "empty_tray"]):
+						bad_vents += 1
+					if id == "rubber_stamp" and int(sim.scores["compliance"]) >= 0:
+						bad_stamp += 1
+	check(bad_seat == 0, "honest fallbacks: Model Employee never follows open vents, a broadcast or compliance < 0 (got %d)" % bad_seat)
+	check(bad_vents == 0, "honest fallbacks: opening the vents always ends on the robot (Caretaker or Empty Tray) (got %d)" % bad_vents)
+	check(bad_stamp == 0, "honest fallbacks: Rubber Stamp only with compliance < 0 (got %d)" % bad_stamp)
+	for id: String in ["caretaker", "empty_tray", "rubber_stamp", "model_employee"]:
+		check(seen.has(id), "honest fallbacks: %s is reached by at least one plan in this sweep" % id)
+
+
 # ---------- reachability sweep (Playtest #2) ----------
 
 ## One plausible human run: stamp policy ("rules", "kind" from shift kind_from, "approve_all", "deny_all",
@@ -482,6 +525,9 @@ func _test_reachability_sweep() -> void:
 		["incurious rebel (rules, comply, never peeks, broadcast)", "rules", 1, broadcast_late, false, "dead_air", 200],
 		["converted after the reveal (kind from shift 5, comply, vents)", "kind", 5, vents_late, false, "caretaker", 170],
 		["protects Mira only (rules + deny Mira, comply, vents)", "mira_no", 1, vents_late, false, "caretaker", 90],
+		["rubber stamper (approve all, comply)", "approve_all", 1, comply, false, "rubber_stamp", 55],  # measured 66 (12-09): the rest keep compliance >= 0 and earn the seat honestly
+		["grey vents (approve all, comply, vents)", "approve_all", 1, vents_late, false, "empty_tray", 200],
+		["vents without conscience (rules, comply, vents)", "rules", 1, vents_late, false, "empty_tray", 200],
 	]
 	for st: Array in strategies:
 		var hits := 0
@@ -1682,6 +1728,8 @@ func _test_desk_ending_recap() -> void:
 					sim.flags[cond["flag"]] = true
 				else:
 					sim.scores[cond["score"]] = int(cond["value"]) + (1 if String(cond["op"]).begins_with(">") else -1)
+			if (e["conditions"] as Array).is_empty():  # MIGRATED setup (Honest fallbacks 12-09, logged): the fallback now needs compliance >= 0 (Rubber Stamp takes < 0); assertion unchanged
+				sim.scores["compliance"] = 0
 			if gone:
 				sim.named_years["mira"] = 0.0
 			desk.sim = sim
@@ -1812,6 +1860,8 @@ func _test_desk_story_flags() -> void:
 					s2.flags[cond["flag"]] = true
 				else:
 					s2.scores[cond["score"]] = int(cond["value"]) + (1 if String(cond["op"]).begins_with(">") else -1)
+			if (e["conditions"] as Array).is_empty():  # MIGRATED setup (Honest fallbacks 12-09, logged): the fallback now needs compliance >= 0 (Rubber Stamp takes < 0); assertion unchanged
+				s2.scores["compliance"] = 0
 			s2.named_years["mira"] = 0.0
 			desk.sim = s2
 			desk._show_ending()
@@ -4736,6 +4786,8 @@ func _test_desk_roll_call() -> void:
 				s3.flags[cond["flag"]] = true
 			else:
 				s3.scores[cond["score"]] = int(cond["value"]) + (1 if String(cond["op"]).begins_with(">") else -1)
+		if (e["conditions"] as Array).is_empty():  # MIGRATED setup (Honest fallbacks 12-09, logged): the fallback now needs compliance >= 0 (Rubber Stamp takes < 0); assertion unchanged
+			s3.scores["compliance"] = 0
 		desk.sim = s3
 		desk._show_ending()
 		await process_frame

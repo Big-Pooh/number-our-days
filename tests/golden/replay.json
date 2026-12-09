@@ -1,6 +1,6 @@
 {
     "approve_all": {
-        "ending": "model_employee",
+        "ending": "rubber_stamp",
         "scores": {
             "clock": 1,
             "compliance": -4,

@@ -57,6 +57,12 @@
     {"id": "dead_air", "title": "Dead Air", "in_slice": true,
      "text": "Every screen in the dome shows what the Glass shows. Nobody knows how to read it. You never looked long enough to learn. By lunch the music is back, and the Board calls it a test.",
      "conditions": [{"flag": "broadcast"}, {"score": "truth", "op": "<", "value": 3}]},
+    {"id": "empty_tray", "title": "Empty Tray", "in_slice": true,
+     "text": "The vents open. The robot rolls in with an empty tray. Nothing out there is left to plant.",
+     "conditions": [{"flag": "vents_opened"}]},
+    {"id": "rubber_stamp", "title": "Rubber Stamp", "in_slice": true,
+     "text": "The Board sends you a new stamp with your name on it. It has only one word. You barely notice the difference.",
+     "conditions": [{"score": "compliance", "op": "<", "value": 0}]},
     {"id": "model_employee", "title": "Model Employee", "in_slice": true,
      "text": "Your new office has no window and no Glass. You are given a seat on the Board. The seat is warm.",
      "conditions": []}
