@@ -18,7 +18,7 @@ const RECAP_FONT := 16
 ## inner padding for panels. Change these, not individual containers.
 const MARGIN := 24
 const GAP := 16
-const PAD := 16
+const PAD := GameSkin.PAD
 const STAMP_SIZE := Vector2(240, 72)
 const STAMP_FONT := 26
 ## Named citizens' portraits: on their file card, and in the Glass after an approval.

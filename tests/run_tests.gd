@@ -5573,14 +5573,17 @@ func _test_skin() -> void:
 	for k: String in pinned:
 		check(consts.has(k) and consts[k] == Color("#" + pinned[k]), "skin: desk %s unchanged (#%s)" % [k, pinned[k]])
 	var th := GameSkin.build_theme()
-	check(th is Theme and th.get_color("font_color", "Label") == Color("#2b2a33") and th.get_font_size("font_size", "Label") == 16 and th.get_color("default_color", "RichTextLabel") == Color("#2b2a33") and th.get_font_size("font_size", "Button") == 18, "skin: build_theme() carries the desk's ink and font sizes")
-	check(th.get_stylebox("panel", "PanelContainer") is StyleBoxFlat, "skin: build_theme() carries the panel box")
+	check(th.get_color("font_color", "Label") == Color("#2b2a33") and th.get_font_size("font_size", "Label") == 16 and th.get_color("default_color", "RichTextLabel") == Color("#2b2a33") and th.get_font_size("font_size", "Button") == 18, "skin: build_theme() carries the desk's ink and font sizes")
+	var tpb := th.get_stylebox("panel", "PanelContainer") as StyleBoxFlat
+	check(tpb != null and tpb.bg_color == Color.WHITE and tpb.border_color == Color("#2b2a33") and tpb.border_width_top == 2 and tpb.content_margin_left == 16, "skin: build_theme() carries the desk's panel box (white, ink border 2, padding 16)")
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	var desk := packed.instantiate()
 	root.add_child(desk)
 	await process_frame
 	var sb: StyleBoxFlat = desk._approve.get_theme_stylebox("normal")
 	check(sb.bg_color == Color.WHITE and sb.border_color == Color("#5c9e7a") and sb.border_width_left == 4 and sb.border_width_bottom == 4 and sb.corner_radius_top_left == 6, "skin: APPROVE normal box unchanged (white, green border 4, corner 6)")
+	sb = desk._approve.get_theme_stylebox("hover")
+	check(sb.bg_color == Color.WHITE.lerp(Color("#5c9e7a"), 0.15) and sb.border_color == Color("#5c9e7a") and sb.border_width_right == 4 and sb.corner_radius_bottom_left == 6, "skin: APPROVE hover box unchanged (light green tint)")
 	sb = desk._deny.get_theme_stylebox("pressed")
 	check(sb.bg_color == Color("#b8323f") and sb.border_color == Color("#b8323f").darkened(0.2), "skin: DENY pressed box unchanged (fills with its colour)")
 	sb = desk._deny.get_theme_stylebox("disabled")
@@ -5593,7 +5596,8 @@ func _test_skin() -> void:
 	check(sb.bg_color == Color("#fbe9e9") and sb.border_color == Color("#b8323f") and sb.border_width_right == 2 and sb.corner_radius_top_right == 4 and is_equal_approx(sb.content_margin_top, desk.PAD * 0.75), "skin: citation slip box unchanged")
 	sb = desk._concluded_slot.get_theme_stylebox("panel")
 	check(sb.bg_color == Color("#f4efe6").darkened(0.06) and sb.border_color == Color("#4a4852") and sb.border_width_left == 2 and sb.corner_radius_top_left == 4 and is_equal_approx(sb.content_margin_left, desk.PAD * 0.75) and sb.content_margin_top == 4, "skin: case-concluded tag box unchanged")
-	var pb: StyleBoxFlat = GameSkin.panel_box(desk.PAD)
+	check(desk.PAD == 16, "skin: desk panel padding unchanged (16)")
+	var pb: StyleBoxFlat = desk._file_card.get_theme_stylebox("panel")
 	check(pb.bg_color == Color.WHITE and pb.border_color == Color("#2b2a33") and pb.border_width_left == 2 and pb.corner_radius_top_left == 0 and pb.content_margin_left == desk.PAD, "skin: desk panel box unchanged (white, ink border 2, square)")
 	desk.queue_free()
 	await process_frame

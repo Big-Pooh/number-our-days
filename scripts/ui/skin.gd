@@ -18,6 +18,9 @@ const DEAD := Color("#4a4852")  ## the stamp mark when an approval spends a citi
 const CITATION_BG := Color("#fbe9e9")
 const PANEL_BG := Color.WHITE
 
+## Inner padding of a desk panel (desk.PAD reads this, so the Theme cannot drift from the desk).
+const PAD := 16
+
 ## Default font sizes the desk uses for its widgets (the Theme carries them for slice 2).
 const BUTTON_FONT := 18
 const LABEL_FONT := 16
@@ -96,5 +99,5 @@ static func build_theme() -> Theme:
 	t.set_font_size("font_size", "Label", LABEL_FONT)
 	t.set_color("default_color", "RichTextLabel", INK)
 	t.set_font_size("font_size", "Button", BUTTON_FONT)
-	t.set_stylebox("panel", "PanelContainer", panel_box(16))
+	t.set_stylebox("panel", "PanelContainer", panel_box(PAD))
 	return t
