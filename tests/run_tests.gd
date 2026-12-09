@@ -4993,6 +4993,7 @@ func _test_desk_ending_sky() -> void:
 	# still alone"; now that Enter skips the reveal (no new run, see _test_sky_alone_enter) and the next one starts over.
 	desk._show_ending()
 	var sim_alone: ShiftSim = desk.sim
+	desk._sky_tween.custom_step(desk.SKIP_ARM)  # past the double-press guard, the sky still alone
 	check(desk.handle_key(KEY_ENTER) and desk.sim == sim_alone, "final sky: Enter while the sky is still alone skips, no new run")
 	check(desk.handle_key(KEY_ENTER) and desk.sim != sim_alone, "final sky: the next Enter starts over")
 	await process_frame
@@ -5283,9 +5284,12 @@ func _test_sky_alone_enter() -> void:
 	var tw: Tween = desk._sky_tween
 	check(tw.is_running() and tw.get_total_elapsed_time() < desk.SKY_FADE_IN + desk.SKY_HOLD, "sky alone: the test starts while the sky is alone (%.2f s)" % tw.get_total_elapsed_time())
 	check(desk._ending_button.visible and desk._overlay_buttons.visible and desk._ending_button.text == desk.SKIP_TEXT, "sky alone: the button is shown and says Skip from the first frame")
-	var day_before: int = desk.sim.day
+	# A double Enter/click on Clock out: a press in the first SKIP_ARM seconds does nothing at all.
+	check(desk.handle_key(KEY_ENTER) and desk.sim == sim and tw.is_valid() and tw.is_running() and desk._ending_button.text == desk.SKIP_TEXT, "sky alone: an Enter right as the card opens is ignored (double-press guard)")
+	tw.custom_step(desk.SKIP_ARM)
+	check(tw.get_total_elapsed_time() < desk.SKY_FADE_IN + desk.SKY_HOLD, "sky alone: still alone after the guard")
 	check(desk.handle_key(KEY_ENTER), "sky alone: Enter is handled")
-	check(desk.sim == sim and int(desk.sim.day) == day_before and desk._overlay.anchor_left == 0.0, "sky alone: Enter does not start a new run (still the same sim on the full ending card)")
+	check(desk.sim == sim and desk._overlay.anchor_left == 0.0, "sky alone: Enter does not start a new run (still the same sim on the full ending card)")
 	var all_in: bool = not tw.is_valid() and desk._roll_text.visible_characters == -1 and is_equal_approx(desk._ending_sky.modulate.a, 1.0)
 	for t: Control in desk._ending_words():
 		all_in = all_in and is_equal_approx(t.modulate.a, 1.0) and is_equal_approx(t.self_modulate.a, 1.0)
@@ -5298,8 +5302,20 @@ func _test_sky_alone_enter() -> void:
 	desk.sim = sim
 	desk._show_ending()
 	await process_frame
+	desk._sky_tween.custom_step(desk.SKIP_ARM)
 	desk._overlay_buttons.get_child(0).pressed.emit()
-	check(desk.sim == sim and not desk._sky_tween.is_valid() and desk._roll_text.visible_characters == -1, "sky alone: a click skips too, no new run")
+	check(desk.sim == sim and not desk._sky_tween.is_valid() and desk._roll_text.visible_characters == -1 and desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT, "sky alone: a click skips too, no new run, the button says Start over")
+	# A skip while the sky is alone still lets a dead Mira flatline, once (QA 12-09: "nobody is seen dying").
+	for n: Dictionary in content["citizens"]["named"]:
+		sim.named_years[String(n["id"])] = 0.0
+	var flat0: int = desk._heartbeat.flatlines
+	desk._show_ending()
+	await process_frame
+	desk._sky_tween.custom_step(desk.SKIP_ARM)
+	desk._ending_button.pressed.emit()
+	check(desk._heartbeat.flatlines == flat0 + 1, "sky alone: a skipped reveal still flatlines a dead Mira (%d)" % (desk._heartbeat.flatlines - flat0))
+	desk._reveal_named()
+	check(desk._heartbeat.flatlines == flat0 + 1, "sky alone: never twice")
 	# A full reveal, untouched, ends with the button shown and reading Start over.
 	desk._show_ending()
 	await process_frame
@@ -5331,6 +5347,8 @@ func _test_ending_polish_texts() -> void:
 func _skip_reveal(desk: Control) -> void:
 	var before: ShiftSim = desk.sim
 	var ok: bool = desk._reveal_skippable() and desk._ending_button.text == desk.SKIP_TEXT
+	if desk._sky_tween.get_total_elapsed_time() < desk.SKIP_ARM:
+		desk._sky_tween.custom_step(desk.SKIP_ARM)  # past the double-press guard
 	desk._ending_button.pressed.emit()
 	check(ok and desk.sim == before and not desk._reveal_skippable() and desk._ending_button.text == desk.START_OVER_TEXT, "ending card: the first press skips the reveal (no new run)")
 

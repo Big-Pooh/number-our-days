@@ -79,6 +79,7 @@ const REVEAL_MAX := 30.0
 const REVEAL_BPM := 72.0  ## the soft beat under each dead name (one lub-dub, ~0.8 s)
 const START_OVER_TEXT := "Start over  (Enter)"
 const SKIP_TEXT := "Skip  (Enter)"
+const SKIP_ARM := 0.4  ## a press this soon after the ending card opens is ignored (a double Enter/click on Clock out)
 const C_ROLL_DEAD := C_INK  ## dead names stand out from the muted living ones
 
 ## Keyboard shortcuts. Each key presses the matching on-screen button, so a key can never do
@@ -140,6 +141,7 @@ var _ending_sky: EndingSky  ## ending card only: the final sky behind the roll c
 var _sky_tween: Tween  ## THE ending tween: the final sky, then the roll-call reveal (test hook)
 var _reveal_marks: Array[int] = []  ## _roll_text.visible_characters after each dead name (test hook)
 var _reveal_named_dead := false  ## Mira's line is a death: the reveal flatlines on it
+var _named_revealed := false  ## _reveal_named ran for this ending (a skip calls it too, never twice)
 var _reveal_living := 0  ## the "others" count shown after the dead
 var _ending_button: Button  ## the ending card's only button: "Skip" during the names reveal, else "Start over"
 var _overlay_buttons: BoxContainer
@@ -1146,8 +1148,9 @@ func _show_ending() -> void:
 	_overlay_text.text = txt
 	_clear_overlay_buttons()
 	_ending_button = _button(START_OVER_TEXT, func():
-		if _reveal_skippable():  # during the names reveal the button reads "Skip" and shows the card at once
-			_finish_reveal()
+		if _reveal_skippable():  # during the reveal the button reads "Skip" and shows the card at once
+			if _sky_tween.get_total_elapsed_time() >= SKIP_ARM:
+				_finish_reveal()
 			return
 		if _tick_tween:
 			_tick_tween.kill()
@@ -1236,6 +1239,9 @@ func _reveal_dead_name(i: int) -> void:
 
 
 func _reveal_named() -> void:
+	if _named_revealed:
+		return
+	_named_revealed = true
 	if _reveal_named_dead and _flat_hz > 0.0:
 		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
 
@@ -1258,6 +1264,7 @@ func _finish_reveal() -> void:
 	_set_skip_label(false)
 	if not _heartbeat.is_flatlining():
 		_heartbeat.stop()
+	_reveal_named()  # a skip still lets a dead Mira flatline (once)
 	if _roll_tween and _roll_tween.is_valid():
 		_roll_tween.kill()
 		_roll_tween = create_tween()
@@ -1283,6 +1290,7 @@ func _show_roll_call(rc: Dictionary) -> void:
 	_reveal_marks.clear()
 	_reveal_living = 0
 	_reveal_named_dead = false
+	_named_revealed = false
 	if rc.is_empty():
 		_roll_text.visible = false
 		_roll_payoff.visible = false

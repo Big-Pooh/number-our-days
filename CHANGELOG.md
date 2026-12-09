@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The ending can no longer be wiped by an early key: Enter or a click while the ending sky is still alone now skips to the full card instead of starting a new run (a double press on Clock out is ignored), and Mira still flatlines if she died. Dead Air and the dead roll-call lines use the narrative's final wording ("... taken  -  Dead").
 - The Playtest #2 build is ready: the browser check now plays a whole run to the ending card, watches the sky and the roll call reveal, and starts a new run.
 - Design note (nothing changes in the game): docs/CLERK_STAKE.md lays out three ways to give the clerk a personal stake in each stamp, with the team's views, for the owner to choose after playtest #2.
 - New ending, Dead Air: broadcasting what the Glass shows without ever having looked at it yourself no longer hands you a seat on the Board. The broadcast goes out, and nobody can read it.
