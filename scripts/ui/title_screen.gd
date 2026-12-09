@@ -7,8 +7,9 @@ extends Control
 signal begin_pressed
 signal quit_pressed
 
-const C_INK := Color("#2b2a33")
-const C_ACCENT := Color("#d9708f")
+## Palette lives in scripts/ui/skin.gd (GameSkin; backlog "Skin layer", slice 2a); these names stay.
+const C_INK := GameSkin.INK
+const C_ACCENT := GameSkin.ACCENT
 const FADE_IN := 0.6
 const FADE_OUT := 0.35
 
@@ -20,13 +21,13 @@ const TOWERS: Array[Array] = [
 	[0.30, 0.040, 0.16], [0.35, 0.045, 0.27], [0.41, 0.050, 0.21], [0.47, 0.055, 0.34],
 	[0.53, 0.045, 0.25], [0.59, 0.050, 0.30], [0.65, 0.040, 0.18], [0.70, 0.035, 0.11],
 ]
-const TOWER_COLOURS: Array[Color] = [Color("#bfe3f0"), Color("#e7c6e8"), Color("#c9e4c5"), Color("#f1c6d3")]
-const SKY_TOP := Color("#f6d6df")
-const SKY_BOTTOM := Color("#f4efe6")
-const GROUND := Color("#e6d9c6")
-const SUN := Color("#f7c9a0")
-const DOME_FILL := Color(1, 1, 1, 0.28)
-const DOME_RIM := Color(1, 1, 1, 0.75)
+const TOWER_COLOURS: Array[Color] = GameSkin.TITLE_TOWERS
+const SKY_TOP := GameSkin.TITLE_SKY_TOP
+const SKY_BOTTOM := GameSkin.TITLE_SKY_BOTTOM
+const GROUND := GameSkin.TITLE_GROUND
+const SUN := GameSkin.TITLE_SUN
+const DOME_FILL := GameSkin.TITLE_DOME_FILL
+const DOME_RIM := GameSkin.TITLE_DOME_RIM
 const ARC_STEPS := 48
 
 var is_open := true
@@ -154,20 +155,12 @@ func _button(text: String, primary: bool) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(200, 56)
-	b.add_theme_font_size_override("font_size", 22)
+	b.add_theme_font_size_override("font_size", GameSkin.TITLE_BUTTON_FONT)
 	b.focus_mode = Control.FOCUS_NONE
-	for state: String in ["normal", "hover", "pressed"]:
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = C_ACCENT if primary else Color.WHITE
-		if state == "hover":
-			sb.bg_color = sb.bg_color.lightened(0.12) if primary else Color.WHITE.lerp(C_ACCENT, 0.12)
-		elif state == "pressed":
-			sb.bg_color = sb.bg_color.darkened(0.15)
-		sb.border_color = C_ACCENT
-		sb.set_border_width_all(3)
-		sb.set_corner_radius_all(8)
-		b.add_theme_stylebox_override(state, sb)
-	var fc := Color.WHITE if primary else C_INK
+	var boxes := GameSkin.title_button_boxes(primary)
+	for state: String in boxes:
+		b.add_theme_stylebox_override(state, boxes[state])
+	var fc := GameSkin.title_button_font(primary)
 	for k: String in ["font_color", "font_hover_color", "font_pressed_color"]:
 		b.add_theme_color_override(k, fc)
 	return b

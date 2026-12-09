@@ -2,82 +2,85 @@ extends Control
 ## The Comfort Bureau desk. Builds its UI in code (no art assets yet) and drives Game.sim.
 ## Flow per shift: intro -> files (approve/deny) -> Board directive -> summary. After day 7: ending.
 
-const C_BG := Color("#f4efe6")
-const C_INK := Color("#2b2a33")
-const C_ACCENT := Color("#d9708f")
-const C_GOOD := Color("#5c9e7a")
-const C_SMOG := Color("#6f6a5e")
-const C_CITATION := Color("#b8323f")
+## Palette lives in scripts/ui/skin.gd (GameSkin; backlog "Skin layer"); these names stay for the desk and tests.
+const C_BG := GameSkin.BG
+const C_INK := GameSkin.INK
+const C_ACCENT := GameSkin.ACCENT
+const C_GOOD := GameSkin.GOOD
+const C_SMOG := GameSkin.SMOG
+const C_CITATION := GameSkin.CITATION
 const C_DENY := C_CITATION
-const C_RECAP := Color("#5a5866")  ## muted ink for the ending recap
-const C_DEAD := Color("#4a4852")  ## the stamp mark when an approval spends a citizen's last years
-const RECAP_FONT := 16
+const C_RECAP := GameSkin.RECAP  ## muted ink for the ending recap
+const C_DEAD := GameSkin.DEAD  ## the stamp mark when an approval spends a citizen's last years
+const RECAP_FONT := GameSkin.RECAP_FONT
 
 ## Layout: one outer margin (also the overlay card's padding), one gap between blocks, one
 ## inner padding for panels. Change these, not individual containers.
 const MARGIN := 24
 const GAP := 16
-const PAD := 16
+const PAD := GameSkin.PAD
 const STAMP_SIZE := Vector2(240, 72)
-const STAMP_FONT := 26
+const STAMP_FONT := GameSkin.STAMP_FONT
 ## Named citizens' portraits: on their file card, and in the Glass after an approval.
 const PORTRAIT_SIZE := Vector2(110, 132)
 const GLASS_PORTRAIT_SIZE := Vector2(120, 144)
 ## Height kept at the bottom of the Glass for the denied line (two lines of 15 px text plus padding).
 const GLASS_DENIED_H := 56.0
-const CONSEQUENCE_FONT := 18  ## the consequence line; the largest size the 1280x720 one-line fit allows
+const CONSEQUENCE_FONT := GameSkin.CONSEQUENCE_FONT  ## the consequence line; the largest size the 1280x720 one-line fit allows
 const CITATION_H := 136.0  ## space always reserved under the stamps for the slip, so they never jump
 
-## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
-const SLAM_TIME := 0.12
-const SLAM_SCALE := 1.8  ## the stamp mark's size as it starts to land (shrunk for words that would overflow the file)
-const GHOST_HOLD := 0.08  ## the mark springs back from its squash over this hold
+## Feel timings (seconds), aliases of GameSkin (skin slice 2b-i). The sim is updated instantly; these only animate what you see.
+const SLAM_TIME := GameSkin.SLAM_TIME
+const SLAM_SCALE := GameSkin.SLAM_SCALE  ## the stamp mark's size as it starts to land (shrunk for words that would overflow the file)
+const GHOST_HOLD := GameSkin.GHOST_HOLD  ## the mark springs back from its squash over this hold
 ## Stamp squash: the mark lands flattened (wider, shorter), then springs back to its shape during GHOST_HOLD.
 ## The width never exceeds the file (same clamp as the slam).
-const SQUASH := Vector2(1.15, 0.85)
+const SQUASH := GameSkin.SQUASH
 ## Screen shake when a stamp lands: the file area (card + ghost, under the mark) steps through these FIXED
 ## offsets, SHAKE_STEP seconds each, ending at rest. Fixed, not random (no random calls outside the sim's seeded rng).
 ## Only the file area moves; the stamp buttons, rules and Glass never do (their click areas stay put).
-const SHAKE_OFFSETS: Array[Vector2] = [Vector2(7, -4), Vector2(-6, 3), Vector2(4, 2), Vector2(-2, -1), Vector2.ZERO]
-const SHAKE_STEP := 0.035
-const SHAKE_DEAD := 1.6  ## a stamp that spends a citizen's last years lands harder
-const GHOST_TIME := 0.3
+const SHAKE_OFFSETS: Array[Vector2] = GameSkin.SHAKE_OFFSETS
+const SHAKE_STEP := GameSkin.SHAKE_STEP
+const SHAKE_DEAD := GameSkin.SHAKE_DEAD  ## a stamp that spends a citizen's last years lands harder
+const GHOST_TIME := GameSkin.GHOST_TIME
 const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves
-const SLIDE_TIME := 0.25
-const CONCLUDE_HOLD := 2.5  ## a pre-stamped file (her years already spent) rests on the desk this long, then moves on
+const SLIDE_TIME := GameSkin.SLIDE_TIME
+const CONCLUDE_HOLD := GameSkin.CONCLUDE_HOLD  ## a pre-stamped file (her years already spent) rests on the desk this long, then moves on
 const TICK_TIME := SLAM_TIME + GHOST_HOLD + GHOST_TIME * 0.5  ## the years count down while the stamped file is still readable
 const YEARS_SEP := "   -   "  ## between Wellness and the years line on a file
 ## Recalibration on a shift's intro card: per changed label, a line strikes through the old word,
 ## then the new word types in. Rows play one after another.
-const RECAL_START := 0.5
-const RECAL_STRIKE := 0.4
-const RECAL_TYPE_PER_CHAR := 0.06
-const RECAL_ROW_GAP := 0.35
+const RECAL_START := GameSkin.RECAL_START
+const RECAL_STRIKE := GameSkin.RECAL_STRIKE
+const RECAL_TYPE_PER_CHAR := GameSkin.RECAL_TYPE_PER_CHAR
+const RECAL_ROW_GAP := GameSkin.RECAL_ROW_GAP
 ## The intro/directive/summary card. Tall enough for the intro plus three recalibrated labels.
 const OVERLAY_SIZE := Vector2(760, 440)
 const ROLL_MIN_H := 120.0  ## the ending card's roll call takes the room the ending text leaves, at least this
-const ROLL_FONT := 14
-const ROLL_COLUMNS := 3
-const ROLL_SCROLL_DELAY := 2.0  ## a long roll call rolls up by itself like end credits, after this pause
+const ROLL_FONT := GameSkin.ROLL_FONT
+const ROLL_COLUMNS := 2  ## 2 since Ending polish (d): "Name of District 7  -  55.0 Years of Life taken  -  Dead" wrapped in 3
+const ROLL_SCROLL_DELAY := GameSkin.ROLL_SCROLL_DELAY  ## a long roll call rolls up by itself like end credits, after this pause
 const OVERLAY_BORDER := 3
 const OVERLAY_CORNER := 8
-const SKY_FADE_IN := 1.0  ## the ending card opens on its sky alone: it fades in over this many seconds,
-const SKY_HOLD := 1.5  ## holds alone this long,
-const SKY_SETTLE := 1.0  ## then settles to its faint tint while the words fade in over this long
+const SKY_FADE_IN := GameSkin.SKY_FADE_IN  ## the ending card opens on its sky alone: it fades in over this many seconds,
+const SKY_HOLD := GameSkin.SKY_HOLD  ## holds alone this long,
+const SKY_SETTLE := GameSkin.SKY_SETTLE  ## then settles to its faint tint while the words fade in over this long
 const SKY_REVEAL := SKY_FADE_IN + SKY_HOLD + SKY_SETTLE
-const ROLL_SCROLL_PER_PX := 0.04  ## seconds per pixel of overflow (~1 s per row)
+const ROLL_SCROLL_PER_PX := GameSkin.ROLL_SCROLL_PER_PX  ## seconds per pixel of overflow (~1 s per row)
 ## The ending in sequence (slice 2c-i), on the sky's tween after it settles: the DEAD names one at a time with
 ## one soft beat each, then the living ("And {n} others"), the payoffs, Mira (flatline if she is dead), silence,
-## then the ending title. Enter skips it once the sky has settled; the whole reveal stays <= REVEAL_MAX.
-const REVEAL_DEAD_STEP := 0.8  ## seconds per dead name,
-const REVEAL_DEAD_BUDGET := 12.0  ## shared out when there are many dead names
-const REVEAL_OTHERS_HOLD := 1.0
-const REVEAL_FADE := 0.8
-const REVEAL_SILENCE := 2.0  ## after Mira, before the ending title
-const REVEAL_MAX := 30.0
-const REVEAL_BPM := 72.0  ## the soft beat under each dead name (one lub-dub, ~0.8 s)
+## then the ending title. Enter (or a click) skips it from the first frame, even while the sky is alone, so an
+## early key never wipes the ending; the whole reveal stays <= REVEAL_MAX.
+const REVEAL_DEAD_STEP := GameSkin.REVEAL_DEAD_STEP  ## seconds per dead name,
+const REVEAL_DEAD_BUDGET := GameSkin.REVEAL_DEAD_BUDGET  ## shared out when there are many dead names
+const REVEAL_OTHERS_HOLD := GameSkin.REVEAL_OTHERS_HOLD
+const REVEAL_FADE := GameSkin.REVEAL_FADE
+const REVEAL_SILENCE := GameSkin.REVEAL_SILENCE  ## after Mira, before the ending title
+const REVEAL_MAX := GameSkin.REVEAL_MAX
+const REVEAL_BPM := GameSkin.REVEAL_BPM  ## the soft beat under each dead name (one lub-dub, ~0.8 s)
 const START_OVER_TEXT := "Start over  (Enter)"
 const SKIP_TEXT := "Skip  (Enter)"
+const SKIP_ARM := GameSkin.SKIP_ARM  ## a press this soon after the ending card opens is ignored (a double Enter/click on Clock out)
 const C_ROLL_DEAD := C_INK  ## dead names stand out from the muted living ones
 
 ## Keyboard shortcuts. Each key presses the matching on-screen button, so a key can never do
@@ -139,6 +142,8 @@ var _ending_sky: EndingSky  ## ending card only: the final sky behind the roll c
 var _sky_tween: Tween  ## THE ending tween: the final sky, then the roll-call reveal (test hook)
 var _reveal_marks: Array[int] = []  ## _roll_text.visible_characters after each dead name (test hook)
 var _reveal_named_dead := false  ## Mira's line is a death: the reveal flatlines on it
+var _roll_user_scrolled := false  ## the player scrolled the roll call this ending: no automatic scroll pulls it back
+var _named_revealed := false  ## _reveal_named ran for this ending (a skip calls it too, never twice)
 var _reveal_living := 0  ## the "others" count shown after the dead
 var _ending_button: Button  ## the ending card's only button: "Skip" during the names reveal, else "Start over"
 var _overlay_buttons: BoxContainer
@@ -277,13 +282,7 @@ func _build_ui() -> void:
 	_overlay.offset_right = OVERLAY_SIZE.x / 2.0
 	_overlay.offset_top = -OVERLAY_SIZE.y / 2.0
 	_overlay.offset_bottom = OVERLAY_SIZE.y / 2.0
-	var osb := StyleBoxFlat.new()
-	osb.bg_color = C_BG
-	osb.border_color = C_ACCENT
-	osb.set_border_width_all(OVERLAY_BORDER)
-	osb.set_corner_radius_all(OVERLAY_CORNER)
-	osb.set_content_margin_all(MARGIN)
-	_overlay.add_theme_stylebox_override("panel", osb)
+	_overlay.add_theme_stylebox_override("panel", GameSkin.overlay_box(OVERLAY_BORDER, OVERLAY_CORNER, MARGIN))
 	# The final sky (ending card only), drawn behind the card's content: wordless (backlog slice 2b).
 	_ending_sky = EndingSky.new()
 	_ending_sky.smog_col = C_SMOG
@@ -301,8 +300,10 @@ func _build_ui() -> void:
 	_roll_text.visible = false
 	# The player scrolling the list themselves stops the roll-up (it never pulls the view back).
 	_roll_text.gui_input.connect(func(ev: InputEvent):
-		if (ev is InputEventMouseButton or ev is InputEventPanGesture) and _roll_tween:
-			_roll_tween.kill())
+		if ev is InputEventMouseButton or ev is InputEventPanGesture:
+			_roll_user_scrolled = true  # nor does the reveal's row-by-row scroll afterwards (QA 12-09)
+			if _roll_tween:
+				_roll_tween.kill())
 	ov.add_child(_roll_text)
 	# Then what the directives did (ShiftSim.payoff_lines), between the list and the named line.
 	_roll_payoff = _rich(RECAP_FONT)
@@ -341,16 +342,7 @@ func _build_concluded_slot() -> void:
 	_concluded_slot.offset_right = -MARGIN
 	_concluded_slot.offset_top = MARGIN
 	_concluded_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = C_BG.darkened(0.06)
-	sb.border_color = C_DEAD
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(4)
-	sb.content_margin_left = PAD * 0.75
-	sb.content_margin_right = PAD * 0.75
-	sb.content_margin_top = 4
-	sb.content_margin_bottom = 4
-	_concluded_slot.add_theme_stylebox_override("panel", sb)
+	_concluded_slot.add_theme_stylebox_override("panel", GameSkin.concluded_box(PAD * 0.75, 4))
 	_concluded_text = _label("", 16)
 	_concluded_text.add_theme_color_override("font_color", C_DEAD)
 	_concluded_slot.add_child(_concluded_text)
@@ -582,13 +574,7 @@ func _build_citation_slip() -> void:
 	_file_box.add_child(_citation_holder)
 	_citation = PanelContainer.new()
 	_citation.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color("#fbe9e9")
-	sb.border_color = C_CITATION
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(4)
-	sb.set_content_margin_all(PAD * 0.75)
-	_citation.add_theme_stylebox_override("panel", sb)
+	_citation.add_theme_stylebox_override("panel", GameSkin.citation_box(PAD * 0.75))
 	_citation_text = _rich(15)
 	_citation_text.fit_content = true
 	_citation_text.scroll_active = false
@@ -624,8 +610,7 @@ func _show_citation(slip: Dictionary, file_no: int) -> void:
 func _label(text: String, size: int) -> Label:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_font_size_override("font_size", size)
-	l.add_theme_color_override("font_color", C_INK)
+	GameSkin.style_label(l, size)
 	return l
 
 
@@ -634,21 +619,14 @@ func _rich(size: int) -> RichTextLabel:
 	r.bbcode_enabled = true
 	r.fit_content = false
 	r.scroll_active = true
-	r.add_theme_font_size_override("normal_font_size", size)
-	r.add_theme_font_size_override("bold_font_size", size)
-	r.add_theme_color_override("default_color", C_INK)
+	GameSkin.style_rich(r, size)
 	return r
 
 
 func _panel(child: Control) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color.WHITE
-	sb.border_color = C_INK
-	sb.set_border_width_all(2)
-	sb.set_content_margin_all(PAD)
-	p.add_theme_stylebox_override("panel", sb)
+	p.add_theme_stylebox_override("panel", GameSkin.panel_box(PAD))
 	p.add_child(child)
 	return p
 
@@ -657,7 +635,7 @@ func _button(text: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(160, 48)
-	b.add_theme_font_size_override("font_size", 18)
+	GameSkin.style_button(b)
 	# Shortcuts drive the desk; a focused button would also eat Enter/Space and re-press itself.
 	b.focus_mode = Control.FOCUS_NONE
 	b.pressed.connect(cb)
@@ -670,23 +648,12 @@ func _stamp_button(text: String, col: Color, cb: Callable) -> Button:
 	b.custom_minimum_size = STAMP_SIZE
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.add_theme_font_size_override("font_size", STAMP_FONT)
-	var looks := {
-		"normal": [Color.WHITE, col],
-		"hover": [Color.WHITE.lerp(col, 0.15), col],
-		"pressed": [col, col.darkened(0.2)],
-		"disabled": [C_BG.darkened(0.04), C_SMOG.lightened(0.4)],
-	}
-	for state: String in looks:
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = looks[state][0]
-		sb.border_color = looks[state][1]
-		sb.set_border_width_all(4)
-		sb.set_corner_radius_all(6)
-		b.add_theme_stylebox_override(state, sb)
-	b.add_theme_color_override("font_color", col.darkened(0.2))
-	b.add_theme_color_override("font_hover_color", col.darkened(0.3))
-	b.add_theme_color_override("font_pressed_color", Color.WHITE)
-	b.add_theme_color_override("font_disabled_color", C_SMOG.lightened(0.3))
+	var boxes := GameSkin.stamp_boxes(col)
+	for state: String in boxes:
+		b.add_theme_stylebox_override(state, boxes[state])
+	var fonts := GameSkin.stamp_font_colors(col)
+	for key: String in fonts:
+		b.add_theme_color_override(key, fonts[key])
 	return b
 
 
@@ -1145,8 +1112,9 @@ func _show_ending() -> void:
 	_overlay_text.text = txt
 	_clear_overlay_buttons()
 	_ending_button = _button(START_OVER_TEXT, func():
-		if _reveal_skippable():  # during the names reveal the button reads "Skip" and shows the card at once
-			_finish_reveal()
+		if _reveal_skippable():  # during the reveal the button reads "Skip" and shows the card at once
+			if _sky_tween.get_total_elapsed_time() >= SKIP_ARM:
+				_finish_reveal()
 			return
 		if _tick_tween:
 			_tick_tween.kill()
@@ -1162,7 +1130,7 @@ func _show_ending() -> void:
 
 ## The ending card opens on its sky alone (sim.smog(), the Glass colour): the sky fades in at full strength
 ## and holds, then settles to its faint tint while the words fade in over it (wordless; backlog slice 2b).
-## The Start over button stays usable throughout.
+## The ending button stays usable throughout: it reads Skip until the reveal is in, then Start over.
 func _show_final_sky() -> void:
 	if _sky_tween:
 		_sky_tween.kill()
@@ -1188,11 +1156,11 @@ func _add_reveal(tw: Tween) -> void:
 	for t: Control in [_roll_payoff, _roll_named, _overlay_text]:
 		t.self_modulate.a = 0.0
 	var step := _reveal_dead_step()
-	tw.tween_callback(_set_skip_label.bind(true))
+	_set_skip_label(true)  # from the first frame: the sky alone is part of the reveal
 	for i in _reveal_marks.size():
 		tw.tween_callback(_reveal_dead_name.bind(i))
 		tw.tween_interval(step)
-	tw.tween_callback(func() -> void: _roll_text.visible_characters = -1)
+	tw.tween_callback(_reveal_others)
 	if _reveal_living > 0:
 		tw.tween_interval(REVEAL_OTHERS_HOLD)
 	if _has_payoffs():
@@ -1227,23 +1195,49 @@ func _reveal_total() -> float:
 	return t + REVEAL_FADE + REVEAL_SILENCE + REVEAL_FADE
 
 
+## All of the list at once, "{n} still counting down." included, scrolled into view (QA 12-09: it was read
+## unseen under a long list until the roll-up).
+func _reveal_others() -> void:
+	_roll_text.visible_characters = -1
+	if _reveal_living > 0 and not _roll_user_scrolled:
+		var bar := _roll_text.get_v_scroll_bar()
+		bar.value = bar.max_value - bar.page
+
+
 func _reveal_dead_name(i: int) -> void:
 	_roll_text.visible_characters = _reveal_marks[i]
-	_roll_text.scroll_to_line(_roll_text.get_character_line(_reveal_marks[i] - 1))  # a long list: keep the new name in view
+	_scroll_to_dead_row(i)  # a long list: keep the new name in view
 	_heartbeat.stop()  # each name gets its own beat, even when the names come faster than one beat
 	_heartbeat.play(REVEAL_BPM, 1)
 
 
+## The dead names sit in one [table], which RichTextLabel counts as ONE line, so scrolling to a name's
+## line always lands on the table's top (QA 12-09). Scroll by row instead: the table's height split into
+## its rows (assumes no cell wraps: ROLL_COLUMNS and the no-wrap tests keep it so), and only far enough down that the row of name i is fully in view.
+func _scroll_to_dead_row(i: int) -> void:
+	var table_line := _roll_text.get_character_line(_reveal_marks[i] - 1)
+	var rows := ceili(_reveal_marks.size() / float(ROLL_COLUMNS))
+	if table_line < 0 or rows <= 0 or _roll_user_scrolled:
+		return
+	var row_h := _roll_text.get_line_height(table_line) / float(rows)
+	var bottom := _roll_text.get_line_offset(table_line) + (floori(i / float(ROLL_COLUMNS)) + 1) * row_h
+	var bar := _roll_text.get_v_scroll_bar()
+	if bottom > bar.value + bar.page:
+		bar.value = bottom - bar.page
+
+
 func _reveal_named() -> void:
+	if _named_revealed:
+		return
+	_named_revealed = true
 	if _reveal_named_dead and _flat_hz > 0.0:
 		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
 
 
-## Enter skips the reveal only once the sky has settled (an Enter while the sky is alone still starts over,
-## as before; tested). Afterwards Enter starts over.
+## Enter (or a click) skips the reveal while any of it is still running, the sky alone included (Ending
+## polish (a): an early Enter used to start over and wipe the ending unseen). Afterwards Enter starts over.
 func _reveal_skippable() -> bool:
-	return _sky_tween != null and _sky_tween.is_valid() and _sky_tween.is_running() \
-		and _sky_tween.get_total_elapsed_time() >= SKY_REVEAL
+	return _sky_tween != null and _sky_tween.is_valid() and _sky_tween.is_running()
 
 
 ## Shows the whole ending card at once (Enter during the reveal); the roll-up follows after its usual pause.
@@ -1258,6 +1252,7 @@ func _finish_reveal() -> void:
 	_set_skip_label(false)
 	if not _heartbeat.is_flatlining():
 		_heartbeat.stop()
+	_reveal_named()  # a skip still lets a dead Mira flatline (once)
 	if _roll_tween and _roll_tween.is_valid():
 		_roll_tween.kill()
 		_roll_tween = create_tween()
@@ -1270,8 +1265,8 @@ func _ending_words() -> Array[Control]:
 	return [_roll_text, _roll_payoff, _roll_named, _overlay_text]
 
 
-## The roll call (ShiftSim.roll_call): title, the approved unnamed names in ROLL_COLUMNS columns (scrolls
-## when long), then the directives' payoff lines, then the named citizen alone underneath, so Mira is the
+## The roll call (ShiftSim.roll_call): title, the dead among the approved unnamed names in ROLL_COLUMNS
+## columns (scrolls when long), the living as one count line (roll_call.others), then the directives' payoff lines, then the named citizen alone underneath, so Mira is the
 ## last name read before the ending.
 func _show_roll_call(rc: Dictionary) -> void:
 	if _roll_tween:
@@ -1283,6 +1278,8 @@ func _show_roll_call(rc: Dictionary) -> void:
 	_reveal_marks.clear()
 	_reveal_living = 0
 	_reveal_named_dead = false
+	_named_revealed = false
+	_roll_user_scrolled = false
 	if rc.is_empty():
 		_roll_text.visible = false
 		_roll_payoff.visible = false
@@ -1291,7 +1288,7 @@ func _show_roll_call(rc: Dictionary) -> void:
 	var txt := "[center][b]%s[/b][/center]\n" % _bb_escape(String(rc["title"]))
 	var lines: Array = rc["lines"]
 	var dead: Array = rc.get("dead", [])
-	# The dead first, each in full (ink), then the living (muted), in desk order within each group.
+	# The dead each in full (ink), in desk order; the living are only counted (roll_call.others) since Ending polish (b).
 	var dead_lines: Array[String] = []
 	var living_lines: Array[String] = []
 	for i in lines.size():
@@ -1300,13 +1297,16 @@ func _show_roll_call(rc: Dictionary) -> void:
 		else:
 			living_lines.append(String(lines[i]))
 	_reveal_living = living_lines.size()
-	if not lines.is_empty():
+	# No dead names: the list is just the title and the count, so it shrinks to fit and leaves no gap (QA 12-09).
+	_roll_text.size_flags_vertical = Control.SIZE_EXPAND_FILL if not dead_lines.is_empty() else Control.SIZE_SHRINK_BEGIN
+	_roll_text.custom_minimum_size.y = ROLL_MIN_H if not dead_lines.is_empty() else 0.0
+	_roll_text.fit_content = dead_lines.is_empty()
+	# Ending polish (b): only the dead are named; the living are a count ("{n} still counting down.").
+	if not dead_lines.is_empty():
 		txt += "[table=%d]" % ROLL_COLUMNS
 		for l: String in dead_lines:
 			txt += "[cell expand=1][color=#%s]%s[/color][/cell]" % [C_ROLL_DEAD.to_html(false), _bb_escape(l)]
-		for l: String in living_lines:
-			txt += "[cell expand=1]%s[/cell]" % _bb_escape(l)
-		for i in range((ROLL_COLUMNS - lines.size() % ROLL_COLUMNS) % ROLL_COLUMNS):
+		for i in range((ROLL_COLUMNS - dead_lines.size() % ROLL_COLUMNS) % ROLL_COLUMNS):
 			txt += "[cell expand=1] [/cell]"
 		txt += "[/table]"
 	var others := String(sim.content["endings"].get("roll_call", {}).get("others", "")) if sim else ""

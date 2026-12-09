@@ -46,6 +46,7 @@ func _run() -> void:
 	_test_balance_pass()
 	_test_endings_honesty()
 	_test_reachability_sweep()
+	_test_honest_fallbacks()
 	await _test_boot()
 	await _test_desk_citation()
 	_test_tutorial_data()
@@ -87,6 +88,9 @@ func _run() -> void:
 	_test_stamp_sound()
 	await _test_desk_stamp_sound()
 	await _test_desk_shake()
+	await _test_skin()
+	await _test_skin_slice2a()
+	await _test_skin_slice2b()
 	_test_shift_summary()
 	_test_words_pass()
 	await _test_desk_shift_summary()
@@ -120,6 +124,9 @@ func _run() -> void:
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
 	await _test_desk_roll_words()
+	await _test_sky_alone_enter()
+	_test_ending_polish_texts()
+	await _test_roll_call_no_wrap()
 	await _test_suite_watchdog()
 	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
 	print("%d passed, %d failed" % [passed, failed])
@@ -276,7 +283,10 @@ func _test_endings_reachable() -> void:
 		for i in SLICE_DAYS:
 			choices.append(opts[x % opts.size()])
 			x = x / opts.size()
-		for policy in ["rules", "kind"]:
+		# MIGRATED (Honest fallbacks 2026-12-09, logged): + "approve_all" (the golden's own play style), because
+		# Rubber Stamp (compliance < 0) is only reached by a clerk who stamps against the rules. Same rule: every
+		# in_slice ending must be reached by some enumerated plausible run.
+		for policy in ["rules", "kind", "approve_all"]:
 			for peek in [false, true]:
 				var e := play(11, policy, choices, peek).ending()
 				reached[e["id"]] = true
@@ -420,6 +430,50 @@ func _test_endings_honesty() -> void:
 	check(grey.ending()["id"] != "caretaker" and int(grey.scores["planet"]) > 70, "endings honesty: pinned seed 42 (approve all, refuse, vents) ends grey and not Caretaker")
 
 
+# Honest fallbacks (Playtest #2, 2026-12-09): nothing falls through to Model Employee dishonestly. Its text
+# ("You are given a seat on the Board") must only close a run that opened no vents, broadcast nothing and
+# kept compliance >= 0; the vents always end on a robot (Caretaker or Empty Tray), negative compliance on
+# Rubber Stamp. Every policy x every directive plan below x peek, seeds 0-19.
+func _test_honest_fallbacks() -> void:
+	var ids: Array = []
+	for e: Dictionary in content["endings"]["endings"]:
+		ids.append(String(e["id"]))
+	check(ids == ["caretaker", "whistleblower", "dead_air", "empty_tray", "rubber_stamp", "model_employee"], "honest fallbacks: endings checked in the agreed order (got %s)" % [ids])
+	check((content["endings"]["endings"][ids.size() - 1]["conditions"] as Array).is_empty(), "honest fallbacks: Model Employee is still the unconditional fallback")
+	var plans := [_all("comply"), _all("refuse"), _all("fudge"),
+		["comply", "comply", "comply", "comply", "comply", "comply", "fudge"],
+		["refuse", "refuse", "refuse", "refuse", "refuse", "refuse", "fudge"],
+		["fudge", "fudge", "fudge", "fudge", "fudge", "fudge", "comply"]]
+	var bad_seat := 0
+	var bad_vents := 0
+	var bad_stamp := 0
+	var seen := {}
+	for s in 20:
+		for pol: String in ["rules", "kind", "approve_all"]:
+			for plan: Array in plans:
+				for pk: bool in [false, true]:
+					var sim := play(s, pol, plan, pk)
+					var id := String(sim.ending()["id"])
+					seen[id] = true
+					var vents := bool(sim.flags.get("vents_opened", false))
+					if id == "model_employee" and (vents or bool(sim.flags.get("broadcast", false)) or int(sim.scores["compliance"]) < 0):
+						bad_seat += 1
+					if vents and not bool(sim.flags.get("broadcast", false)) and not (id in ["caretaker", "empty_tray"]):
+						bad_vents += 1
+					if id == "rubber_stamp" and int(sim.scores["compliance"]) >= 0:
+						bad_stamp += 1
+	check(bad_seat == 0, "honest fallbacks: Model Employee never follows open vents, a broadcast or compliance < 0 (got %d)" % bad_seat)
+	check(bad_vents == 0, "honest fallbacks: opening the vents always ends on the robot (Caretaker or Empty Tray) (got %d)" % bad_vents)
+	check(bad_stamp == 0, "honest fallbacks: Rubber Stamp only with compliance < 0 (got %d)" % bad_stamp)
+	# QA 12-09: most Empty Tray runs are a rules stamper whose conscience gave out under a half-clean sky
+	# (planet 30-70), so its text must make no claim that the planet is dead.
+	for e: Dictionary in content["endings"]["endings"]:
+		if String(e["id"]) == "empty_tray":
+			check(not String(e["text"]).to_lower().contains("plant") and not String(e["text"]).to_lower().contains("dead"), "honest fallbacks: Empty Tray's text makes no dead-planet claim (it also closes grey-sky runs)")
+	for id: String in ["caretaker", "empty_tray", "rubber_stamp", "model_employee"]:
+		check(seen.has(id), "honest fallbacks: %s is reached by at least one plan in this sweep" % id)
+
+
 # ---------- reachability sweep (Playtest #2) ----------
 
 ## One plausible human run: stamp policy ("rules", "kind" from shift kind_from, "approve_all", "deny_all",
@@ -479,6 +533,9 @@ func _test_reachability_sweep() -> void:
 		["incurious rebel (rules, comply, never peeks, broadcast)", "rules", 1, broadcast_late, false, "dead_air", 200],
 		["converted after the reveal (kind from shift 5, comply, vents)", "kind", 5, vents_late, false, "caretaker", 170],
 		["protects Mira only (rules + deny Mira, comply, vents)", "mira_no", 1, vents_late, false, "caretaker", 90],
+		["rubber stamper (approve all, comply)", "approve_all", 1, comply, false, "rubber_stamp", 55],  # measured 66 (12-09): the rest keep compliance >= 0 and earn the seat honestly
+		["grey vents (approve all, comply, vents)", "approve_all", 1, vents_late, false, "empty_tray", 200],
+		["vents without conscience (rules, comply, vents)", "rules", 1, vents_late, false, "empty_tray", 200],
 	]
 	for st: Array in strategies:
 		var hits := 0
@@ -756,6 +813,7 @@ func _test_desk_keys() -> void:
 	_test_key_events(desk)
 	check(desk.handle_key(KEY_ENTER), "Enter clocks out")
 	check(String(desk._overlay_text.text).contains(String(desk.sim.ending()["title"])), "Enter shows the ending")
+	_skip_reveal(desk)  # Ending polish (a): the first Enter on the ending card skips its reveal
 	check(desk.handle_key(KEY_ENTER) and int(desk.sim.day) == 1 and desk.sim.history.is_empty(), "Enter starts over on the ending card")
 	desk.queue_free()
 	await process_frame
@@ -877,6 +935,7 @@ func _test_desk_polish() -> void:
 	await _settle()
 	check(is_equal_approx(desk._file_card.modulate.a, 0.0) and not desk._file_ghost.visible, "desk is empty and still at the end of the run")
 	desk._show_ending()
+	_skip_reveal(desk)  # Ending polish (a): the first press skips the reveal
 	desk._overlay_buttons.get_child(0).pressed.emit()
 	desk._begin_cases()
 	await _settle()
@@ -1677,6 +1736,8 @@ func _test_desk_ending_recap() -> void:
 					sim.flags[cond["flag"]] = true
 				else:
 					sim.scores[cond["score"]] = int(cond["value"]) + (1 if String(cond["op"]).begins_with(">") else -1)
+			if (e["conditions"] as Array).is_empty():  # MIGRATED setup (Honest fallbacks 12-09, logged): the fallback now needs compliance >= 0 (Rubber Stamp takes < 0); assertion unchanged
+				sim.scores["compliance"] = 0
 			if gone:
 				sim.named_years["mira"] = 0.0
 			desk.sim = sim
@@ -1689,6 +1750,7 @@ func _test_desk_ending_recap() -> void:
 			fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "ending %s (gone=%s) fits without scrolling" % [e["id"], gone])
 	check(shows, "every ending card shows its text and the 'your choices' recap")
 	check(fits, "every ending card with its recap fits the overlay without scrolling (1280x720)")
+	_skip_reveal(desk)  # Ending polish (a)
 	check(desk.handle_key(KEY_ENTER) and int(desk.sim.day) == 1 and desk.sim.directive_log.is_empty(), "Start over clears the directive log")
 	check(desk.sim.flags.is_empty() and desk.sim.flag_recap().is_empty(), "Start over clears story flags (no code label or flag recap line carries over)")
 	desk.queue_free()
@@ -1806,6 +1868,8 @@ func _test_desk_story_flags() -> void:
 					s2.flags[cond["flag"]] = true
 				else:
 					s2.scores[cond["score"]] = int(cond["value"]) + (1 if String(cond["op"]).begins_with(">") else -1)
+			if (e["conditions"] as Array).is_empty():  # MIGRATED setup (Honest fallbacks 12-09, logged): the fallback now needs compliance >= 0 (Rubber Stamp takes < 0); assertion unchanged
+				s2.scores["compliance"] = 0
 			s2.named_years["mira"] = 0.0
 			desk.sim = s2
 			desk._show_ending()
@@ -2931,6 +2995,7 @@ func _test_desk_shift_summary() -> void:
 	check(desk._overlay_buttons.get_child_count() == 1, "summary has one button (Clock out on the last shift)")
 	# Start over after a full run: shift 1's summary counts and judges shift 1 alone.
 	desk._show_ending()
+	_skip_reveal(desk)  # Ending polish (a)
 	desk.handle_key(KEY_ENTER)
 	var fresh: ShiftSim = desk.sim
 	check(fresh != null and fresh.day == 1 and fresh.shift_start_compliance == 0, "Start over: a fresh run, compliance baseline 0")
@@ -4239,6 +4304,7 @@ func _test_desk_death() -> void:
 	check(words_fit, "death UI: every level's death word fits on the stamped file at 1280x720")
 	# Start over (the ending card's button) gives both portraits their colours back and silences the flatline.
 	desk._show_ending()
+	_skip_reveal(desk)  # Ending polish (a): the first press skips the reveal
 	var restart: Button = desk._overlay_buttons.get_child(desk._overlay_buttons.get_child_count() - 1)
 	restart.pressed.emit()
 	check(not desk._glass_portrait.dead and not desk._ghost_portrait.dead and not desk._heartbeat.is_sounding(), "death UI: Start over clears the grey portraits and the flatline")
@@ -4374,6 +4440,7 @@ func _test_desk_concluded() -> void:
 	while not bool(desk.sim.cases[desk.case_index]["named"]):
 		desk._stamp("deny")
 	desk._show_ending()
+	_skip_reveal(desk)  # Ending polish (a): the first press skips the reveal
 	var restart: Button = desk._overlay_buttons.get_child(desk._overlay_buttons.get_child_count() - 1)
 	restart.pressed.emit()
 	await create_timer(desk.CONCLUDE_HOLD + desk.SLIDE_TIME + 0.3).timeout
@@ -4556,14 +4623,15 @@ func _test_roll_call_sim() -> void:
 		for h: Dictionary in s2.history:
 			if h["verdict"] == "approve" and not h["named"]:
 				if bool(h["killed"]):
-					found = String(lines2[k]) == "%s  -  %.1f %s  -  %s" % [h["name"], float(h["years_before"]), cur, dead]
+					# INTENT CHANGE (Ending polish (c), 2026-12-09): the narrative's dead line adds "taken".
+					found = String(lines2[k]) == "%s  -  %.1f %s taken  -  %s" % [h["name"], float(h["years_before"]), cur, dead]
 					break
 				k += 1
 		if found:
 			break
-	check(found, "roll call: an unnamed citizen killed by an approval reads '<name>  -  <all their years> %s  -  %s'" % [cur, dead])
+	check(found, "roll call: an unnamed citizen killed by an approval reads '<name>  -  <all their years> %s taken  -  %s'" % [cur, dead])
 	check(String(r["title"]) == String(rc["title"]), "roll call: title from data/endings.json roll_call")
-	check(r["named"].size() == content["citizens"]["named"].size() and String(r["named"][-1]) == "%s  -  %.1f %s  -  %s" % [mira_name, _named_start(content, "mira"), cur, dead], "roll call: Mira last, every year spent, %s: %s" % [dead, r["named"]])
+	check(r["named"].size() == content["citizens"]["named"].size() and String(r["named"][-1]) == "%s  -  %.1f %s taken  -  %s" % [mira_name, _named_start(content, "mira"), cur, dead], "roll call: Mira last, every year spent, %s: %s" % [dead, r["named"]])
 	var braces := true
 	for line: String in r["lines"] + r["named"]:
 		braces = braces and not line.contains("{") and not line.contains("}")
@@ -4637,9 +4705,11 @@ func _test_desk_roll_call() -> void:
 	check(view == Vector2(1280, 720), "roll call test runs at a true 1280x720 desk")
 	# Approve-all, the longest roll call; a planted marker on one name must show literally.
 	var sim := play(9, "approve_all", _all("refuse"), true)
+	# Ending polish (b): only dead names are shown, so the marker goes on a dead one (one is killed if none is).
 	for h: Dictionary in sim.history:
 		if h["verdict"] == "approve" and not h["named"]:
 			h["name"] = String(h["name"]) + BB_MARK
+			h["years_after"] = 0.0
 			break
 	desk.sim = sim
 	desk._show_ending()
@@ -4650,16 +4720,50 @@ func _test_desk_roll_call() -> void:
 	check(is_equal_approx(ov.size.x, view.x - 2.0 * desk.MARGIN) and is_equal_approx(ov.size.y, view.y - 2.0 * desk.MARGIN), "ending: its own full-screen card, not overflowing (%s in %s)" % [ov.size, view])
 	check(desk._roll_text.visible and desk._roll_named.visible, "ending: roll call shown")
 	var parsed := String(desk._roll_text.get_parsed_text())
+	# INTENT CHANGE (Ending polish (b), 2026-12-09, allowed by the item): was "the roll call shows its title and
+	# every approved name"; now every DEAD name in full, no living name, and the living as one count line.
 	var all_in := parsed.contains(String(r["title"]))
-	for line: String in r["lines"]:
-		all_in = all_in and _check_soft(parsed.contains(line), "ending roll call shows: %s" % line)
-	check(all_in, "ending: the roll call shows its title and every approved name")
+	var n_living := 0
+	for i in r["lines"].size():
+		var line := String(r["lines"][i])
+		if bool(r["dead"][i]):
+			all_in = all_in and _check_soft(parsed.contains(line), "ending roll call shows the dead: %s" % line)
+		else:
+			n_living += 1
+			all_in = all_in and _check_soft(not parsed.contains(line), "ending roll call does not name the living: %s" % line)
+	var others_line := String(content["endings"]["roll_call"]["others"]).replace("{n}", str(n_living))
+	check(n_living > 0 and r["dead"].has(true), "roll call test: approve-all has living and dead names (%d living)" % n_living)
+	check(all_in and parsed.contains(others_line) and desk._reveal_living == n_living, "ending: the roll call shows its title, every dead name in full, no living name, and '%s'" % others_line)
 	check(parsed.contains(BB_MARK), "ending: roll call names shown literally (escaped)")
 	var named := String(desk._roll_named.get_parsed_text())
 	check(named.contains(String(r["named"][-1])) and not parsed.contains(String(r["named"][-1])), "ending: Mira's line on its own, after the list: %s" % named)
 	check(desk._roll_text.position.y < desk._roll_named.position.y and desk._roll_named.position.y < desk._overlay_text.position.y, "ending: roll call, then Mira, then the ending text")
 	check(desk._roll_named.get_content_height() <= desk._roll_named.size.y + 1.0, "ending: Mira's line is never cut")
 	check(String(desk._overlay_text.get_parsed_text()).contains(String(sim.ending()["title"])), "ending: the ending text still shows under the roll call")
+	# The longest roll call now: every approved name dead (only the dead are listed since Ending polish (b)).
+	for h: Dictionary in sim.history:
+		if h["verdict"] == "approve" and not h["named"]:
+			h["years_after"] = 0.0
+	desk._show_ending()
+	await process_frame
+	await process_frame
+	r = sim.roll_call()
+	var all_listed: bool = not r["dead"].has(false)
+	for line: String in r["lines"]:
+		all_listed = all_listed and _check_soft(String(desk._roll_text.get_parsed_text()).contains(line), "all-dead roll call lists: %s" % line)
+	check(all_listed, "roll call test: every approved name dead and listed (%d)" % r["lines"].size())
+	# get_line_count sees the whole table as one line, so also compare the height with the same count of short names.
+	var real_h: float = desk._roll_text.get_content_height()
+	var short_rc := r.duplicate(true)
+	for i in short_rc["lines"].size():
+		short_rc["lines"][i] = "A B"
+	desk._show_roll_call(short_rc)
+	await process_frame
+	await process_frame
+	check(is_equal_approx(real_h, desk._roll_text.get_content_height()), "ending: no roll call name wraps (%.0f px vs %.0f px with short names)" % [real_h, desk._roll_text.get_content_height()])
+	desk._show_ending()
+	await process_frame
+	await process_frame
 	var rows := ceili(r["lines"].size() / float(desk.ROLL_COLUMNS))
 	check(desk._roll_text.size.y >= desk.ROLL_MIN_H, "ending: the roll call keeps at least %d px" % desk.ROLL_MIN_H)
 	check(desk._roll_text.get_line_count() <= rows + 2, "ending: no roll call name wraps (%d lines for %d rows)" % [desk._roll_text.get_line_count(), rows])
@@ -4674,11 +4778,41 @@ func _test_desk_roll_call() -> void:
 	desk._roll_up()
 	desk._roll_tween.custom_step(1000.0)
 	check(is_equal_approx(bar.value, bar.max_value - bar.page), "ending: the roll call rolls up to its last row (%.0f of %.0f)" % [bar.value, bar.max_value - bar.page])
+	# Roll call reveal scroll (QA 12-09): the table is one line, so each revealed dead name scrolls by ROW;
+	# names past the fold come into view as they are read, never only at the roll-up; no needless scroll.
+	desk._roll_user_scrolled = false  # the wheel test above scrolled it
+	bar.value = 0.0
+	desk._reveal_dead_name(0)
+	check(is_zero_approx(bar.value), "ending reveal: the first dead name does not scroll the list")
+	var n_dead: int = desk._reveal_marks.size()
+	var t_line: int = desk._roll_text.get_character_line(desk._reveal_marks[0] - 1)
+	var row_px: float = desk._roll_text.get_line_height(t_line) / float(ceili(n_dead / float(desk.ROLL_COLUMNS)))
+	var t_top: float = desk._roll_text.get_line_offset(t_line)
+	var in_view := true
+	var scrolled := false
+	for i in n_dead:
+		desk._reveal_dead_name(i)
+		var r_top := t_top + floori(i / float(desk.ROLL_COLUMNS)) * row_px
+		scrolled = scrolled or bar.value > 0.0
+		in_view = in_view and _check_soft(r_top >= bar.value - 1.0 and r_top + row_px <= bar.value + bar.page + 1.0, "ending reveal: dead name %d of %d is in view when revealed (row %.0f-%.0f, view %.0f-%.0f)" % [i + 1, n_dead, r_top, r_top + row_px, bar.value, bar.value + bar.page])
+	check(in_view and scrolled, "ending reveal: a long all-dead roll call scrolls row by row so every name is seen as it is revealed (%d names)" % n_dead)
+	check(bar.value >= bar.max_value - bar.page - row_px, "ending reveal: the last dead name leaves the list at its last row (%.0f of %.0f)" % [bar.value, bar.max_value - bar.page])
+	# A player who scrolls back up to reread is never pulled down by the next beat (QA 12-09).
+	desk._roll_user_scrolled = true
+	bar.value = 0.0
+	desk._reveal_dead_name(n_dead - 1)
+	check(is_zero_approx(bar.value), "ending reveal: after the player scrolls, a revealed name does not move the view")
+	desk._roll_user_scrolled = false
+	desk._roll_text.visible_characters = -1
+	desk._heartbeat.stop()
 	check(desk._roll_named.get_global_rect().end.y <= desk._overlay_text.get_global_rect().position.y and desk._overlay_text.get_global_rect().end.y <= desk._overlay_buttons.get_global_rect().position.y, "ending: Mira's line and the ending text never overlap")
 	# Worst case at 1280x720: every ending, Mira gone, both story-flag lines, approve-all names: nothing off the card.
 	var worst := true
 	for e: Dictionary in content["endings"]["endings"]:
 		var s3 := play(9, "approve_all", _all("refuse"), true)
+		for h: Dictionary in s3.history:  # every name dead: the longest list the card can show (Ending polish (b))
+			if h["verdict"] == "approve" and not h["named"]:
+				h["years_after"] = 0.0
 		s3.flags = {}
 		for f: String in content["endings"]["recap"]["flag_lines"]:
 			s3.flags[f] = true
@@ -4687,6 +4821,8 @@ func _test_desk_roll_call() -> void:
 				s3.flags[cond["flag"]] = true
 			else:
 				s3.scores[cond["score"]] = int(cond["value"]) + (1 if String(cond["op"]).begins_with(">") else -1)
+		if (e["conditions"] as Array).is_empty():  # MIGRATED setup (Honest fallbacks 12-09, logged): the fallback now needs compliance >= 0 (Rubber Stamp takes < 0); assertion unchanged
+			s3.scores["compliance"] = 0
 		desk.sim = s3
 		desk._show_ending()
 		await process_frame
@@ -4695,6 +4831,7 @@ func _test_desk_roll_call() -> void:
 		worst = worst and _check_soft(desk._roll_text.size.y >= desk.ROLL_MIN_H and desk._overlay_text.get_content_height() <= desk._overlay_text.size.y + 1.0, "ending %s worst case: roll call %.0f px, ending text not cut" % [e["id"], desk._roll_text.size.y])
 	check(worst, "every ending, Mira gone, both flag lines, a long roll call: fits the full-screen card at 1280x720")
 	# Start over: the next card is the centred one again, no roll call.
+	_skip_reveal(desk)  # Ending polish (a)
 	check(desk.handle_key(KEY_ENTER), "ending: Enter starts over")
 	await process_frame
 	check(is_equal_approx(desk._overlay.offset_right - desk._overlay.offset_left, desk.OVERLAY_SIZE.x) and is_equal_approx(desk._overlay.offset_bottom - desk._overlay.offset_top, desk.OVERLAY_SIZE.y) and desk._overlay.anchor_left == 0.5, "Start over: the intro card is the centred card again")
@@ -4809,6 +4946,9 @@ func _test_desk_payoffs() -> void:
 		sim.end_shift()
 	for f: String in alt["endings"]["recap"]["flag_lines"]:
 		sim.flags[f] = true
+	for h: Dictionary in sim.history:  # every name dead: the longest list the card shows since Ending polish (b)
+		if h["verdict"] == "approve" and not h["named"]:
+			h["years_after"] = 0.0
 	var lines := sim.payoff_lines()
 	check(lines.size() == payoffs.size(), "desk payoffs: worst-case run has %d payoff lines" % lines.size())
 	desk.sim = sim
@@ -4841,6 +4981,7 @@ func _test_desk_payoffs() -> void:
 	desk.sim = sim
 	desk._show_ending()
 	await process_frame
+	_skip_reveal(desk)  # Ending polish (a)
 	check(desk.handle_key(KEY_ENTER), "ending: Enter starts over")
 	await process_frame
 	check(not desk._roll_payoff.visible and String(desk._roll_payoff.text) == "", "Start over: no payoff lines on the intro card")
@@ -4977,14 +5118,19 @@ func _test_desk_ending_sky() -> void:
 	# Note: the golden bots' planet scores can move with data (e.g. "Mira reaches more players"); approve-all
 	# (planet ~100) vs deny-all (planet < 0) is a wide gap, but re-check it if either plan changes.
 	check(smogs[0] > smogs[1], "final sky: approve-all leaves a smoggier sky than deny-all (%.2f vs %.2f)" % [smogs[0], smogs[1]])
-	# Start over (mid-reveal) and any later centred card: no sky, fade stopped.
+	# Start over and any later centred card: no sky, fade stopped.
+	# INTENT CHANGE (Ending polish, 2026-12-09, allowed by the item): was "Enter starts over, even while the sky is
+	# still alone"; now that Enter skips the reveal (no new run, see _test_sky_alone_enter) and the next one starts over.
 	desk._show_ending()
-	check(desk.handle_key(KEY_ENTER), "final sky: Enter starts over, even while the sky is still alone")
+	var sim_alone: ShiftSim = desk.sim
+	desk._sky_tween.custom_step(desk.SKIP_ARM)  # past the double-press guard, the sky still alone
+	check(desk.handle_key(KEY_ENTER) and desk.sim == sim_alone, "final sky: Enter while the sky is still alone skips, no new run")
+	check(desk.handle_key(KEY_ENTER) and desk.sim != sim_alone, "final sky: the next Enter starts over")
 	await process_frame
 	var words_back := true
 	for t: Control in desk._ending_words():
 		words_back = words_back and is_equal_approx(t.modulate.a, 1.0)
-	check(not sky.visible and not desk._sky_tween.is_valid() and words_back, "Start over mid-reveal: no final sky on the intro card, fade stopped, its text not left invisible")
+	check(not sky.visible and not desk._sky_tween.is_valid() and words_back, "Start over after a skipped reveal: no final sky on the intro card, fade stopped, its text not left invisible")
 	desk._show_ending()
 	await process_frame
 	desk._show_summary()
@@ -5040,12 +5186,14 @@ func _test_desk_roll_reveal() -> void:
 	var last_dead := 0
 	for l: String in dead_lines:
 		last_dead = maxi(last_dead, parsed.find(l))
-	var first_living := parsed.length()
+	# INTENT CHANGE (Ending polish (b), 2026-12-09, allowed by the item): was "every dead name comes before every
+	# living one"; the living are no longer named, so: no living name at all, and their count comes after the dead.
+	var no_living := true
 	for l: String in living_lines:
-		first_living = mini(first_living, parsed.find(l))
-	check(last_dead < first_living, "reveal: every dead name comes before every living one")
+		no_living = no_living and parsed.find(l) < 0
+	check(no_living, "reveal: no living name is listed, only the dead")
 	var others := String(content["endings"]["roll_call"]["others"]).replace("{n}", str(living_lines.size()))
-	check(parsed.contains(others) and parsed.find(others) > first_living, "reveal: the living are summed up: %s" % others)
+	check(parsed.contains(others) and parsed.find(others) > last_dead, "reveal: the living are summed up after the dead: %s" % others)
 	var marks: Array[int] = desk._reveal_marks
 	var marks_ok: bool = marks.size() == dead_lines.size() and desk._roll_text.visible_characters >= String(rc["title"]).length() and desk._roll_text.visible_characters < parsed.find(dead_lines[0])
 	for k in marks.size():
@@ -5053,10 +5201,12 @@ func _test_desk_roll_reveal() -> void:
 		marks_ok = marks_ok and _check_soft(shown.contains(dead_lines[k]) and (k + 1 == marks.size() or not shown.contains(dead_lines[k + 1])), "reveal mark %d shows dead name %d only" % [k, k])
 	check(marks_ok, "reveal: the roll call opens on its title, then one more dead name per step")
 	check(desk._roll_text.get_total_character_count() == parsed.length(), "reveal: visible_characters counts the parsed text (table cells add no separator) %d vs %d" % [desk._roll_text.get_total_character_count(), parsed.length()])
-	check(desk._ending_button.text == desk.START_OVER_TEXT, "reveal: while the sky is alone the button still starts over")
+	# INTENT CHANGE (Ending polish (a), 2026-12-09, allowed by the item): was "while the sky is alone the button
+	# still starts over"; now the sky alone is part of the reveal, so the button reads Skip from the first frame.
+	check(desk._ending_button.text == desk.SKIP_TEXT and desk._reveal_skippable(), "reveal: while the sky is alone the button already says Skip")
 	check(is_zero_approx(desk._roll_named.self_modulate.a) and is_zero_approx(desk._overlay_text.self_modulate.a) and is_zero_approx(desk._roll_payoff.self_modulate.a), "reveal: Mira, the payoffs and the ending title wait their turn")
 	check(desk._reveal_total() <= desk.REVEAL_MAX, "reveal: %.1f s <= %.0f s" % [desk._reveal_total(), desk.REVEAL_MAX])
-	# Enter while the sky is alone still starts over (protected behaviour), so step past the sky first.
+	# Step past the sky alone to the names (Enter while the sky is alone is checked in _test_sky_alone_enter).
 	var tw: Tween = desk._sky_tween
 	tw.custom_step(desk.SKY_REVEAL + 0.01)
 	check(desk._roll_text.visible_characters == marks[0] and desk._heartbeat.plays == plays0 + 1, "reveal: the first dead name appears with one beat")
@@ -5243,4 +5393,299 @@ func _test_desk_roll_words() -> void:
 	var lim: float = 720.0 - 2.0 * desk.MARGIN
 	check(desk._overlay.get_combined_minimum_size().y <= lim and desk._ending_button.get_global_rect().end.y <= 720.0 - desk.MARGIN + 1.0, "ending (Mira gone + fate + both flag lines): the card and its button stay on screen (min %.0f of %.0f)" % [desk._overlay.get_combined_minimum_size().y, lim])
 	frame.queue_free()
+	await process_frame
+
+
+## Ending polish (a), 2026-12-09: Enter (or a click) while the ending sky is alone must not start over (it
+## wiped the roll call unseen in the playtest #2 build); it skips the reveal, and the NEXT Enter starts over.
+## The button is shown, reading Skip, from the first frame, and stays shown after the skip, after a full
+## reveal and after Start over.
+func _test_sky_alone_enter() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var sim := play(9, "approve_all", _all("refuse"), true)
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	var tw: Tween = desk._sky_tween
+	check(tw.is_running() and tw.get_total_elapsed_time() < desk.SKY_FADE_IN + desk.SKY_HOLD, "sky alone: the test starts while the sky is alone (%.2f s)" % tw.get_total_elapsed_time())
+	check(desk._ending_button.visible and desk._overlay_buttons.visible and desk._ending_button.text == desk.SKIP_TEXT, "sky alone: the button is shown and says Skip from the first frame")
+	# A double Enter/click on Clock out: a press in the first SKIP_ARM seconds does nothing at all.
+	check(desk.handle_key(KEY_ENTER) and desk.sim == sim and tw.is_valid() and tw.is_running() and desk._ending_button.text == desk.SKIP_TEXT, "sky alone: an Enter right as the card opens is ignored (double-press guard)")
+	tw.custom_step(desk.SKIP_ARM)
+	check(tw.get_total_elapsed_time() < desk.SKY_FADE_IN + desk.SKY_HOLD, "sky alone: still alone after the guard")
+	check(desk.handle_key(KEY_ENTER), "sky alone: Enter is handled")
+	check(desk.sim == sim and desk._overlay.anchor_left == 0.0, "sky alone: Enter does not start a new run (still the same sim on the full ending card)")
+	var all_in: bool = not tw.is_valid() and desk._roll_text.visible_characters == -1 and is_equal_approx(desk._ending_sky.modulate.a, 1.0)
+	for t: Control in desk._ending_words():
+		all_in = all_in and is_equal_approx(t.modulate.a, 1.0) and is_equal_approx(t.self_modulate.a, 1.0)
+	check(all_in, "sky alone: Enter skips to the whole ending card")
+	check(desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT, "sky alone: after the skip the button is shown and says Start over")
+	check(desk.handle_key(KEY_ENTER) and desk.sim != sim and int(desk.sim.day) == 1 and desk._overlay.anchor_left == 0.5, "sky alone: the next Enter starts over")
+	await process_frame
+	check(desk._overlay_buttons.get_child_count() == 1 and (desk._overlay_buttons.get_child(0) as Button).visible, "sky alone: after Start over the intro card's button is shown")
+	# A click while the sky is alone skips the same way (the mouse does what the key does).
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	desk._sky_tween.custom_step(desk.SKIP_ARM)
+	desk._overlay_buttons.get_child(0).pressed.emit()
+	check(desk.sim == sim and not desk._sky_tween.is_valid() and desk._roll_text.visible_characters == -1 and desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT, "sky alone: a click skips too, no new run, the button says Start over")
+	# A skip while the sky is alone still lets a dead Mira flatline, once (QA 12-09: "nobody is seen dying").
+	for n: Dictionary in content["citizens"]["named"]:
+		sim.named_years[String(n["id"])] = 0.0
+	var flat0: int = desk._heartbeat.flatlines
+	desk._show_ending()
+	await process_frame
+	desk._sky_tween.custom_step(desk.SKIP_ARM)
+	desk._ending_button.pressed.emit()
+	check(desk._heartbeat.flatlines == flat0 + 1, "sky alone: a skipped reveal still flatlines a dead Mira (%d)" % (desk._heartbeat.flatlines - flat0))
+	desk._reveal_named()
+	check(desk._heartbeat.flatlines == flat0 + 1, "sky alone: never twice")
+	# A full reveal, untouched, ends with the button shown and reading Start over.
+	desk._show_ending()
+	await process_frame
+	desk._sky_tween.custom_step(desk._reveal_total() + 0.1)
+	check(not desk._sky_tween.is_running() and desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT and not desk._reveal_skippable(), "sky alone: after the full reveal the button is shown and says Start over")
+	frame.queue_free()
+	await process_frame
+
+
+## Ending polish (c), 2026-12-09: the narrative's texts, verbatim.
+func _test_ending_polish_texts() -> void:
+	var dead_air := {}
+	for e: Dictionary in content["endings"]["endings"]:
+		if String(e["id"]) == "dead_air":
+			dead_air = e
+	check(String(dead_air.get("text", "")) == "Every screen in the dome shows what the Glass shows. Nobody knows how to read it. You never looked long enough to learn. By lunch the music is back, and the Board calls it a test.", "ending polish: Dead Air text verbatim")
+	check(String(content["endings"]["roll_call"]["dead"]) == "{name}  -  {spent} {currency} taken  -  {dead}", "ending polish: roll_call.dead says 'taken'")
+	var sim := play(9, "approve_all", _all("refuse"), true)
+	sim.named_years[String(content["citizens"]["named"][0]["id"])] = 0.0
+	var rc := sim.roll_call()
+	var truth_dead := String(content["calibration"]["levels"][-1]["labels"].get("retired", ""))
+	check(String(rc["named"][-1]).contains(" taken  -  " + truth_dead), "ending polish: a dead line reads '... taken  -  %s': %s" % [truth_dead, rc["named"][-1]])
+
+
+## Ending polish (a): any press while the ending's reveal runs (the sky alone included) skips it, so a test
+## that starts over from the ending card presses once to skip first. Fails loudly if there was no reveal.
+## Presses the ending button itself (what Enter presses): the old card's button may still be queued for
+## deletion in this frame, and Enter only presses a lone button.
+func _skip_reveal(desk: Control) -> void:
+	var before: ShiftSim = desk.sim
+	var ok: bool = desk._reveal_skippable() and desk._ending_button.text == desk.SKIP_TEXT
+	if desk._sky_tween.get_total_elapsed_time() < desk.SKIP_ARM:
+		desk._sky_tween.custom_step(desk.SKIP_ARM)  # past the double-press guard
+	desk._ending_button.pressed.emit()
+	check(ok and desk.sim == before and not desk._reveal_skippable() and desk._ending_button.text == desk.START_OVER_TEXT, "ending card: the first press skips the reveal (no new run)")
+
+
+
+## Ending polish (d): a dead roll-call cell never wraps, even for the widest real name with the highest district
+## in data/ (the same_name form "{name} of District {district}") and the most years a file can hold (55.0,
+## CaseGen). Also: the others line is exactly "{n} still counting down." and an all-living run has no table.
+func _test_roll_call_no_wrap() -> void:
+	check(String(content["endings"]["roll_call"]["others"]) == "{n} still counting down.", "ending polish: roll_call.others verbatim")
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var sim := play(9, "approve_all", _all("refuse"), true)
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	var font: Font = desk._roll_text.get_theme_font("normal_font")
+	var fs: int = desk.ROLL_FONT
+	var widest := func(names: Array) -> String:
+		var best := ""
+		for n in names:
+			if font.get_string_size(String(n), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > font.get_string_size(best, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x:
+				best = String(n)
+		return best
+	var cz: Dictionary = content["citizens"]
+	var who := "%s %s" % [widest.call(cz["first_names"]), widest.call(cz["last_names"])]
+	var top_district := 0
+	for d in cz["districts"]:
+		top_district = maxi(top_district, int(d))
+	var rcd: Dictionary = content["endings"]["roll_call"]
+	who = String(rcd["same_name"]).replace("{name}", who).replace("{district}", str(top_district)) + " (2)"  # a 2nd same name+district (ShiftSim.roll_call)
+	var truth: Dictionary = content["calibration"]["levels"][-1]["labels"]
+	var worst := String(rcd["dead"]).replace("{name}", who).replace("{spent}", "55.0").replace("{currency}", String(truth["currency"])).replace("{dead}", String(truth["retired"]))
+	var short := String(rcd["dead"]).replace("{name}", "A B").replace("{spent}", "1.0").replace("{currency}", String(truth["currency"])).replace("{dead}", String(truth["retired"]))
+	var counts := []
+	for l: String in [short, worst]:
+		var lines: Array[String] = [l, l, l, l, l, l]
+		desk._show_roll_call({"title": "T", "lines": lines, "dead": [true, true, true, true, true, true], "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": [""]})
+		await process_frame
+		await process_frame
+		counts.append(desk._roll_text.get_content_height())  # a table is one "line" to get_line_count: use the height
+	check(counts[0] == counts[1] and counts[0] > 0, "ending polish: the widest district cell does not wrap (%d px vs %d px for a short name; %s)" % [counts[1], counts[0], worst])
+	# QA 12-09: under a long list, "{n} still counting down." scrolls into view when it is revealed.
+	var many: Array[String] = []
+	var flags := []
+	for i in 40:
+		many.append("%s %d" % [short, i])
+		flags.append(i < 36)
+	desk._show_roll_call({"title": "T", "lines": many, "dead": flags, "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": [""]})
+	await process_frame
+	await process_frame
+	var obar: VScrollBar = desk._roll_text.get_v_scroll_bar()
+	var was_top := obar.max_value > obar.page and is_zero_approx(obar.value)
+	desk._reveal_others()
+	check(was_top and obar.value >= obar.max_value - obar.page - 1.0, "ending reveal: the others line under a long list is scrolled into view (%.0f of %.0f)" % [obar.value, obar.max_value - obar.page])
+	# All living: no table, just the count.
+	var living: Array[String] = ["x", "y"]
+	desk._show_roll_call({"title": "T", "lines": living, "dead": [false, false], "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": [""]})
+	check(not String(desk._roll_text.text).contains("[table") and String(desk._roll_text.get_parsed_text()).contains("2 still counting down.") and desk._reveal_marks.is_empty(), "ending polish: nobody dead -> no table, '2 still counting down.'")
+	# ... and no empty gap under the count (QA 12-09: the A/1/Enter smoke card had ~170 px of nothing).
+	var p_lines: Array[String] = ["A payoff."]
+	desk._show_roll_call({"title": "T", "lines": living, "dead": [false, false], "payoffs": p_lines, "named": ["M"], "named_dead": [false], "fates": [""]})
+	await process_frame
+	await process_frame
+	var gap: float = desk._roll_payoff.global_position.y - (desk._roll_text.global_position.y + desk._roll_text.get_content_height())
+	check(gap < 40.0, "ending polish: nobody dead -> the payoffs sit right under the count (%.0f px gap)" % gap)
+	var d_lines: Array[String] = ["x"]
+	desk._show_roll_call({"title": "T", "lines": d_lines, "dead": [true], "payoffs": p_lines, "named": ["M"], "named_dead": [false], "fates": [""]})
+	await process_frame
+	check(desk._roll_text.size_flags_vertical == Control.SIZE_EXPAND_FILL and desk._roll_text.custom_minimum_size.y == desk.ROLL_MIN_H and not desk._roll_text.fit_content, "ending polish: a dead name gives the list its room back")
+	frame.queue_free()
+	await process_frame
+
+
+## Backlog "Skin layer", slice 1: the desk's palette and style boxes live in scripts/ui/skin.gd, built
+## in code, with NO visual change (every value below is the desk's look before the move).
+func _test_skin() -> void:
+	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	check(not desk_src.contains("StyleBoxFlat.new()"), "skin: desk.gd builds no style boxes itself (Skin does)")
+	check(not desk_src.contains("Color(\"#"), "skin: desk.gd has no hex colour literals (palette in Skin)")
+	var skin_src := FileAccess.get_file_as_string("res://scripts/ui/skin.gd")
+	check(not skin_src.contains(".tres") and not skin_src.contains("load(") and not skin_src.contains(".ttf") and not skin_src.contains(".otf"), "skin: the Theme is built in code (no loaded theme or font files)")
+	var pinned := {"C_BG": "f4efe6", "C_INK": "2b2a33", "C_ACCENT": "d9708f", "C_GOOD": "5c9e7a", "C_SMOG": "6f6a5e", "C_CITATION": "b8323f", "C_DENY": "b8323f", "C_RECAP": "5a5866", "C_DEAD": "4a4852"}
+	var desk_script: GDScript = load("res://scripts/ui/desk.gd")
+	var consts := desk_script.get_script_constant_map()
+	for k: String in pinned:
+		check(consts.has(k) and consts[k] == Color("#" + pinned[k]), "skin: desk %s unchanged (#%s)" % [k, pinned[k]])
+	var th := GameSkin.build_theme()
+	check(th.get_color("font_color", "Label") == Color("#2b2a33") and th.get_font_size("font_size", "Label") == 16 and th.get_color("default_color", "RichTextLabel") == Color("#2b2a33") and th.get_font_size("font_size", "Button") == 18, "skin: build_theme() carries the desk's ink and font sizes")
+	var tpb := th.get_stylebox("panel", "PanelContainer") as StyleBoxFlat
+	check(tpb != null and tpb.bg_color == Color.WHITE and tpb.border_color == Color("#2b2a33") and tpb.border_width_top == 2 and tpb.content_margin_left == 16, "skin: build_theme() carries the desk's panel box (white, ink border 2, padding 16)")
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var sb: StyleBoxFlat = desk._approve.get_theme_stylebox("normal")
+	check(sb.bg_color == Color.WHITE and sb.border_color == Color("#5c9e7a") and sb.border_width_left == 4 and sb.border_width_bottom == 4 and sb.corner_radius_top_left == 6, "skin: APPROVE normal box unchanged (white, green border 4, corner 6)")
+	sb = desk._approve.get_theme_stylebox("hover")
+	check(sb.bg_color == Color.WHITE.lerp(Color("#5c9e7a"), 0.15) and sb.border_color == Color("#5c9e7a") and sb.border_width_right == 4 and sb.corner_radius_bottom_left == 6, "skin: APPROVE hover box unchanged (light green tint)")
+	sb = desk._deny.get_theme_stylebox("pressed")
+	check(sb.bg_color == Color("#b8323f") and sb.border_color == Color("#b8323f").darkened(0.2), "skin: DENY pressed box unchanged (fills with its colour)")
+	sb = desk._deny.get_theme_stylebox("disabled")
+	check(sb.bg_color == Color("#f4efe6").darkened(0.04) and sb.border_color == Color("#6f6a5e").lightened(0.4), "skin: disabled stamp box unchanged")
+	check(desk._approve.get_theme_color("font_color") == Color("#5c9e7a").darkened(0.2) and desk._deny.get_theme_color("font_pressed_color") == Color.WHITE and desk._deny.get_theme_color("font_disabled_color") == Color("#6f6a5e").lightened(0.3), "skin: stamp font colours unchanged")
+	check(desk._approve.get_theme_font_size("font_size") == desk.STAMP_FONT, "skin: stamp font size unchanged")
+	sb = desk._overlay.get_theme_stylebox("panel")
+	check(sb.bg_color == Color("#f4efe6") and sb.border_color == Color("#d9708f") and sb.border_width_top == desk.OVERLAY_BORDER and sb.corner_radius_bottom_right == desk.OVERLAY_CORNER and sb.content_margin_left == desk.MARGIN, "skin: overlay card box unchanged")
+	sb = desk._citation.get_theme_stylebox("panel")
+	check(sb.bg_color == Color("#fbe9e9") and sb.border_color == Color("#b8323f") and sb.border_width_right == 2 and sb.corner_radius_top_right == 4 and is_equal_approx(sb.content_margin_top, desk.PAD * 0.75), "skin: citation slip box unchanged")
+	sb = desk._concluded_slot.get_theme_stylebox("panel")
+	check(sb.bg_color == Color("#f4efe6").darkened(0.06) and sb.border_color == Color("#4a4852") and sb.border_width_left == 2 and sb.corner_radius_top_left == 4 and is_equal_approx(sb.content_margin_left, desk.PAD * 0.75) and sb.content_margin_top == 4, "skin: case-concluded tag box unchanged")
+	check(desk.PAD == 16, "skin: desk panel padding unchanged (16)")
+	var pb: StyleBoxFlat = desk._file_card.get_theme_stylebox("panel")
+	check(pb.bg_color == Color.WHITE and pb.border_color == Color("#2b2a33") and pb.border_width_left == 2 and pb.corner_radius_top_left == 0 and pb.content_margin_left == desk.PAD, "skin: desk panel box unchanged (white, ink border 2, square)")
+	desk.queue_free()
+	await process_frame
+
+
+## Skin layer, slice 2a: the title screen, portrait and ending-sky palettes and the title buttons moved into
+## GameSkin with NO visual change. Every value below is the literal the file had before the move.
+func _test_skin_slice2a() -> void:
+	for f: String in ["title_screen", "citizen_portrait", "ending_sky"]:
+		var src := FileAccess.get_file_as_string("res://scripts/ui/%s.gd" % f)
+		var lit := RegEx.create_from_string("Color\\(\\s*[0-9.]|Color\\.html\\(")
+		check(not src.contains("Color(\"#") and lit.search(src) == null and not src.contains("StyleBoxFlat.new()"), "skin 2a: %s.gd has no hex colours or style boxes of its own" % f)
+	var pins := {
+		"title_screen": {"C_INK": "2b2a33", "C_ACCENT": "d9708f", "SKY_TOP": "f6d6df", "SKY_BOTTOM": "f4efe6", "GROUND": "e6d9c6", "SUN": "f7c9a0"},
+		"citizen_portrait": {"BACKDROP": "f1c6d3", "JUMPER": "bfe3f0", "SKIN": "f2cfb6", "SKIN_OLD": "e6d5c8", "HAIR_YOUNG": "5a3b2e", "HAIR_GREY": "a9a39a", "HAIR_WHITE": "eeeae4", "INK": "2b2a33", "BLUSH": "e8909f"},
+		"ending_sky": {"SKY_CLEAN": "bfe3f0", "SUN_CLEAN": "ffd98a", "SUN_SMOG": "8a8070"},
+	}
+	for f: String in pins:
+		var consts := (load("res://scripts/ui/%s.gd" % f) as GDScript).get_script_constant_map()
+		for k: String in pins[f]:
+			check(consts.has(k) and consts[k] == Color("#" + pins[f][k]), "skin 2a: %s %s unchanged (#%s)" % [f, k, pins[f][k]])
+	var tc := (load("res://scripts/ui/title_screen.gd") as GDScript).get_script_constant_map()
+	check(tc["DOME_FILL"] == Color(1, 1, 1, 0.28) and tc["DOME_RIM"] == Color(1, 1, 1, 0.75), "skin 2a: title dome fill and rim unchanged")
+	check(tc["TOWER_COLOURS"] == [Color("#bfe3f0"), Color("#e7c6e8"), Color("#c9e4c5"), Color("#f1c6d3")], "skin 2a: title tower colours unchanged")
+	var ts := TitleScreen.new()
+	ts.setup({}, true)
+	root.add_child(ts)
+	await process_frame
+	var accent := Color("#d9708f")
+	var want := {
+		ts.begin_button: {"normal": accent, "hover": accent.lightened(0.12), "pressed": accent.darkened(0.15), "font": Color.WHITE},
+		ts.quit_button: {"normal": Color.WHITE, "hover": Color.WHITE.lerp(accent, 0.12), "pressed": Color.WHITE.darkened(0.15), "font": Color("#2b2a33")},
+	}
+	for b: Button in want:
+		check(not b.has_theme_stylebox_override("disabled") and not b.has_theme_stylebox_override("focus"), "skin 2a: title %s gains no new box state" % b.text)
+		check(b.get_theme_font_size("font_size") == 22, "skin 2a: title %s font size unchanged (22)" % b.text)
+		for state: String in ["normal", "hover", "pressed"]:
+			var sb := b.get_theme_stylebox(state) as StyleBoxFlat
+			check(sb != null and sb.bg_color.is_equal_approx(want[b][state]) and sb.border_color == accent and sb.border_width_left == 3 and sb.border_width_bottom == 3 and sb.corner_radius_top_left == 8 and sb.corner_radius_bottom_right == 8 and sb.content_margin_left == -1 and sb.content_margin_top == -1, "skin 2a: title %s %s box unchanged" % [b.text, state])
+		for k: String in ["font_color", "font_hover_color", "font_pressed_color"]:
+			check(b.get_theme_color(k) == want[b]["font"], "skin 2a: title %s %s unchanged" % [b.text, k])
+	ts.queue_free()
+	await process_frame
+	var boxes := GameSkin.stamp_boxes(Color("#5c9e7a"))
+	var fonts := GameSkin.stamp_font_colors(Color("#5c9e7a"))
+	check(boxes.is_typed() and boxes.get_typed_value_builtin() == TYPE_OBJECT and fonts.is_typed() and fonts.get_typed_value_builtin() == TYPE_COLOR and boxes.size() == 4 and fonts.size() == 4, "skin 2a: stamp boxes and font colours are typed dictionaries (4 states each)")
+
+
+## Skin layer, slice 2b-i: the desk's font sizes, its _label/_rich/_button font overrides and its feel timings moved
+## into GameSkin with NO visual change. Every value below is the literal desk.gd had before the move. The 2D art pass
+## may re-bless these literals when it changes the look on purpose (an item that says so; log each one).
+func _test_skin_slice2b() -> void:
+	var pins := {
+		"RECAP_FONT": 16, "STAMP_FONT": 26, "CONSEQUENCE_FONT": 18, "ROLL_FONT": 14,
+		"SLAM_TIME": 0.12, "SLAM_SCALE": 1.8, "GHOST_HOLD": 0.08, "SQUASH": Vector2(1.15, 0.85),
+		"SHAKE_STEP": 0.035, "SHAKE_DEAD": 1.6, "GHOST_TIME": 0.3, "SLIDE_TIME": 0.25, "CONCLUDE_HOLD": 2.5,
+		"RECAL_START": 0.5, "RECAL_STRIKE": 0.4, "RECAL_TYPE_PER_CHAR": 0.06, "RECAL_ROW_GAP": 0.35,
+		"ROLL_SCROLL_DELAY": 2.0, "SKY_FADE_IN": 1.0, "SKY_HOLD": 1.5, "SKY_SETTLE": 1.0, "ROLL_SCROLL_PER_PX": 0.04,
+		"REVEAL_DEAD_STEP": 0.8, "REVEAL_DEAD_BUDGET": 12.0, "REVEAL_OTHERS_HOLD": 1.0, "REVEAL_FADE": 0.8,
+		"REVEAL_SILENCE": 2.0, "REVEAL_MAX": 30.0, "REVEAL_BPM": 72.0, "SKIP_ARM": 0.4,
+	}
+	var desk_consts := (load("res://scripts/ui/desk.gd") as GDScript).get_script_constant_map()
+	var skin_consts := (load("res://scripts/ui/skin.gd") as GDScript).get_script_constant_map()
+	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	for k: String in pins:
+		check(skin_consts.has(k) and skin_consts[k] == pins[k] and typeof(skin_consts[k]) == typeof(pins[k]), "skin 2b: GameSkin.%s unchanged (%s)" % [k, pins[k]])
+		check(desk_consts.has(k) and desk_consts[k] == pins[k], "skin 2b: desk %s still reads %s" % [k, pins[k]])
+		var alias := RegEx.create_from_string("(?m)^const %s(: [^=]+ =| :=) GameSkin\\.%s\\b" % [k, k])
+		check(alias.search(desk_src) != null, "skin 2b: desk %s is an alias of GameSkin (one source)" % k)
+	var shake: Array[Vector2] = [Vector2(7, -4), Vector2(-6, 3), Vector2(4, 2), Vector2(-2, -1), Vector2.ZERO]
+	check(skin_consts["SHAKE_OFFSETS"] == shake and desk_consts["SHAKE_OFFSETS"] == shake and desk_src.contains("const SHAKE_OFFSETS: Array[Vector2] = GameSkin.SHAKE_OFFSETS"), "skin 2b: shake offsets unchanged and read from GameSkin")
+	check(is_equal_approx(desk_consts["SLIDE_DELAY"], 0.2) and is_equal_approx(desk_consts["TICK_TIME"], 0.35) and is_equal_approx(desk_consts["SKY_REVEAL"], 3.5), "skin 2b: derived desk timings unchanged (slide delay 0.2, tick 0.35, sky reveal 3.5)")
+	var no_inline := RegEx.create_from_string("add_theme_font_size_override\\(\"(normal_|bold_)?font_size\", (size|GameSkin\\.BUTTON_FONT)\\)")
+	check(no_inline.search(desk_src) == null, "skin 2b: desk _label/_rich/_button set no font overrides themselves (GameSkin does)")
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var l: Label = desk._label("x", 28)
+	check(l.get_theme_font_size("font_size") == 28 and l.get_theme_color("font_color") == Color("#2b2a33"), "skin 2b: a desk label keeps its size and ink")
+	var r: RichTextLabel = desk._rich(20)
+	check(r.get_theme_font_size("normal_font_size") == 20 and r.get_theme_font_size("bold_font_size") == 20 and r.get_theme_color("default_color") == Color("#2b2a33") and r.bbcode_enabled and r.scroll_active and not r.fit_content, "skin 2b: a desk rich label keeps its sizes, ink and flags")
+	var b: Button = desk._button("x", func() -> void: pass)
+	check(b.get_theme_font_size("font_size") == 18 and b.focus_mode == Control.FOCUS_NONE and b.custom_minimum_size == Vector2(160, 48), "skin 2b: a desk button keeps font 18, no focus, 160x48")
+	check(desk._approve.get_theme_font_size("font_size") == 26 and desk._consequence.get_theme_font_size("font_size") == 18, "skin 2b: stamp (26) and consequence (18) font sizes unchanged on the real desk")
+	for n: Node in [l, r, b]:
+		n.free()
+	desk.queue_free()
 	await process_frame

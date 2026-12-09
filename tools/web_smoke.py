@@ -34,7 +34,7 @@ RE_STAMP = re.compile(r"\[smoke\] stamp done pushed (\d+) of (\d+) frames")
 RE_ENDING = re.compile(r"\[smoke\] ending (\w+) dead (\d+) reveal ([\d.]+)")
 RE_REVEALED = re.compile(r"\[smoke\] ending revealed")
 MAX_END_KEYS = 300  # shifts 5-7 after the heartbeat check: ~25 files x 3 keys + cards; room to spare
-END_KEY_MS = 250  # slower than the first leg: an Enter while the ending's sky is alone starts over
+END_KEY_MS = 120  # same pace as the first leg: a stray Enter on the opening ending card skips the reveal, never starts over (12-09)
 MAX_KEYS = 200  # shift 5 is reached after ~100 keys (26 files x 3 keys + cards); room to spare
 BAD = ("SCRIPT ERROR", "ERROR:", "Parse Error", "USER ERROR", "Uncaught", "RuntimeError")
 
@@ -223,10 +223,11 @@ def _heartbeat_check(page, logs: list, problems: list, out_dir: str) -> str:
 
 def _ending_check(page, logs: list, problems: list, out_dir: str) -> str:
     """Key-play (A / 1 / Enter) from the heartbeat shift to the ending card, checking the log before every
-    key so no Enter lands on the card while its sky is alone (that Enter would start over). Then: a
+    key so no Enter lands on the card while its sky is alone (that Enter would skip the reveal). Then: a
     screenshot of the sky alone, the reveal must reach "ending revealed" in time, the full card must look
     different from the sky alone, and Enter must start a new run (a "shift 1" intro line).
-    Covers ONE ending: A / 1 / Enter always ends Model Employee with no dead unnamed names, so the
+    Covers ONE ending path: A / 1 / Enter ends Model Employee or Rubber Stamp (by compliance, Honest
+    fallbacks 12-09) with no dead unnamed names, so the
     per-name beats and Mira's flatline are not run here. A skipped reveal prints no "ending revealed"."""
     start = len(logs)
     keys = 0

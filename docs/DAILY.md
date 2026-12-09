@@ -2,6 +2,31 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-09 — merged dev → main (1837 tests passing; web: OK at 03:3xZ, not re-run since: later changes are UI refactors with no visual change)
+
+### For the owner (playtest #2)
+- The build on `main` now has the ending fixes: Enter while the sky is alone skips instead of wiping the ending; the card names only the dead and counts the living ("{n} still counting down."); no district wrap; each dead name scrolls into view.
+- Two new honest endings: Empty Tray (you opened the vents) and Rubber Stamp (you broke the rules a lot); approve-all now ends Rubber Stamp instead of a Board seat on the golden seed.
+- Still yours to decide (held until your playtest #2 verdict): clerk stake (docs/CLERK_STAKE.md), backlog reorganisation, unnamed-death dealing (first-time player's top ask: most approve-all runs have 0 dead strangers, so the roll call is often empty), and whether approve-all + comply may still earn the Board seat (134/200 seeds; balance option: Rubber Stamp at compliance < 20, measure first; designer would keep it).
+
+### Changelog (what a tester will notice, since the 12-08 merge)
+- The ending can no longer be wiped by an early key; the first press skips to the full card, the next starts over (a double press on Clock out is ignored).
+- The ending card lists only the dead, each in full, then one line for the living; two columns so long names never wrap; each dead name scrolls into view as it is read.
+- New endings Empty Tray ("Out of habit, you stamp it.") and Rubber Stamp; nothing falls through to the Board seat dishonestly for vents or rule-breaking.
+- Under the hood (nothing looks different): colours, panel styles, title/portrait/sky palettes, text sizes and every animation timing now live in scripts/ui/skin.gd, so the 2D art pass edits one file.
+
+### Panel summary (2026-12-09)
+- Designer: morning ending work hit the playtest-#1 complaints ("anticlimactic", "nobody seen dying"); the skin refactors are invisible: do 2b-ii in one run, then art slice 2 starting with pips drawn as shapes. Keep Model Employee for approve-all + comply ("The seat is warm" after the dead reads as damnation); if the owner calls it a reward, require >= 1 death.
+- First-time player: the ending no longer looks broken; shifts 2-4 still a chore; an approve-all card often shows the title and no names, just "47 still counting down." (wants a 0-dead line); Empty Tray reads as bad luck. Top ask: unnamed-death dealing (held for the owner).
+- Balance: no drift; golden changed only approve_all -> rubber_stamp (allowed, scores unchanged); the 12-06 reachability table below is stale (Dead Air now wins where it said Model Employee). Wants a measure-only sweep check before any threshold change.
+- Narrative: words hold the tone; Empty Tray is the best line of the day. Cuts: Dead Air 33 -> 19 words, Rubber Stamp drop "the difference". Flag: ending text hard-codes "Glass" (fine only if day 7 is always at the years level).
+- GTM: the ending is now safe to stream; Rubber Stamp's "It has only one word." is the spoiler-free capsule line; keep Empty Tray and "The seat is warm." out of the trailer. Art slice 2 = the stamp moment; the demo clip comes from the stamp, not a filter.
+- Streamliner: P1 new item "Ending card words + honest recap" (Dead Air/Rubber Stamp trims, 0-dead title "No stranger died at your desk.", Empty Tray recap line, label test, measure-only sweep + refreshed table) after 2b-ii; P2 art slice 2 = stamp moment only, shader to slice 3; P3 2b-ii in one run with a count check. ALL ACCEPTED by every touched agent (designer, first-time player, balance, narrative, GTM, code reviewer, QA); conditions recorded in docs/BACKLOG.md. Held items stay held.
+
+
+### Playtest #2 build note
+- 03:3xZ: web export + smoke re-run on the Ending polish slice 2 branch: OK (ending model_employee, 0 dead, reveal 8.9 s, Start over OK; smoke keys back at 120 ms). The ending card now names only the dead and counts the living; the early-Enter trap is fixed (slice 1). Landed on `main` with today's daily merge.
+
 ## 2026-12-08 — merged dev → main (1617 tests passing; web: OK) — PLAYTEST #2 BUILD READY
 
 ### Playtest #2 build (for the owner)

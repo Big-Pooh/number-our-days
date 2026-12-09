@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- Under the hood: the desk's text sizes and every animation timing (stamp slam, squash, shake, card slides, the ending's pacing) now live in the same skin file, so the art pass tunes the feel in one place (nothing looks or moves differently).
+- Under the hood: the start screen, the citizen portrait and the final sky now take their colours from the same skin file too (nothing looks different).
+- Under the hood: the desk's colours and panel styles now live in one skin file, ready for the art pass (nothing looks different).
+- On a long ending roll call, each dead name now scrolls into view as it is read, and so does the count of the living; scrolling back to reread is never pulled down again.
+- Two new endings so nobody gets a seat on the Board they did not earn: Empty Tray (you opened the vents but the sky or your conscience could not carry it: "Out of habit, you stamp it.") and Rubber Stamp (you ended the week out of the Board's favour). Model Employee now only closes a run that opened nothing, broadcast nothing and stayed in good standing.
+- The ending card names only the dead, each in full; everyone you approved who is still alive is one line: "41 still counting down." Long district names no longer break across two lines.
+- The ending can no longer be wiped by an early key: Enter or a click while the ending sky is still alone now skips to the full card instead of starting a new run (a double press on Clock out is ignored), and Mira still flatlines if she died. Dead Air and the dead roll-call lines use the narrative's final wording ("... taken  -  Dead").
 - The Playtest #2 build is ready: the browser check now plays a whole run to the ending card, watches the sky and the roll call reveal, and starts a new run.
 - Design note (nothing changes in the game): docs/CLERK_STAKE.md lays out three ways to give the clerk a personal stake in each stamp, with the team's views, for the owner to choose after playtest #2.
 - New ending, Dead Air: broadcasting what the Glass shows without ever having looked at it yourself no longer hands you a seat on the Board. The broadcast goes out, and nobody can read it.
