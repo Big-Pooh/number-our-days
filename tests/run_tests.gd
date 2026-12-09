@@ -4775,6 +4775,33 @@ func _test_desk_roll_call() -> void:
 	desk._roll_up()
 	desk._roll_tween.custom_step(1000.0)
 	check(is_equal_approx(bar.value, bar.max_value - bar.page), "ending: the roll call rolls up to its last row (%.0f of %.0f)" % [bar.value, bar.max_value - bar.page])
+	# Roll call reveal scroll (QA 12-09): the table is one line, so each revealed dead name scrolls by ROW;
+	# names past the fold come into view as they are read, never only at the roll-up; no needless scroll.
+	desk._roll_user_scrolled = false  # the wheel test above scrolled it
+	bar.value = 0.0
+	desk._reveal_dead_name(0)
+	check(is_zero_approx(bar.value), "ending reveal: the first dead name does not scroll the list")
+	var n_dead: int = desk._reveal_marks.size()
+	var t_line: int = desk._roll_text.get_character_line(desk._reveal_marks[0] - 1)
+	var row_px: float = desk._roll_text.get_line_height(t_line) / float(ceili(n_dead / float(desk.ROLL_COLUMNS)))
+	var t_top: float = desk._roll_text.get_line_offset(t_line)
+	var in_view := true
+	var scrolled := false
+	for i in n_dead:
+		desk._reveal_dead_name(i)
+		var r_top := t_top + floori(i / float(desk.ROLL_COLUMNS)) * row_px
+		scrolled = scrolled or bar.value > 0.0
+		in_view = in_view and _check_soft(r_top >= bar.value - 1.0 and r_top + row_px <= bar.value + bar.page + 1.0, "ending reveal: dead name %d of %d is in view when revealed (row %.0f-%.0f, view %.0f-%.0f)" % [i + 1, n_dead, r_top, r_top + row_px, bar.value, bar.value + bar.page])
+	check(in_view and scrolled, "ending reveal: a long all-dead roll call scrolls row by row so every name is seen as it is revealed (%d names)" % n_dead)
+	check(bar.value >= bar.max_value - bar.page - row_px, "ending reveal: the last dead name leaves the list at its last row (%.0f of %.0f)" % [bar.value, bar.max_value - bar.page])
+	# A player who scrolls back up to reread is never pulled down by the next beat (QA 12-09).
+	desk._roll_user_scrolled = true
+	bar.value = 0.0
+	desk._reveal_dead_name(n_dead - 1)
+	check(is_zero_approx(bar.value), "ending reveal: after the player scrolls, a revealed name does not move the view")
+	desk._roll_user_scrolled = false
+	desk._roll_text.visible_characters = -1
+	desk._heartbeat.stop()
 	check(desk._roll_named.get_global_rect().end.y <= desk._overlay_text.get_global_rect().position.y and desk._overlay_text.get_global_rect().end.y <= desk._overlay_buttons.get_global_rect().position.y, "ending: Mira's line and the ending text never overlap")
 	# Worst case at 1280x720: every ending, Mira gone, both story-flag lines, approve-all names: nothing off the card.
 	var worst := true
@@ -5499,6 +5526,19 @@ func _test_roll_call_no_wrap() -> void:
 		await process_frame
 		counts.append(desk._roll_text.get_content_height())  # a table is one "line" to get_line_count: use the height
 	check(counts[0] == counts[1] and counts[0] > 0, "ending polish: the widest district cell does not wrap (%d px vs %d px for a short name; %s)" % [counts[1], counts[0], worst])
+	# QA 12-09: under a long list, "{n} still counting down." scrolls into view when it is revealed.
+	var many: Array[String] = []
+	var flags := []
+	for i in 40:
+		many.append("%s %d" % [short, i])
+		flags.append(i < 36)
+	desk._show_roll_call({"title": "T", "lines": many, "dead": flags, "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": [""]})
+	await process_frame
+	await process_frame
+	var obar: VScrollBar = desk._roll_text.get_v_scroll_bar()
+	var was_top := obar.max_value > obar.page and is_zero_approx(obar.value)
+	desk._reveal_others()
+	check(was_top and obar.value >= obar.max_value - obar.page - 1.0, "ending reveal: the others line under a long list is scrolled into view (%.0f of %.0f)" % [obar.value, obar.max_value - obar.page])
 	# All living: no table, just the count.
 	var living: Array[String] = ["x", "y"]
 	desk._show_roll_call({"title": "T", "lines": living, "dead": [false, false], "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": [""]})
