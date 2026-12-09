@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Under the hood: the game's look is now applied as one theme over the whole desk, so the art pass can restyle panels in one place (nothing looks different).
 - Under the hood: the desk's text sizes and every animation timing (stamp slam, squash, shake, card slides, the ending's pacing) now live in the same skin file, so the art pass tunes the feel in one place (nothing looks or moves differently).
 - Under the hood: the start screen, the citizen portrait and the final sky now take their colours from the same skin file too (nothing looks different).
 - Under the hood: the desk's colours and panel styles now live in one skin file, ready for the art pass (nothing looks different).

@@ -196,7 +196,8 @@ static func style_button(b: Button) -> void:
 
 ## The game's Theme, built in code and applied at the desk root (desk._build_ui). The desk's plain panels take
 ## their box from it. style_label/style_rich/style_button still set ink and size per node, so a widget built
-## before it joins the tree (and anything outside the desk) looks the same.
+## before it joins the tree (and anything outside the desk) looks the same. The desk panels SHARE the Theme's
+## panel box: to animate one panel's box, give it its own override first (never mutate the shared box).
 static func build_theme() -> Theme:
 	var t := Theme.new()
 	t.set_color("font_color", "Label", INK)
