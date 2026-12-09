@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Under the hood: the start screen, the citizen portrait and the final sky now take their colours from the same skin file too (nothing looks different).
 - Under the hood: the desk's colours and panel styles now live in one skin file, ready for the art pass (nothing looks different).
 - On a long ending roll call, each dead name now scrolls into view as it is read, and so does the count of the living; scrolling back to reread is never pulled down again.
 - Two new endings so nobody gets a seat on the Board they did not earn: Empty Tray (you opened the vents but the sky or your conscience could not carry it: "Out of habit, you stamp it.") and Rubber Stamp (you ended the week out of the Board's favour). Model Employee now only closes a run that opened nothing, broadcast nothing and stayed in good standing.

@@ -8,10 +8,10 @@ extends Control
 ## stays readable (MAX_TINT; contrast tested) and the sun stays inside the card's top margin.
 ## Test hooks: smog, strength, bleed, sky_shapes(), top_colour(), sky_colour().
 
-## The clear sky. The desk's Glass panel uses this too (desk._refresh_glass), so both skies always agree.
-const SKY_CLEAN := Color("#bfe3f0")
-const SUN_CLEAN := Color("#ffd98a")
-const SUN_SMOG := Color("#8a8070")
+## Palette lives in scripts/ui/skin.gd (GameSkin, "Skin layer" slice 2a). The clear sky. The desk's Glass panel uses this too (desk._refresh_glass), so both skies always agree.
+const SKY_CLEAN := GameSkin.SKY_CLEAN
+const SUN_CLEAN := GameSkin.SUN_CLEAN
+const SUN_SMOG := GameSkin.SUN_SMOG
 const MAX_TINT := 0.2  ## the sky's alpha at the card's top edge at rest: the text over it must stay readable
 const FADE := 0.55  ## at rest the sky has faded out by this fraction of the card's height
 const CORNER := 5.0  ## the card's inner corner radius (its corner radius minus its border): no tint on the border
