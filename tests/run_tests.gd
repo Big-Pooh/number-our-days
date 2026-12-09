@@ -4775,6 +4775,26 @@ func _test_desk_roll_call() -> void:
 	desk._roll_up()
 	desk._roll_tween.custom_step(1000.0)
 	check(is_equal_approx(bar.value, bar.max_value - bar.page), "ending: the roll call rolls up to its last row (%.0f of %.0f)" % [bar.value, bar.max_value - bar.page])
+	# Roll call reveal scroll (QA 12-09): the table is one line, so each revealed dead name scrolls by ROW;
+	# names past the fold come into view as they are read, never only at the roll-up; no needless scroll.
+	bar.value = 0.0
+	desk._reveal_dead_name(0)
+	check(is_zero_approx(bar.value), "ending reveal: the first dead name does not scroll the list")
+	var n_dead: int = desk._reveal_marks.size()
+	var t_line: int = desk._roll_text.get_character_line(desk._reveal_marks[0] - 1)
+	var row_px: float = desk._roll_text.get_line_height(t_line) / float(ceili(n_dead / float(desk.ROLL_COLUMNS)))
+	var t_top: float = desk._roll_text.get_line_offset(t_line)
+	var in_view := true
+	var scrolled := false
+	for i in n_dead:
+		desk._reveal_dead_name(i)
+		var r_top := t_top + floori(i / float(desk.ROLL_COLUMNS)) * row_px
+		scrolled = scrolled or bar.value > 0.0
+		in_view = in_view and _check_soft(r_top >= bar.value - 1.0 and r_top + row_px <= bar.value + bar.page + 1.0, "ending reveal: dead name %d of %d is in view when revealed (row %.0f-%.0f, view %.0f-%.0f)" % [i + 1, n_dead, r_top, r_top + row_px, bar.value, bar.value + bar.page])
+	check(in_view and scrolled, "ending reveal: a long all-dead roll call scrolls row by row so every name is seen as it is revealed (%d names)" % n_dead)
+	check(bar.value >= bar.max_value - bar.page - row_px, "ending reveal: the last dead name leaves the list at its last row (%.0f of %.0f)" % [bar.value, bar.max_value - bar.page])
+	desk._roll_text.visible_characters = -1
+	desk._heartbeat.stop()
 	check(desk._roll_named.get_global_rect().end.y <= desk._overlay_text.get_global_rect().position.y and desk._overlay_text.get_global_rect().end.y <= desk._overlay_buttons.get_global_rect().position.y, "ending: Mira's line and the ending text never overlap")
 	# Worst case at 1280x720: every ending, Mira gone, both story-flag lines, approve-all names: nothing off the card.
 	var worst := true

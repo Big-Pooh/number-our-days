@@ -1233,9 +1233,24 @@ func _reveal_total() -> float:
 
 func _reveal_dead_name(i: int) -> void:
 	_roll_text.visible_characters = _reveal_marks[i]
-	_roll_text.scroll_to_line(_roll_text.get_character_line(_reveal_marks[i] - 1))  # a long list: keep the new name in view
+	_scroll_to_dead_row(i)  # a long list: keep the new name in view
 	_heartbeat.stop()  # each name gets its own beat, even when the names come faster than one beat
 	_heartbeat.play(REVEAL_BPM, 1)
+
+
+## The dead names sit in one [table], which RichTextLabel counts as ONE line, so scrolling to a name's
+## line always lands on the table's top (QA 12-09). Scroll by row instead: the table's height split into
+## its rows, and only far enough down that the row of name i is fully in view.
+func _scroll_to_dead_row(i: int) -> void:
+	var table_line := _roll_text.get_character_line(_reveal_marks[i] - 1)
+	var rows := ceili(_reveal_marks.size() / float(ROLL_COLUMNS))
+	if table_line < 0 or rows <= 0:
+		return
+	var row_h := _roll_text.get_line_height(table_line) / float(rows)
+	var bottom := _roll_text.get_line_offset(table_line) + (floori(i / float(ROLL_COLUMNS)) + 1) * row_h
+	var bar := _roll_text.get_v_scroll_bar()
+	if bottom > bar.value + bar.page:
+		bar.value = minf(bottom - bar.page, bar.max_value - bar.page)
 
 
 func _reveal_named() -> void:
