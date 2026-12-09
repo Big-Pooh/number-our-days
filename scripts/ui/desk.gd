@@ -12,7 +12,7 @@ const C_CITATION := GameSkin.CITATION
 const C_DENY := C_CITATION
 const C_RECAP := GameSkin.RECAP  ## muted ink for the ending recap
 const C_DEAD := GameSkin.DEAD  ## the stamp mark when an approval spends a citizen's last years
-const RECAP_FONT := 16
+const RECAP_FONT := GameSkin.RECAP_FONT
 
 ## Layout: one outer margin (also the overlay card's padding), one gap between blocks, one
 ## inner padding for panels. Change these, not individual containers.
@@ -20,67 +20,67 @@ const MARGIN := 24
 const GAP := 16
 const PAD := GameSkin.PAD
 const STAMP_SIZE := Vector2(240, 72)
-const STAMP_FONT := 26
+const STAMP_FONT := GameSkin.STAMP_FONT
 ## Named citizens' portraits: on their file card, and in the Glass after an approval.
 const PORTRAIT_SIZE := Vector2(110, 132)
 const GLASS_PORTRAIT_SIZE := Vector2(120, 144)
 ## Height kept at the bottom of the Glass for the denied line (two lines of 15 px text plus padding).
 const GLASS_DENIED_H := 56.0
-const CONSEQUENCE_FONT := 18  ## the consequence line; the largest size the 1280x720 one-line fit allows
+const CONSEQUENCE_FONT := GameSkin.CONSEQUENCE_FONT  ## the consequence line; the largest size the 1280x720 one-line fit allows
 const CITATION_H := 136.0  ## space always reserved under the stamps for the slip, so they never jump
 
-## Feel timings (seconds). The sim is updated instantly; these only animate what you see.
-const SLAM_TIME := 0.12
-const SLAM_SCALE := 1.8  ## the stamp mark's size as it starts to land (shrunk for words that would overflow the file)
-const GHOST_HOLD := 0.08  ## the mark springs back from its squash over this hold
+## Feel timings (seconds), aliases of GameSkin (skin slice 2b-i). The sim is updated instantly; these only animate what you see.
+const SLAM_TIME := GameSkin.SLAM_TIME
+const SLAM_SCALE := GameSkin.SLAM_SCALE  ## the stamp mark's size as it starts to land (shrunk for words that would overflow the file)
+const GHOST_HOLD := GameSkin.GHOST_HOLD  ## the mark springs back from its squash over this hold
 ## Stamp squash: the mark lands flattened (wider, shorter), then springs back to its shape during GHOST_HOLD.
 ## The width never exceeds the file (same clamp as the slam).
-const SQUASH := Vector2(1.15, 0.85)
+const SQUASH := GameSkin.SQUASH
 ## Screen shake when a stamp lands: the file area (card + ghost, under the mark) steps through these FIXED
 ## offsets, SHAKE_STEP seconds each, ending at rest. Fixed, not random (no random calls outside the sim's seeded rng).
 ## Only the file area moves; the stamp buttons, rules and Glass never do (their click areas stay put).
-const SHAKE_OFFSETS: Array[Vector2] = [Vector2(7, -4), Vector2(-6, 3), Vector2(4, 2), Vector2(-2, -1), Vector2.ZERO]
-const SHAKE_STEP := 0.035
-const SHAKE_DEAD := 1.6  ## a stamp that spends a citizen's last years lands harder
-const GHOST_TIME := 0.3
+const SHAKE_OFFSETS: Array[Vector2] = GameSkin.SHAKE_OFFSETS
+const SHAKE_STEP := GameSkin.SHAKE_STEP
+const SHAKE_DEAD := GameSkin.SHAKE_DEAD  ## a stamp that spends a citizen's last years lands harder
+const GHOST_TIME := GameSkin.GHOST_TIME
 const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves
-const SLIDE_TIME := 0.25
-const CONCLUDE_HOLD := 2.5  ## a pre-stamped file (her years already spent) rests on the desk this long, then moves on
+const SLIDE_TIME := GameSkin.SLIDE_TIME
+const CONCLUDE_HOLD := GameSkin.CONCLUDE_HOLD  ## a pre-stamped file (her years already spent) rests on the desk this long, then moves on
 const TICK_TIME := SLAM_TIME + GHOST_HOLD + GHOST_TIME * 0.5  ## the years count down while the stamped file is still readable
 const YEARS_SEP := "   -   "  ## between Wellness and the years line on a file
 ## Recalibration on a shift's intro card: per changed label, a line strikes through the old word,
 ## then the new word types in. Rows play one after another.
-const RECAL_START := 0.5
-const RECAL_STRIKE := 0.4
-const RECAL_TYPE_PER_CHAR := 0.06
-const RECAL_ROW_GAP := 0.35
+const RECAL_START := GameSkin.RECAL_START
+const RECAL_STRIKE := GameSkin.RECAL_STRIKE
+const RECAL_TYPE_PER_CHAR := GameSkin.RECAL_TYPE_PER_CHAR
+const RECAL_ROW_GAP := GameSkin.RECAL_ROW_GAP
 ## The intro/directive/summary card. Tall enough for the intro plus three recalibrated labels.
 const OVERLAY_SIZE := Vector2(760, 440)
 const ROLL_MIN_H := 120.0  ## the ending card's roll call takes the room the ending text leaves, at least this
-const ROLL_FONT := 14
+const ROLL_FONT := GameSkin.ROLL_FONT
 const ROLL_COLUMNS := 2  ## 2 since Ending polish (d): "Name of District 7  -  55.0 Years of Life taken  -  Dead" wrapped in 3
-const ROLL_SCROLL_DELAY := 2.0  ## a long roll call rolls up by itself like end credits, after this pause
+const ROLL_SCROLL_DELAY := GameSkin.ROLL_SCROLL_DELAY  ## a long roll call rolls up by itself like end credits, after this pause
 const OVERLAY_BORDER := 3
 const OVERLAY_CORNER := 8
-const SKY_FADE_IN := 1.0  ## the ending card opens on its sky alone: it fades in over this many seconds,
-const SKY_HOLD := 1.5  ## holds alone this long,
-const SKY_SETTLE := 1.0  ## then settles to its faint tint while the words fade in over this long
+const SKY_FADE_IN := GameSkin.SKY_FADE_IN  ## the ending card opens on its sky alone: it fades in over this many seconds,
+const SKY_HOLD := GameSkin.SKY_HOLD  ## holds alone this long,
+const SKY_SETTLE := GameSkin.SKY_SETTLE  ## then settles to its faint tint while the words fade in over this long
 const SKY_REVEAL := SKY_FADE_IN + SKY_HOLD + SKY_SETTLE
-const ROLL_SCROLL_PER_PX := 0.04  ## seconds per pixel of overflow (~1 s per row)
+const ROLL_SCROLL_PER_PX := GameSkin.ROLL_SCROLL_PER_PX  ## seconds per pixel of overflow (~1 s per row)
 ## The ending in sequence (slice 2c-i), on the sky's tween after it settles: the DEAD names one at a time with
 ## one soft beat each, then the living ("And {n} others"), the payoffs, Mira (flatline if she is dead), silence,
 ## then the ending title. Enter (or a click) skips it from the first frame, even while the sky is alone, so an
 ## early key never wipes the ending; the whole reveal stays <= REVEAL_MAX.
-const REVEAL_DEAD_STEP := 0.8  ## seconds per dead name,
-const REVEAL_DEAD_BUDGET := 12.0  ## shared out when there are many dead names
-const REVEAL_OTHERS_HOLD := 1.0
-const REVEAL_FADE := 0.8
-const REVEAL_SILENCE := 2.0  ## after Mira, before the ending title
-const REVEAL_MAX := 30.0
-const REVEAL_BPM := 72.0  ## the soft beat under each dead name (one lub-dub, ~0.8 s)
+const REVEAL_DEAD_STEP := GameSkin.REVEAL_DEAD_STEP  ## seconds per dead name,
+const REVEAL_DEAD_BUDGET := GameSkin.REVEAL_DEAD_BUDGET  ## shared out when there are many dead names
+const REVEAL_OTHERS_HOLD := GameSkin.REVEAL_OTHERS_HOLD
+const REVEAL_FADE := GameSkin.REVEAL_FADE
+const REVEAL_SILENCE := GameSkin.REVEAL_SILENCE  ## after Mira, before the ending title
+const REVEAL_MAX := GameSkin.REVEAL_MAX
+const REVEAL_BPM := GameSkin.REVEAL_BPM  ## the soft beat under each dead name (one lub-dub, ~0.8 s)
 const START_OVER_TEXT := "Start over  (Enter)"
 const SKIP_TEXT := "Skip  (Enter)"
-const SKIP_ARM := 0.4  ## a press this soon after the ending card opens is ignored (a double Enter/click on Clock out)
+const SKIP_ARM := GameSkin.SKIP_ARM  ## a press this soon after the ending card opens is ignored (a double Enter/click on Clock out)
 const C_ROLL_DEAD := C_INK  ## dead names stand out from the muted living ones
 
 ## Keyboard shortcuts. Each key presses the matching on-screen button, so a key can never do
@@ -610,8 +610,7 @@ func _show_citation(slip: Dictionary, file_no: int) -> void:
 func _label(text: String, size: int) -> Label:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_font_size_override("font_size", size)
-	l.add_theme_color_override("font_color", C_INK)
+	GameSkin.style_label(l, size)
 	return l
 
 
@@ -620,9 +619,7 @@ func _rich(size: int) -> RichTextLabel:
 	r.bbcode_enabled = true
 	r.fit_content = false
 	r.scroll_active = true
-	r.add_theme_font_size_override("normal_font_size", size)
-	r.add_theme_font_size_override("bold_font_size", size)
-	r.add_theme_color_override("default_color", C_INK)
+	GameSkin.style_rich(r, size)
 	return r
 
 
@@ -638,7 +635,7 @@ func _button(text: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(160, 48)
-	b.add_theme_font_size_override("font_size", GameSkin.BUTTON_FONT)
+	GameSkin.style_button(b)
 	# Shortcuts drive the desk; a focused button would also eat Enter/Space and re-press itself.
 	b.focus_mode = Control.FOCUS_NONE
 	b.pressed.connect(cb)
