@@ -34,7 +34,7 @@ RE_STAMP = re.compile(r"\[smoke\] stamp done pushed (\d+) of (\d+) frames")
 RE_ENDING = re.compile(r"\[smoke\] ending (\w+) dead (\d+) reveal ([\d.]+)")
 RE_REVEALED = re.compile(r"\[smoke\] ending revealed")
 MAX_END_KEYS = 300  # shifts 5-7 after the heartbeat check: ~25 files x 3 keys + cards; room to spare
-END_KEY_MS = 250  # an Enter on the opening ending card now skips its reveal (no start over, 12-09); back to normal speed with the next re-export
+END_KEY_MS = 120  # same pace as the first leg: a stray Enter on the opening ending card skips the reveal, never starts over (12-09)
 MAX_KEYS = 200  # shift 5 is reached after ~100 keys (26 files x 3 keys + cards); room to spare
 BAD = ("SCRIPT ERROR", "ERROR:", "Parse Error", "USER ERROR", "Uncaught", "RuntimeError")
 

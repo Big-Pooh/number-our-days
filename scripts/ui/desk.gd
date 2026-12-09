@@ -57,7 +57,7 @@ const RECAL_ROW_GAP := 0.35
 const OVERLAY_SIZE := Vector2(760, 440)
 const ROLL_MIN_H := 120.0  ## the ending card's roll call takes the room the ending text leaves, at least this
 const ROLL_FONT := 14
-const ROLL_COLUMNS := 3
+const ROLL_COLUMNS := 2  ## 2 since Ending polish (d): "Name of District 7  -  55.0 Years of Life taken  -  Dead" wrapped in 3
 const ROLL_SCROLL_DELAY := 2.0  ## a long roll call rolls up by itself like end credits, after this pause
 const OVERLAY_BORDER := 3
 const OVERLAY_CORNER := 8
@@ -1277,8 +1277,8 @@ func _ending_words() -> Array[Control]:
 	return [_roll_text, _roll_payoff, _roll_named, _overlay_text]
 
 
-## The roll call (ShiftSim.roll_call): title, the approved unnamed names in ROLL_COLUMNS columns (scrolls
-## when long), then the directives' payoff lines, then the named citizen alone underneath, so Mira is the
+## The roll call (ShiftSim.roll_call): title, the dead among the approved unnamed names in ROLL_COLUMNS
+## columns (scrolls when long), the living as one count line (roll_call.others), then the directives' payoff lines, then the named citizen alone underneath, so Mira is the
 ## last name read before the ending.
 func _show_roll_call(rc: Dictionary) -> void:
 	if _roll_tween:
@@ -1299,7 +1299,7 @@ func _show_roll_call(rc: Dictionary) -> void:
 	var txt := "[center][b]%s[/b][/center]\n" % _bb_escape(String(rc["title"]))
 	var lines: Array = rc["lines"]
 	var dead: Array = rc.get("dead", [])
-	# The dead first, each in full (ink), then the living (muted), in desk order within each group.
+	# The dead each in full (ink), in desk order; the living are only counted (roll_call.others) since Ending polish (b).
 	var dead_lines: Array[String] = []
 	var living_lines: Array[String] = []
 	for i in lines.size():
@@ -1308,13 +1308,16 @@ func _show_roll_call(rc: Dictionary) -> void:
 		else:
 			living_lines.append(String(lines[i]))
 	_reveal_living = living_lines.size()
-	if not lines.is_empty():
+	# No dead names: the list is just the title and the count, so it shrinks to fit and leaves no gap (QA 12-09).
+	_roll_text.size_flags_vertical = Control.SIZE_EXPAND_FILL if not dead_lines.is_empty() else Control.SIZE_SHRINK_BEGIN
+	_roll_text.custom_minimum_size.y = ROLL_MIN_H if not dead_lines.is_empty() else 0.0
+	_roll_text.fit_content = dead_lines.is_empty()
+	# Ending polish (b): only the dead are named; the living are a count ("{n} still counting down.").
+	if not dead_lines.is_empty():
 		txt += "[table=%d]" % ROLL_COLUMNS
 		for l: String in dead_lines:
 			txt += "[cell expand=1][color=#%s]%s[/color][/cell]" % [C_ROLL_DEAD.to_html(false), _bb_escape(l)]
-		for l: String in living_lines:
-			txt += "[cell expand=1]%s[/cell]" % _bb_escape(l)
-		for i in range((ROLL_COLUMNS - lines.size() % ROLL_COLUMNS) % ROLL_COLUMNS):
+		for i in range((ROLL_COLUMNS - dead_lines.size() % ROLL_COLUMNS) % ROLL_COLUMNS):
 			txt += "[cell expand=1] [/cell]"
 		txt += "[/table]"
 	var others := String(sim.content["endings"].get("roll_call", {}).get("others", "")) if sim else ""

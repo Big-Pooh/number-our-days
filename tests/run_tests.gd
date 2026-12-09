@@ -122,6 +122,7 @@ func _run() -> void:
 	await _test_desk_roll_words()
 	await _test_sky_alone_enter()
 	_test_ending_polish_texts()
+	await _test_roll_call_no_wrap()
 	await _test_suite_watchdog()
 	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
 	print("%d passed, %d failed" % [passed, failed])
@@ -4646,9 +4647,11 @@ func _test_desk_roll_call() -> void:
 	check(view == Vector2(1280, 720), "roll call test runs at a true 1280x720 desk")
 	# Approve-all, the longest roll call; a planted marker on one name must show literally.
 	var sim := play(9, "approve_all", _all("refuse"), true)
+	# Ending polish (b): only dead names are shown, so the marker goes on a dead one (one is killed if none is).
 	for h: Dictionary in sim.history:
 		if h["verdict"] == "approve" and not h["named"]:
 			h["name"] = String(h["name"]) + BB_MARK
+			h["years_after"] = 0.0
 			break
 	desk.sim = sim
 	desk._show_ending()
@@ -4659,16 +4662,50 @@ func _test_desk_roll_call() -> void:
 	check(is_equal_approx(ov.size.x, view.x - 2.0 * desk.MARGIN) and is_equal_approx(ov.size.y, view.y - 2.0 * desk.MARGIN), "ending: its own full-screen card, not overflowing (%s in %s)" % [ov.size, view])
 	check(desk._roll_text.visible and desk._roll_named.visible, "ending: roll call shown")
 	var parsed := String(desk._roll_text.get_parsed_text())
+	# INTENT CHANGE (Ending polish (b), 2026-12-09, allowed by the item): was "the roll call shows its title and
+	# every approved name"; now every DEAD name in full, no living name, and the living as one count line.
 	var all_in := parsed.contains(String(r["title"]))
-	for line: String in r["lines"]:
-		all_in = all_in and _check_soft(parsed.contains(line), "ending roll call shows: %s" % line)
-	check(all_in, "ending: the roll call shows its title and every approved name")
+	var n_living := 0
+	for i in r["lines"].size():
+		var line := String(r["lines"][i])
+		if bool(r["dead"][i]):
+			all_in = all_in and _check_soft(parsed.contains(line), "ending roll call shows the dead: %s" % line)
+		else:
+			n_living += 1
+			all_in = all_in and _check_soft(not parsed.contains(line), "ending roll call does not name the living: %s" % line)
+	var others_line := String(content["endings"]["roll_call"]["others"]).replace("{n}", str(n_living))
+	check(n_living > 0 and r["dead"].has(true), "roll call test: approve-all has living and dead names (%d living)" % n_living)
+	check(all_in and parsed.contains(others_line) and desk._reveal_living == n_living, "ending: the roll call shows its title, every dead name in full, no living name, and '%s'" % others_line)
 	check(parsed.contains(BB_MARK), "ending: roll call names shown literally (escaped)")
 	var named := String(desk._roll_named.get_parsed_text())
 	check(named.contains(String(r["named"][-1])) and not parsed.contains(String(r["named"][-1])), "ending: Mira's line on its own, after the list: %s" % named)
 	check(desk._roll_text.position.y < desk._roll_named.position.y and desk._roll_named.position.y < desk._overlay_text.position.y, "ending: roll call, then Mira, then the ending text")
 	check(desk._roll_named.get_content_height() <= desk._roll_named.size.y + 1.0, "ending: Mira's line is never cut")
 	check(String(desk._overlay_text.get_parsed_text()).contains(String(sim.ending()["title"])), "ending: the ending text still shows under the roll call")
+	# The longest roll call now: every approved name dead (only the dead are listed since Ending polish (b)).
+	for h: Dictionary in sim.history:
+		if h["verdict"] == "approve" and not h["named"]:
+			h["years_after"] = 0.0
+	desk._show_ending()
+	await process_frame
+	await process_frame
+	r = sim.roll_call()
+	var all_listed: bool = not r["dead"].has(false)
+	for line: String in r["lines"]:
+		all_listed = all_listed and _check_soft(String(desk._roll_text.get_parsed_text()).contains(line), "all-dead roll call lists: %s" % line)
+	check(all_listed, "roll call test: every approved name dead and listed (%d)" % r["lines"].size())
+	# get_line_count sees the whole table as one line, so also compare the height with the same count of short names.
+	var real_h: float = desk._roll_text.get_content_height()
+	var short_rc := r.duplicate(true)
+	for i in short_rc["lines"].size():
+		short_rc["lines"][i] = "A B"
+	desk._show_roll_call(short_rc)
+	await process_frame
+	await process_frame
+	check(is_equal_approx(real_h, desk._roll_text.get_content_height()), "ending: no roll call name wraps (%.0f px vs %.0f px with short names)" % [real_h, desk._roll_text.get_content_height()])
+	desk._show_ending()
+	await process_frame
+	await process_frame
 	var rows := ceili(r["lines"].size() / float(desk.ROLL_COLUMNS))
 	check(desk._roll_text.size.y >= desk.ROLL_MIN_H, "ending: the roll call keeps at least %d px" % desk.ROLL_MIN_H)
 	check(desk._roll_text.get_line_count() <= rows + 2, "ending: no roll call name wraps (%d lines for %d rows)" % [desk._roll_text.get_line_count(), rows])
@@ -4688,6 +4725,9 @@ func _test_desk_roll_call() -> void:
 	var worst := true
 	for e: Dictionary in content["endings"]["endings"]:
 		var s3 := play(9, "approve_all", _all("refuse"), true)
+		for h: Dictionary in s3.history:  # every name dead: the longest list the card can show (Ending polish (b))
+			if h["verdict"] == "approve" and not h["named"]:
+				h["years_after"] = 0.0
 		s3.flags = {}
 		for f: String in content["endings"]["recap"]["flag_lines"]:
 			s3.flags[f] = true
@@ -4819,6 +4859,9 @@ func _test_desk_payoffs() -> void:
 		sim.end_shift()
 	for f: String in alt["endings"]["recap"]["flag_lines"]:
 		sim.flags[f] = true
+	for h: Dictionary in sim.history:  # every name dead: the longest list the card shows since Ending polish (b)
+		if h["verdict"] == "approve" and not h["named"]:
+			h["years_after"] = 0.0
 	var lines := sim.payoff_lines()
 	check(lines.size() == payoffs.size(), "desk payoffs: worst-case run has %d payoff lines" % lines.size())
 	desk.sim = sim
@@ -5056,12 +5099,14 @@ func _test_desk_roll_reveal() -> void:
 	var last_dead := 0
 	for l: String in dead_lines:
 		last_dead = maxi(last_dead, parsed.find(l))
-	var first_living := parsed.length()
+	# INTENT CHANGE (Ending polish (b), 2026-12-09, allowed by the item): was "every dead name comes before every
+	# living one"; the living are no longer named, so: no living name at all, and their count comes after the dead.
+	var no_living := true
 	for l: String in living_lines:
-		first_living = mini(first_living, parsed.find(l))
-	check(last_dead < first_living, "reveal: every dead name comes before every living one")
+		no_living = no_living and parsed.find(l) < 0
+	check(no_living, "reveal: no living name is listed, only the dead")
 	var others := String(content["endings"]["roll_call"]["others"]).replace("{n}", str(living_lines.size()))
-	check(parsed.contains(others) and parsed.find(others) > first_living, "reveal: the living are summed up: %s" % others)
+	check(parsed.contains(others) and parsed.find(others) > last_dead, "reveal: the living are summed up after the dead: %s" % others)
 	var marks: Array[int] = desk._reveal_marks
 	var marks_ok: bool = marks.size() == dead_lines.size() and desk._roll_text.visible_characters >= String(rc["title"]).length() and desk._roll_text.visible_characters < parsed.find(dead_lines[0])
 	for k in marks.size():
@@ -5352,3 +5397,65 @@ func _skip_reveal(desk: Control) -> void:
 	desk._ending_button.pressed.emit()
 	check(ok and desk.sim == before and not desk._reveal_skippable() and desk._ending_button.text == desk.START_OVER_TEXT, "ending card: the first press skips the reveal (no new run)")
 
+
+
+## Ending polish (d): a dead roll-call cell never wraps, even for the widest real name with the highest district
+## in data/ (the same_name form "{name} of District {district}") and the most years a file can hold (55.0,
+## CaseGen). Also: the others line is exactly "{n} still counting down." and an all-living run has no table.
+func _test_roll_call_no_wrap() -> void:
+	check(String(content["endings"]["roll_call"]["others"]) == "{n} still counting down.", "ending polish: roll_call.others verbatim")
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var sim := play(9, "approve_all", _all("refuse"), true)
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	var font: Font = desk._roll_text.get_theme_font("normal_font")
+	var fs: int = desk.ROLL_FONT
+	var widest := func(names: Array) -> String:
+		var best := ""
+		for n in names:
+			if font.get_string_size(String(n), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > font.get_string_size(best, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x:
+				best = String(n)
+		return best
+	var cz: Dictionary = content["citizens"]
+	var who := "%s %s" % [widest.call(cz["first_names"]), widest.call(cz["last_names"])]
+	var top_district := 0
+	for d in cz["districts"]:
+		top_district = maxi(top_district, int(d))
+	var rcd: Dictionary = content["endings"]["roll_call"]
+	who = String(rcd["same_name"]).replace("{name}", who).replace("{district}", str(top_district)) + " (2)"  # a 2nd same name+district (ShiftSim.roll_call)
+	var truth: Dictionary = content["calibration"]["levels"][-1]["labels"]
+	var worst := String(rcd["dead"]).replace("{name}", who).replace("{spent}", "55.0").replace("{currency}", String(truth["currency"])).replace("{dead}", String(truth["retired"]))
+	var short := String(rcd["dead"]).replace("{name}", "A B").replace("{spent}", "1.0").replace("{currency}", String(truth["currency"])).replace("{dead}", String(truth["retired"]))
+	var counts := []
+	for l: String in [short, worst]:
+		var lines: Array[String] = [l, l, l, l, l, l]
+		desk._show_roll_call({"title": "T", "lines": lines, "dead": [true, true, true, true, true, true], "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": [""]})
+		await process_frame
+		await process_frame
+		counts.append(desk._roll_text.get_content_height())  # a table is one "line" to get_line_count: use the height
+	check(counts[0] == counts[1] and counts[0] > 0, "ending polish: the widest district cell does not wrap (%d px vs %d px for a short name; %s)" % [counts[1], counts[0], worst])
+	# All living: no table, just the count.
+	var living: Array[String] = ["x", "y"]
+	desk._show_roll_call({"title": "T", "lines": living, "dead": [false, false], "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": [""]})
+	check(not String(desk._roll_text.text).contains("[table") and String(desk._roll_text.get_parsed_text()).contains("2 still counting down.") and desk._reveal_marks.is_empty(), "ending polish: nobody dead -> no table, '2 still counting down.'")
+	# ... and no empty gap under the count (QA 12-09: the A/1/Enter smoke card had ~170 px of nothing).
+	var p_lines: Array[String] = ["A payoff."]
+	desk._show_roll_call({"title": "T", "lines": living, "dead": [false, false], "payoffs": p_lines, "named": ["M"], "named_dead": [false], "fates": [""]})
+	await process_frame
+	await process_frame
+	var gap: float = desk._roll_payoff.global_position.y - (desk._roll_text.global_position.y + desk._roll_text.get_content_height())
+	check(gap < 40.0, "ending polish: nobody dead -> the payoffs sit right under the count (%.0f px gap)" % gap)
+	var d_lines: Array[String] = ["x"]
+	desk._show_roll_call({"title": "T", "lines": d_lines, "dead": [true], "payoffs": p_lines, "named": ["M"], "named_dead": [false], "fates": [""]})
+	await process_frame
+	check(desk._roll_text.size_flags_vertical == Control.SIZE_EXPAND_FILL and desk._roll_text.custom_minimum_size.y == desk.ROLL_MIN_H and not desk._roll_text.fit_content, "ending polish: a dead name gives the list its room back")
+	frame.queue_free()
+	await process_frame

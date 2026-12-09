@@ -2,6 +2,11 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-09 (in progress; the daily merge run adds the changelog and panel)
+
+### Playtest #2 build note
+- 03:3xZ: web export + smoke re-run on the Ending polish slice 2 branch: OK (ending model_employee, 0 dead, reveal 8.9 s, Start over OK; smoke keys back at 120 ms). The ending card now names only the dead and counts the living; the early-Enter trap is fixed (slice 1). This lands on `main` with today's daily merge.
+
 ## 2026-12-08 — merged dev → main (1617 tests passing; web: OK) — PLAYTEST #2 BUILD READY
 
 ### Playtest #2 build (for the owner)
