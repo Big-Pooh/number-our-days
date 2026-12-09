@@ -5609,7 +5609,8 @@ func _test_skin() -> void:
 func _test_skin_slice2a() -> void:
 	for f: String in ["title_screen", "citizen_portrait", "ending_sky"]:
 		var src := FileAccess.get_file_as_string("res://scripts/ui/%s.gd" % f)
-		check(not src.contains("Color(\"#") and not src.contains("StyleBoxFlat.new()"), "skin 2a: %s.gd has no hex colours or style boxes of its own" % f)
+		var lit := RegEx.create_from_string("Color\\(\\s*[0-9.]|Color\\.html\\(")
+		check(not src.contains("Color(\"#") and lit.search(src) == null and not src.contains("StyleBoxFlat.new()"), "skin 2a: %s.gd has no hex colours or style boxes of its own" % f)
 	var pins := {
 		"title_screen": {"C_INK": "2b2a33", "C_ACCENT": "d9708f", "SKY_TOP": "f6d6df", "SKY_BOTTOM": "f4efe6", "GROUND": "e6d9c6", "SUN": "f7c9a0"},
 		"citizen_portrait": {"BACKDROP": "f1c6d3", "JUMPER": "bfe3f0", "SKIN": "f2cfb6", "SKIN_OLD": "e6d5c8", "HAIR_YOUNG": "5a3b2e", "HAIR_GREY": "a9a39a", "HAIR_WHITE": "eeeae4", "INK": "2b2a33", "BLUSH": "e8909f"},
@@ -5632,10 +5633,11 @@ func _test_skin_slice2a() -> void:
 		ts.quit_button: {"normal": Color.WHITE, "hover": Color.WHITE.lerp(accent, 0.12), "pressed": Color.WHITE.darkened(0.15), "font": Color("#2b2a33")},
 	}
 	for b: Button in want:
+		check(not b.has_theme_stylebox_override("disabled") and not b.has_theme_stylebox_override("focus"), "skin 2a: title %s gains no new box state" % b.text)
 		check(b.get_theme_font_size("font_size") == 22, "skin 2a: title %s font size unchanged (22)" % b.text)
 		for state: String in ["normal", "hover", "pressed"]:
 			var sb := b.get_theme_stylebox(state) as StyleBoxFlat
-			check(sb != null and sb.bg_color.is_equal_approx(want[b][state]) and sb.border_color == accent and sb.border_width_left == 3 and sb.border_width_bottom == 3 and sb.corner_radius_top_left == 8 and sb.corner_radius_bottom_right == 8, "skin 2a: title %s %s box unchanged" % [b.text, state])
+			check(sb != null and sb.bg_color.is_equal_approx(want[b][state]) and sb.border_color == accent and sb.border_width_left == 3 and sb.border_width_bottom == 3 and sb.corner_radius_top_left == 8 and sb.corner_radius_bottom_right == 8 and sb.content_margin_left == -1 and sb.content_margin_top == -1, "skin 2a: title %s %s box unchanged" % [b.text, state])
 		for k: String in ["font_color", "font_hover_color", "font_pressed_color"]:
 			check(b.get_theme_color(k) == want[b]["font"], "skin 2a: title %s %s unchanged" % [b.text, k])
 	ts.queue_free()

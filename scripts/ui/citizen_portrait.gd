@@ -13,7 +13,7 @@ const SKIN_OLD := GameSkin.PORTRAIT_SKIN_OLD
 const HAIR_YOUNG := GameSkin.PORTRAIT_HAIR_YOUNG
 const HAIR_GREY := GameSkin.PORTRAIT_HAIR_GREY
 const HAIR_WHITE := GameSkin.PORTRAIT_HAIR_WHITE
-const INK := GameSkin.INK
+const INK := GameSkin.INK  ## on purpose: the portrait is drawn in the desk ink
 const BLUSH := GameSkin.PORTRAIT_BLUSH
 const ARC_STEPS := 24
 ## Wrinkle lines: [x offset from face centre, y, half width, appears at wear], as fractions of the face.

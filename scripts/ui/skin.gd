@@ -28,7 +28,7 @@ const LABEL_FONT := 16
 
 ## Title screen (title_screen.gd keeps its names as aliases): the pastel dome and its buttons.
 const TITLE_SKY_TOP := Color("#f6d6df")
-const TITLE_SKY_BOTTOM := BG
+const TITLE_SKY_BOTTOM := BG  ## on purpose: the title sky fades into the desk paper
 const TITLE_GROUND := Color("#e6d9c6")
 const TITLE_SUN := Color("#f7c9a0")
 const TITLE_DOME_FILL := Color(1, 1, 1, 0.28)
