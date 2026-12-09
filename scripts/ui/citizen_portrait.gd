@@ -5,15 +5,16 @@ extends Control
 ## thins, eyes and smile soften, the blush fades and lines appear. No numbers are ever shown.
 ## Test hooks: wear, art, portrait_shapes().
 
-const BACKDROP := Color("#f1c6d3")
-const JUMPER := Color("#bfe3f0")
-const SKIN := Color("#f2cfb6")
-const SKIN_OLD := Color("#e6d5c8")
-const HAIR_YOUNG := Color("#5a3b2e")
-const HAIR_GREY := Color("#a9a39a")
-const HAIR_WHITE := Color("#eeeae4")
-const INK := Color("#2b2a33")
-const BLUSH := Color("#e8909f")
+## Palette lives in scripts/ui/skin.gd (GameSkin, "Skin layer" slice 2a); these names stay.
+const BACKDROP := GameSkin.PORTRAIT_BACKDROP
+const JUMPER := GameSkin.PORTRAIT_JUMPER
+const SKIN := GameSkin.PORTRAIT_SKIN
+const SKIN_OLD := GameSkin.PORTRAIT_SKIN_OLD
+const HAIR_YOUNG := GameSkin.PORTRAIT_HAIR_YOUNG
+const HAIR_GREY := GameSkin.PORTRAIT_HAIR_GREY
+const HAIR_WHITE := GameSkin.PORTRAIT_HAIR_WHITE
+const INK := GameSkin.INK
+const BLUSH := GameSkin.PORTRAIT_BLUSH
 const ARC_STEPS := 24
 ## Wrinkle lines: [x offset from face centre, y, half width, appears at wear], as fractions of the face.
 const LINES: Array[Array] = [

@@ -89,6 +89,7 @@ func _run() -> void:
 	await _test_desk_stamp_sound()
 	await _test_desk_shake()
 	await _test_skin()
+	await _test_skin_slice2a()
 	_test_shift_summary()
 	_test_words_pass()
 	await _test_desk_shift_summary()
@@ -5601,3 +5602,44 @@ func _test_skin() -> void:
 	check(pb.bg_color == Color.WHITE and pb.border_color == Color("#2b2a33") and pb.border_width_left == 2 and pb.corner_radius_top_left == 0 and pb.content_margin_left == desk.PAD, "skin: desk panel box unchanged (white, ink border 2, square)")
 	desk.queue_free()
 	await process_frame
+
+
+## Skin layer, slice 2a: the title screen, portrait and ending-sky palettes and the title buttons moved into
+## GameSkin with NO visual change. Every value below is the literal the file had before the move.
+func _test_skin_slice2a() -> void:
+	for f: String in ["title_screen", "citizen_portrait", "ending_sky"]:
+		var src := FileAccess.get_file_as_string("res://scripts/ui/%s.gd" % f)
+		check(not src.contains("Color(\"#") and not src.contains("StyleBoxFlat.new()"), "skin 2a: %s.gd has no hex colours or style boxes of its own" % f)
+	var pins := {
+		"title_screen": {"C_INK": "2b2a33", "C_ACCENT": "d9708f", "SKY_TOP": "f6d6df", "SKY_BOTTOM": "f4efe6", "GROUND": "e6d9c6", "SUN": "f7c9a0"},
+		"citizen_portrait": {"BACKDROP": "f1c6d3", "JUMPER": "bfe3f0", "SKIN": "f2cfb6", "SKIN_OLD": "e6d5c8", "HAIR_YOUNG": "5a3b2e", "HAIR_GREY": "a9a39a", "HAIR_WHITE": "eeeae4", "INK": "2b2a33", "BLUSH": "e8909f"},
+		"ending_sky": {"SKY_CLEAN": "bfe3f0", "SUN_CLEAN": "ffd98a", "SUN_SMOG": "8a8070"},
+	}
+	for f: String in pins:
+		var consts := (load("res://scripts/ui/%s.gd" % f) as GDScript).get_script_constant_map()
+		for k: String in pins[f]:
+			check(consts.has(k) and consts[k] == Color("#" + pins[f][k]), "skin 2a: %s %s unchanged (#%s)" % [f, k, pins[f][k]])
+	var tc := (load("res://scripts/ui/title_screen.gd") as GDScript).get_script_constant_map()
+	check(tc["DOME_FILL"] == Color(1, 1, 1, 0.28) and tc["DOME_RIM"] == Color(1, 1, 1, 0.75), "skin 2a: title dome fill and rim unchanged")
+	check(tc["TOWER_COLOURS"] == [Color("#bfe3f0"), Color("#e7c6e8"), Color("#c9e4c5"), Color("#f1c6d3")], "skin 2a: title tower colours unchanged")
+	var ts := TitleScreen.new()
+	ts.setup({}, true)
+	root.add_child(ts)
+	await process_frame
+	var accent := Color("#d9708f")
+	var want := {
+		ts.begin_button: {"normal": accent, "hover": accent.lightened(0.12), "pressed": accent.darkened(0.15), "font": Color.WHITE},
+		ts.quit_button: {"normal": Color.WHITE, "hover": Color.WHITE.lerp(accent, 0.12), "pressed": Color.WHITE.darkened(0.15), "font": Color("#2b2a33")},
+	}
+	for b: Button in want:
+		check(b.get_theme_font_size("font_size") == 22, "skin 2a: title %s font size unchanged (22)" % b.text)
+		for state: String in ["normal", "hover", "pressed"]:
+			var sb := b.get_theme_stylebox(state) as StyleBoxFlat
+			check(sb != null and sb.bg_color.is_equal_approx(want[b][state]) and sb.border_color == accent and sb.border_width_left == 3 and sb.border_width_bottom == 3 and sb.corner_radius_top_left == 8 and sb.corner_radius_bottom_right == 8, "skin 2a: title %s %s box unchanged" % [b.text, state])
+		for k: String in ["font_color", "font_hover_color", "font_pressed_color"]:
+			check(b.get_theme_color(k) == want[b]["font"], "skin 2a: title %s %s unchanged" % [b.text, k])
+	ts.queue_free()
+	await process_frame
+	var boxes := GameSkin.stamp_boxes(Color("#5c9e7a"))
+	var fonts := GameSkin.stamp_font_colors(Color("#5c9e7a"))
+	check(boxes.is_typed() and boxes.get_typed_value_builtin() == TYPE_OBJECT and fonts.is_typed() and fonts.get_typed_value_builtin() == TYPE_COLOR and boxes.size() == 4 and fonts.size() == 4, "skin 2a: stamp boxes and font colours are typed dictionaries (4 states each)")
