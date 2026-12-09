@@ -1299,7 +1299,7 @@ func _show_roll_call(rc: Dictionary) -> void:
 	var txt := "[center][b]%s[/b][/center]\n" % _bb_escape(String(rc["title"]))
 	var lines: Array = rc["lines"]
 	var dead: Array = rc.get("dead", [])
-	# The dead first, each in full (ink), then the living (muted), in desk order within each group.
+	# The dead each in full (ink), in desk order; the living are only counted (roll_call.others) since Ending polish (b).
 	var dead_lines: Array[String] = []
 	var living_lines: Array[String] = []
 	for i in lines.size():
@@ -1308,6 +1308,10 @@ func _show_roll_call(rc: Dictionary) -> void:
 		else:
 			living_lines.append(String(lines[i]))
 	_reveal_living = living_lines.size()
+	# No dead names: the list is just the title and the count, so it shrinks to fit and leaves no gap (QA 12-09).
+	_roll_text.size_flags_vertical = Control.SIZE_EXPAND_FILL if not dead_lines.is_empty() else Control.SIZE_SHRINK_BEGIN
+	_roll_text.custom_minimum_size.y = ROLL_MIN_H if not dead_lines.is_empty() else 0.0
+	_roll_text.fit_content = dead_lines.is_empty()
 	# Ending polish (b): only the dead are named; the living are a count ("{n} still counting down.").
 	if not dead_lines.is_empty():
 		txt += "[table=%d]" % ROLL_COLUMNS
