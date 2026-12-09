@@ -88,6 +88,7 @@ func _run() -> void:
 	_test_stamp_sound()
 	await _test_desk_stamp_sound()
 	await _test_desk_shake()
+	await _test_skin()
 	_test_shift_summary()
 	_test_words_pass()
 	await _test_desk_shift_summary()
@@ -5555,4 +5556,48 @@ func _test_roll_call_no_wrap() -> void:
 	await process_frame
 	check(desk._roll_text.size_flags_vertical == Control.SIZE_EXPAND_FILL and desk._roll_text.custom_minimum_size.y == desk.ROLL_MIN_H and not desk._roll_text.fit_content, "ending polish: a dead name gives the list its room back")
 	frame.queue_free()
+	await process_frame
+
+
+## Backlog "Skin layer", slice 1: the desk's palette and style boxes live in scripts/ui/skin.gd, built
+## in code, with NO visual change (every value below is the desk's look before the move).
+func _test_skin() -> void:
+	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	check(not desk_src.contains("StyleBoxFlat.new()"), "skin: desk.gd builds no style boxes itself (Skin does)")
+	check(not desk_src.contains("Color(\"#"), "skin: desk.gd has no hex colour literals (palette in Skin)")
+	var skin_src := FileAccess.get_file_as_string("res://scripts/ui/skin.gd")
+	check(not skin_src.contains(".tres") and not skin_src.contains("load(") and not skin_src.contains(".ttf") and not skin_src.contains(".otf"), "skin: the Theme is built in code (no loaded theme or font files)")
+	var pinned := {"C_BG": "f4efe6", "C_INK": "2b2a33", "C_ACCENT": "d9708f", "C_GOOD": "5c9e7a", "C_SMOG": "6f6a5e", "C_CITATION": "b8323f", "C_DENY": "b8323f", "C_RECAP": "5a5866", "C_DEAD": "4a4852"}
+	var desk_script: GDScript = load("res://scripts/ui/desk.gd")
+	var consts := desk_script.get_script_constant_map()
+	for k: String in pinned:
+		check(consts.has(k) and consts[k] == Color("#" + pinned[k]), "skin: desk %s unchanged (#%s)" % [k, pinned[k]])
+	var th := GameSkin.build_theme()
+	check(th.get_color("font_color", "Label") == Color("#2b2a33") and th.get_font_size("font_size", "Label") == 16 and th.get_color("default_color", "RichTextLabel") == Color("#2b2a33") and th.get_font_size("font_size", "Button") == 18, "skin: build_theme() carries the desk's ink and font sizes")
+	var tpb := th.get_stylebox("panel", "PanelContainer") as StyleBoxFlat
+	check(tpb != null and tpb.bg_color == Color.WHITE and tpb.border_color == Color("#2b2a33") and tpb.border_width_top == 2 and tpb.content_margin_left == 16, "skin: build_theme() carries the desk's panel box (white, ink border 2, padding 16)")
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var sb: StyleBoxFlat = desk._approve.get_theme_stylebox("normal")
+	check(sb.bg_color == Color.WHITE and sb.border_color == Color("#5c9e7a") and sb.border_width_left == 4 and sb.border_width_bottom == 4 and sb.corner_radius_top_left == 6, "skin: APPROVE normal box unchanged (white, green border 4, corner 6)")
+	sb = desk._approve.get_theme_stylebox("hover")
+	check(sb.bg_color == Color.WHITE.lerp(Color("#5c9e7a"), 0.15) and sb.border_color == Color("#5c9e7a") and sb.border_width_right == 4 and sb.corner_radius_bottom_left == 6, "skin: APPROVE hover box unchanged (light green tint)")
+	sb = desk._deny.get_theme_stylebox("pressed")
+	check(sb.bg_color == Color("#b8323f") and sb.border_color == Color("#b8323f").darkened(0.2), "skin: DENY pressed box unchanged (fills with its colour)")
+	sb = desk._deny.get_theme_stylebox("disabled")
+	check(sb.bg_color == Color("#f4efe6").darkened(0.04) and sb.border_color == Color("#6f6a5e").lightened(0.4), "skin: disabled stamp box unchanged")
+	check(desk._approve.get_theme_color("font_color") == Color("#5c9e7a").darkened(0.2) and desk._deny.get_theme_color("font_pressed_color") == Color.WHITE and desk._deny.get_theme_color("font_disabled_color") == Color("#6f6a5e").lightened(0.3), "skin: stamp font colours unchanged")
+	check(desk._approve.get_theme_font_size("font_size") == desk.STAMP_FONT, "skin: stamp font size unchanged")
+	sb = desk._overlay.get_theme_stylebox("panel")
+	check(sb.bg_color == Color("#f4efe6") and sb.border_color == Color("#d9708f") and sb.border_width_top == desk.OVERLAY_BORDER and sb.corner_radius_bottom_right == desk.OVERLAY_CORNER and sb.content_margin_left == desk.MARGIN, "skin: overlay card box unchanged")
+	sb = desk._citation.get_theme_stylebox("panel")
+	check(sb.bg_color == Color("#fbe9e9") and sb.border_color == Color("#b8323f") and sb.border_width_right == 2 and sb.corner_radius_top_right == 4 and is_equal_approx(sb.content_margin_top, desk.PAD * 0.75), "skin: citation slip box unchanged")
+	sb = desk._concluded_slot.get_theme_stylebox("panel")
+	check(sb.bg_color == Color("#f4efe6").darkened(0.06) and sb.border_color == Color("#4a4852") and sb.border_width_left == 2 and sb.corner_radius_top_left == 4 and is_equal_approx(sb.content_margin_left, desk.PAD * 0.75) and sb.content_margin_top == 4, "skin: case-concluded tag box unchanged")
+	check(desk.PAD == 16, "skin: desk panel padding unchanged (16)")
+	var pb: StyleBoxFlat = desk._file_card.get_theme_stylebox("panel")
+	check(pb.bg_color == Color.WHITE and pb.border_color == Color("#2b2a33") and pb.border_width_left == 2 and pb.corner_radius_top_left == 0 and pb.content_margin_left == desk.PAD, "skin: desk panel box unchanged (white, ink border 2, square)")
+	desk.queue_free()
 	await process_frame

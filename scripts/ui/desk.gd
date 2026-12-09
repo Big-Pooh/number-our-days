@@ -2,22 +2,23 @@ extends Control
 ## The Comfort Bureau desk. Builds its UI in code (no art assets yet) and drives Game.sim.
 ## Flow per shift: intro -> files (approve/deny) -> Board directive -> summary. After day 7: ending.
 
-const C_BG := Color("#f4efe6")
-const C_INK := Color("#2b2a33")
-const C_ACCENT := Color("#d9708f")
-const C_GOOD := Color("#5c9e7a")
-const C_SMOG := Color("#6f6a5e")
-const C_CITATION := Color("#b8323f")
+## Palette lives in scripts/ui/skin.gd (GameSkin; backlog "Skin layer"); these names stay for the desk and tests.
+const C_BG := GameSkin.BG
+const C_INK := GameSkin.INK
+const C_ACCENT := GameSkin.ACCENT
+const C_GOOD := GameSkin.GOOD
+const C_SMOG := GameSkin.SMOG
+const C_CITATION := GameSkin.CITATION
 const C_DENY := C_CITATION
-const C_RECAP := Color("#5a5866")  ## muted ink for the ending recap
-const C_DEAD := Color("#4a4852")  ## the stamp mark when an approval spends a citizen's last years
+const C_RECAP := GameSkin.RECAP  ## muted ink for the ending recap
+const C_DEAD := GameSkin.DEAD  ## the stamp mark when an approval spends a citizen's last years
 const RECAP_FONT := 16
 
 ## Layout: one outer margin (also the overlay card's padding), one gap between blocks, one
 ## inner padding for panels. Change these, not individual containers.
 const MARGIN := 24
 const GAP := 16
-const PAD := 16
+const PAD := GameSkin.PAD
 const STAMP_SIZE := Vector2(240, 72)
 const STAMP_FONT := 26
 ## Named citizens' portraits: on their file card, and in the Glass after an approval.
@@ -281,13 +282,7 @@ func _build_ui() -> void:
 	_overlay.offset_right = OVERLAY_SIZE.x / 2.0
 	_overlay.offset_top = -OVERLAY_SIZE.y / 2.0
 	_overlay.offset_bottom = OVERLAY_SIZE.y / 2.0
-	var osb := StyleBoxFlat.new()
-	osb.bg_color = C_BG
-	osb.border_color = C_ACCENT
-	osb.set_border_width_all(OVERLAY_BORDER)
-	osb.set_corner_radius_all(OVERLAY_CORNER)
-	osb.set_content_margin_all(MARGIN)
-	_overlay.add_theme_stylebox_override("panel", osb)
+	_overlay.add_theme_stylebox_override("panel", GameSkin.overlay_box(OVERLAY_BORDER, OVERLAY_CORNER, MARGIN))
 	# The final sky (ending card only), drawn behind the card's content: wordless (backlog slice 2b).
 	_ending_sky = EndingSky.new()
 	_ending_sky.smog_col = C_SMOG
@@ -347,16 +342,7 @@ func _build_concluded_slot() -> void:
 	_concluded_slot.offset_right = -MARGIN
 	_concluded_slot.offset_top = MARGIN
 	_concluded_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = C_BG.darkened(0.06)
-	sb.border_color = C_DEAD
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(4)
-	sb.content_margin_left = PAD * 0.75
-	sb.content_margin_right = PAD * 0.75
-	sb.content_margin_top = 4
-	sb.content_margin_bottom = 4
-	_concluded_slot.add_theme_stylebox_override("panel", sb)
+	_concluded_slot.add_theme_stylebox_override("panel", GameSkin.concluded_box(PAD * 0.75, 4))
 	_concluded_text = _label("", 16)
 	_concluded_text.add_theme_color_override("font_color", C_DEAD)
 	_concluded_slot.add_child(_concluded_text)
@@ -588,13 +574,7 @@ func _build_citation_slip() -> void:
 	_file_box.add_child(_citation_holder)
 	_citation = PanelContainer.new()
 	_citation.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color("#fbe9e9")
-	sb.border_color = C_CITATION
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(4)
-	sb.set_content_margin_all(PAD * 0.75)
-	_citation.add_theme_stylebox_override("panel", sb)
+	_citation.add_theme_stylebox_override("panel", GameSkin.citation_box(PAD * 0.75))
 	_citation_text = _rich(15)
 	_citation_text.fit_content = true
 	_citation_text.scroll_active = false
@@ -649,12 +629,7 @@ func _rich(size: int) -> RichTextLabel:
 func _panel(child: Control) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color.WHITE
-	sb.border_color = C_INK
-	sb.set_border_width_all(2)
-	sb.set_content_margin_all(PAD)
-	p.add_theme_stylebox_override("panel", sb)
+	p.add_theme_stylebox_override("panel", GameSkin.panel_box(PAD))
 	p.add_child(child)
 	return p
 
@@ -663,7 +638,7 @@ func _button(text: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(160, 48)
-	b.add_theme_font_size_override("font_size", 18)
+	b.add_theme_font_size_override("font_size", GameSkin.BUTTON_FONT)
 	# Shortcuts drive the desk; a focused button would also eat Enter/Space and re-press itself.
 	b.focus_mode = Control.FOCUS_NONE
 	b.pressed.connect(cb)
@@ -676,23 +651,12 @@ func _stamp_button(text: String, col: Color, cb: Callable) -> Button:
 	b.custom_minimum_size = STAMP_SIZE
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.add_theme_font_size_override("font_size", STAMP_FONT)
-	var looks := {
-		"normal": [Color.WHITE, col],
-		"hover": [Color.WHITE.lerp(col, 0.15), col],
-		"pressed": [col, col.darkened(0.2)],
-		"disabled": [C_BG.darkened(0.04), C_SMOG.lightened(0.4)],
-	}
-	for state: String in looks:
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = looks[state][0]
-		sb.border_color = looks[state][1]
-		sb.set_border_width_all(4)
-		sb.set_corner_radius_all(6)
-		b.add_theme_stylebox_override(state, sb)
-	b.add_theme_color_override("font_color", col.darkened(0.2))
-	b.add_theme_color_override("font_hover_color", col.darkened(0.3))
-	b.add_theme_color_override("font_pressed_color", Color.WHITE)
-	b.add_theme_color_override("font_disabled_color", C_SMOG.lightened(0.3))
+	var boxes := GameSkin.stamp_boxes(col)
+	for state: String in boxes:
+		b.add_theme_stylebox_override(state, boxes[state])
+	var fonts := GameSkin.stamp_font_colors(col)
+	for key: String in fonts:
+		b.add_theme_color_override(key, fonts[key])
 	return b
 
 
