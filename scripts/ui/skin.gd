@@ -3,9 +3,10 @@ extends RefCounted
 ## The look of the game in one place: palette, style boxes and a Theme built in code (no theme
 ## resource file, no downloaded fonts). Named GameSkin because Godot has a native 3D class Skin.
 ## Static helpers only (no autoload). Backlog "Skin layer": slice 1 moved the desk's palette and style
-## boxes here, slice 2a the title screen, portrait and ending-sky palettes and the title's buttons, all with
-## NO visual change; the desk's per-node font overrides, tween timings and applying the Theme follow in
-## slice 2b, so the art pass only edits this file.
+## boxes here, slice 2a the title screen, portrait and ending-sky palettes and the title's buttons, slice 2b-i
+## the desk's font sizes, its Label/RichTextLabel/Button font overrides and its feel timings, all with NO
+## visual change; applying the Theme (and dropping the overrides it duplicates) follows in slice 2b-ii, so
+## the art pass only edits this file.
 
 ## Desk palette (values unchanged from desk.gd).
 const BG := Color("#f4efe6")
@@ -52,6 +53,42 @@ const PORTRAIT_BLUSH := Color("#e8909f")
 const SKY_CLEAN := Color("#bfe3f0")
 const SUN_CLEAN := Color("#ffd98a")
 const SUN_SMOG := Color("#8a8070")
+
+## Desk font sizes (desk.gd keeps these names as aliases; slice 2b).
+const RECAP_FONT := 16
+const STAMP_FONT := 26
+const CONSEQUENCE_FONT := 18  ## the consequence line; the largest size the 1280x720 one-line fit allows
+const ROLL_FONT := 14
+
+## Feel timings (seconds) and motion. The sim is updated instantly; these only animate what you see.
+## desk.gd keeps these names as aliases (slice 2b); the art pass tunes them here.
+const SLAM_TIME := 0.12
+const SLAM_SCALE := 1.8  ## the stamp mark's size as it starts to land (shrunk for words that would overflow the file)
+const GHOST_HOLD := 0.08  ## the mark springs back from its squash over this hold
+const SQUASH := Vector2(1.15, 0.85)
+const SHAKE_OFFSETS: Array[Vector2] = [Vector2(7, -4), Vector2(-6, 3), Vector2(4, 2), Vector2(-2, -1), Vector2.ZERO]
+const SHAKE_STEP := 0.035
+const SHAKE_DEAD := 1.6  ## a stamp that spends a citizen's last years lands harder
+const GHOST_TIME := 0.3
+const SLIDE_TIME := 0.25
+const CONCLUDE_HOLD := 2.5  ## a pre-stamped file (her years already spent) rests on the desk this long, then moves on
+const RECAL_START := 0.5
+const RECAL_STRIKE := 0.4
+const RECAL_TYPE_PER_CHAR := 0.06
+const RECAL_ROW_GAP := 0.35
+const ROLL_SCROLL_DELAY := 2.0  ## a long roll call rolls up by itself like end credits, after this pause
+const SKY_FADE_IN := 1.0  ## the ending card opens on its sky alone: it fades in over this many seconds,
+const SKY_HOLD := 1.5  ## holds alone this long,
+const SKY_SETTLE := 1.0  ## then settles to its faint tint while the words fade in over this long
+const ROLL_SCROLL_PER_PX := 0.04  ## seconds per pixel of overflow (~1 s per row)
+const REVEAL_DEAD_STEP := 0.8  ## seconds per dead name,
+const REVEAL_DEAD_BUDGET := 12.0  ## shared out when there are many dead names
+const REVEAL_OTHERS_HOLD := 1.0
+const REVEAL_FADE := 0.8
+const REVEAL_SILENCE := 2.0  ## after Mira, before the ending title
+const REVEAL_MAX := 30.0
+const REVEAL_BPM := 72.0  ## the soft beat under each dead name (one lub-dub, ~0.8 s)
+const SKIP_ARM := 0.4  ## a press this soon after the ending card opens is ignored (a double Enter/click on Clock out)
 
 ## Stamp button: border width and corner radius for every state.
 const STAMP_BORDER := 4
@@ -139,7 +176,25 @@ static func title_button_font(primary: bool) -> Color:
 	return Color.WHITE if primary else INK
 
 
-## The game's Theme, built in code. Not applied yet (slice 2 applies it and drops the per-node
+## A desk Label's font size and ink (desk._label calls this; slice 2b moved the per-node overrides here).
+static func style_label(l: Label, size: int) -> void:
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", INK)
+
+
+## A desk RichTextLabel's normal + bold font size and ink (desk._rich calls this).
+static func style_rich(r: RichTextLabel, size: int) -> void:
+	r.add_theme_font_size_override("normal_font_size", size)
+	r.add_theme_font_size_override("bold_font_size", size)
+	r.add_theme_color_override("default_color", INK)
+
+
+## A desk Button's default font size (desk._button calls this; a stamp button then sets STAMP_FONT).
+static func style_button(b: Button) -> void:
+	b.add_theme_font_size_override("font_size", BUTTON_FONT)
+
+
+## The game's Theme, built in code. Not applied yet (slice 2b-ii applies it and drops the per-node
 ## overrides it duplicates); built now so tests can pin it to the desk's current look.
 static func build_theme() -> Theme:
 	var t := Theme.new()

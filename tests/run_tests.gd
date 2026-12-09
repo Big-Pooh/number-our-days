@@ -90,6 +90,7 @@ func _run() -> void:
 	await _test_desk_shake()
 	await _test_skin()
 	await _test_skin_slice2a()
+	await _test_skin_slice2b()
 	_test_shift_summary()
 	_test_words_pass()
 	await _test_desk_shift_summary()
@@ -5645,3 +5646,46 @@ func _test_skin_slice2a() -> void:
 	var boxes := GameSkin.stamp_boxes(Color("#5c9e7a"))
 	var fonts := GameSkin.stamp_font_colors(Color("#5c9e7a"))
 	check(boxes.is_typed() and boxes.get_typed_value_builtin() == TYPE_OBJECT and fonts.is_typed() and fonts.get_typed_value_builtin() == TYPE_COLOR and boxes.size() == 4 and fonts.size() == 4, "skin 2a: stamp boxes and font colours are typed dictionaries (4 states each)")
+
+
+## Skin layer, slice 2b-i: the desk's font sizes, its _label/_rich/_button font overrides and its feel timings moved
+## into GameSkin with NO visual change. Every value below is the literal desk.gd had before the move. The 2D art pass
+## may re-bless these literals when it changes the look on purpose (an item that says so; log each one).
+func _test_skin_slice2b() -> void:
+	var pins := {
+		"RECAP_FONT": 16, "STAMP_FONT": 26, "CONSEQUENCE_FONT": 18, "ROLL_FONT": 14,
+		"SLAM_TIME": 0.12, "SLAM_SCALE": 1.8, "GHOST_HOLD": 0.08, "SQUASH": Vector2(1.15, 0.85),
+		"SHAKE_STEP": 0.035, "SHAKE_DEAD": 1.6, "GHOST_TIME": 0.3, "SLIDE_TIME": 0.25, "CONCLUDE_HOLD": 2.5,
+		"RECAL_START": 0.5, "RECAL_STRIKE": 0.4, "RECAL_TYPE_PER_CHAR": 0.06, "RECAL_ROW_GAP": 0.35,
+		"ROLL_SCROLL_DELAY": 2.0, "SKY_FADE_IN": 1.0, "SKY_HOLD": 1.5, "SKY_SETTLE": 1.0, "ROLL_SCROLL_PER_PX": 0.04,
+		"REVEAL_DEAD_STEP": 0.8, "REVEAL_DEAD_BUDGET": 12.0, "REVEAL_OTHERS_HOLD": 1.0, "REVEAL_FADE": 0.8,
+		"REVEAL_SILENCE": 2.0, "REVEAL_MAX": 30.0, "REVEAL_BPM": 72.0, "SKIP_ARM": 0.4,
+	}
+	var desk_consts := (load("res://scripts/ui/desk.gd") as GDScript).get_script_constant_map()
+	var skin_consts := (load("res://scripts/ui/skin.gd") as GDScript).get_script_constant_map()
+	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	for k: String in pins:
+		check(skin_consts.has(k) and skin_consts[k] == pins[k] and typeof(skin_consts[k]) == typeof(pins[k]), "skin 2b: GameSkin.%s unchanged (%s)" % [k, pins[k]])
+		check(desk_consts.has(k) and desk_consts[k] == pins[k], "skin 2b: desk %s still reads %s" % [k, pins[k]])
+		var alias := RegEx.create_from_string("(?m)^const %s(: [^=]+ =| :=) GameSkin\\.%s\\b" % [k, k])
+		check(alias.search(desk_src) != null, "skin 2b: desk %s is an alias of GameSkin (one source)" % k)
+	var shake: Array[Vector2] = [Vector2(7, -4), Vector2(-6, 3), Vector2(4, 2), Vector2(-2, -1), Vector2.ZERO]
+	check(skin_consts["SHAKE_OFFSETS"] == shake and desk_consts["SHAKE_OFFSETS"] == shake and desk_src.contains("const SHAKE_OFFSETS: Array[Vector2] = GameSkin.SHAKE_OFFSETS"), "skin 2b: shake offsets unchanged and read from GameSkin")
+	check(is_equal_approx(desk_consts["SLIDE_DELAY"], 0.2) and is_equal_approx(desk_consts["TICK_TIME"], 0.35) and is_equal_approx(desk_consts["SKY_REVEAL"], 3.5), "skin 2b: derived desk timings unchanged (slide delay 0.2, tick 0.35, sky reveal 3.5)")
+	var no_inline := RegEx.create_from_string("add_theme_font_size_override\\(\"(normal_|bold_)?font_size\", (size|GameSkin\\.BUTTON_FONT)\\)")
+	check(no_inline.search(desk_src) == null, "skin 2b: desk _label/_rich/_button set no font overrides themselves (GameSkin does)")
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var l: Label = desk._label("x", 28)
+	check(l.get_theme_font_size("font_size") == 28 and l.get_theme_color("font_color") == Color("#2b2a33"), "skin 2b: a desk label keeps its size and ink")
+	var r: RichTextLabel = desk._rich(20)
+	check(r.get_theme_font_size("normal_font_size") == 20 and r.get_theme_font_size("bold_font_size") == 20 and r.get_theme_color("default_color") == Color("#2b2a33") and r.bbcode_enabled and r.scroll_active and not r.fit_content, "skin 2b: a desk rich label keeps its sizes, ink and flags")
+	var b: Button = desk._button("x", func() -> void: pass)
+	check(b.get_theme_font_size("font_size") == 18 and b.focus_mode == Control.FOCUS_NONE and b.custom_minimum_size == Vector2(160, 48), "skin 2b: a desk button keeps font 18, no focus, 160x48")
+	check(desk._approve.get_theme_font_size("font_size") == 26 and desk._consequence.get_theme_font_size("font_size") == 18, "skin 2b: stamp (26) and consequence (18) font sizes unchanged on the real desk")
+	for n: Node in [l, r, b]:
+		n.free()
+	desk.queue_free()
+	await process_frame
