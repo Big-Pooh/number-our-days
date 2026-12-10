@@ -1461,6 +1461,22 @@ func ghost_years() -> Dictionary:
 	return _years_shown_in(String(_ghost_text.text))
 
 
+## The current file as the player reads it: BBCode stripped, escapes undone (pip shapes are images, so they
+## are not in it; use shown_years() for those).
+func shown_file() -> String:
+	return _file_text.get_parsed_text()
+
+
+## The status bar's text.
+func shown_status() -> String:
+	return _status.text
+
+
+## The consequence line right of the status bar ("" when none).
+func shown_consequence() -> String:
+	return _consequence.text
+
+
 ## The years segment of a file's BBCode: the "Wellness N" row, after YEARS_SEP.
 func _years_shown_in(txt: String) -> Dictionary:
 	var out := {"line": "", "red": false}
