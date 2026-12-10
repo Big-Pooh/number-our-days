@@ -1409,3 +1409,39 @@ func _update_status() -> void:
 	# The shift and the files still waiting (ShiftSim.status_line): the sky in the Glass panel shows the
 	# planet, the heartbeat is heard on the price.
 	_status.text = sim.status_line()
+
+
+# --- Test contract (docs/TEST_CONTRACT.md) ---------------------------------------------------------
+# Read-only views of what the desk SHOWS, for tests. They read the displayed widgets (never the sim), so
+# a test that uses them still proves the player sees it; a visual change (e.g. pips drawn as shapes) only
+# has to keep these answers true.
+
+## The years line on the current file: {"line": plain text (escapes undone, no BBCode), "red": shown in
+## citation red}. "line" is "" when the file shows no years line.
+func shown_years() -> Dictionary:
+	return _years_shown_in(String(_file_text.text))
+
+
+## The same for the departing (ghost) file, i.e. after an approval's count-down.
+func ghost_years() -> Dictionary:
+	return _years_shown_in(String(_ghost_text.text))
+
+
+## The years segment of a file's BBCode: the "Wellness N" row, after YEARS_SEP.
+func _years_shown_in(txt: String) -> Dictionary:
+	var out := {"line": "", "red": false}
+	var at := txt.find("\nWellness ")
+	if at < 0:
+		return out
+	var end := txt.find("\n", at + 1)
+	var row := txt.substr(at + 1, (end if end >= 0 else txt.length()) - at - 1)
+	var sep := row.find(YEARS_SEP)
+	if sep < 0:
+		return out
+	var seg := row.substr(sep + YEARS_SEP.length())
+	var red_open := "[color=#%s]" % C_CITATION.to_html(false)
+	if seg.begins_with(red_open) and seg.ends_with("[/color]"):
+		out["red"] = true
+		seg = seg.substr(red_open.length(), seg.length() - red_open.length() - "[/color]".length())
+	out["line"] = seg.replace("[lb]", "[")
+	return out
