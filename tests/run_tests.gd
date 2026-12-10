@@ -88,6 +88,8 @@ func _run() -> void:
 	_test_stamp_sound()
 	await _test_desk_stamp_sound()
 	await _test_desk_shake()
+	await _test_desk_hover_tilt()
+	await _test_desk_pip_legend()
 	await _test_skin()
 	await _test_skin_slice2a()
 	await _test_skin_slice2b()
@@ -5902,3 +5904,94 @@ func _test_skin_slice2b_ii() -> void:
 	desk.queue_free()
 	await process_frame
 
+
+# ---------- 2D art pass, slice 2a: hover tilt + pip legend ----------
+
+func _test_desk_hover_tilt() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 7)
+	desk._show_intro()
+	desk._begin_cases()
+	await _settle()
+	check(desk.TILT_DEG == GameSkin.TILT_DEG and desk.TILT_DEG > 0.0 and desk.TILT_DEG <= 3.0 and desk.TILT_TIME == GameSkin.TILT_TIME and desk.TILT_TIME > 0.0, "hover tilt: a small fixed angle and time, from GameSkin")
+	check(desk._file_card.mouse_entered.get_connections().size() > 0, "hover tilt: the file card listens for the mouse entering")
+	check(desk._file_card.mouse_exited.get_connections().size() > 0, "hover tilt: the file card listens for the mouse leaving")
+	var row_rect: Rect2 = desk._stamps_row.get_global_rect()
+	var a_rect: Rect2 = desk._approve.get_global_rect()
+	var d_rect: Rect2 = desk._deny.get_global_rect()
+	desk._file_card.mouse_entered.emit()
+	check(desk._tilt_tween != null and desk._tilt_tween.is_running(), "hover tilt: entering the card starts the tilt tween")
+	# Stepped by hand (not wall-clock), so every runner sees the same tilt.
+	desk._tilt_tween.custom_step(desk.TILT_TIME + 0.01)
+	await process_frame
+	check(is_equal_approx(desk._file_card.rotation_degrees, desk.TILT_DEG) and desk._file_card.pivot_offset.is_equal_approx(desk._file_card.size / 2.0), "hover tilt: the card leans TILT_DEG about its centre")
+	check(desk._stamps_row.get_global_rect() == row_rect and desk._approve.get_global_rect() == a_rect and desk._deny.get_global_rect() == d_rect and not desk._approve.disabled and not desk._deny.disabled, "hover tilt: the stamp buttons' click areas never move and stay enabled")
+	check(not desk._file_card.is_ancestor_of(desk._stamps_row) and desk._file_card.get_parent() == desk._shake, "hover tilt: only the file card turns (the stamps are outside it)")
+	desk._file_card.mouse_exited.emit()
+	desk._tilt_tween.custom_step(desk.TILT_TIME + 0.01)
+	check(is_equal_approx(desk._file_card.rotation_degrees, 0.0), "hover tilt: leaving the card stands it back up")
+	# A stamp stands the leaning card up at once (the next file arrives upright).
+	desk._file_card.mouse_entered.emit()
+	desk._tilt_tween.custom_step(desk.TILT_TIME + 0.01)
+	check(desk._file_card.rotation_degrees > 0.0, "hover tilt: leaning before the stamp (the next check is not vacuous)")
+	desk._stamp("approve")
+	check(desk._file_card.rotation_degrees == 0.0 and (desk._tilt_tween == null or not desk._tilt_tween.is_valid()), "hover tilt: a stamp stands the card up and stops the tilt")
+	await _settle()
+	# Start over mid-tilt: stopped, upright.
+	desk._file_card.mouse_entered.emit()
+	desk._tilt_tween.custom_step(desk.TILT_TIME * 0.5)
+	check(desk._file_card.rotation_degrees > 0.0, "hover tilt: mid-tilt before Start over (the next check is not vacuous)")
+	desk._show_intro()
+	check(desk._file_card.rotation_degrees == 0.0 and (desk._tilt_tween == null or not desk._tilt_tween.is_valid()), "hover tilt: Start over stops the tilt with the card upright")
+	await process_frame
+	check(desk._file_card.rotation_degrees == 0.0, "hover tilt: stays upright after Start over")
+	desk._stop_shake()
+	desk.queue_free()
+	await process_frame
+
+
+func _test_desk_pip_legend() -> void:
+	var content := Content.load_all()
+	var legend := String(content["calibration"].get("pip_legend", ""))
+	check(legend.begins_with(ShiftSim.PIP_STAKE + " ") and not legend.contains("[") and legend.length() <= 30, "pip legend: data text starts with the hollow pip glyph, no BBCode, short")
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var with_legend := 0
+	var without := 0
+	var ok := true
+	var detail := ""
+	desk.sim = ShiftSim.new(content, 7)
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			var c: Dictionary = desk.sim.cases[desk.case_index]
+			var txt := String(desk._file_text.text)
+			var line: String = desk.sim.years_line(c)
+			var want: bool = not desk.sim.years_as_number() and line.contains(ShiftSim.PIP_STAKE)
+			var has := txt.contains(legend)
+			if want:
+				with_legend += 1
+			else:
+				without += 1
+			# The legend sits on the Price line (after the pips; the years line has no room), only once.
+			var ok_here: bool = has == want and txt.count(legend) <= 1
+			if want:
+				var at := txt.find("Price: ")
+				var nl := txt.find("\n", at)
+				ok_here = ok_here and at > txt.find(desk._bb_escape(line)) and txt.find(legend) > at and (nl < 0 or txt.find(legend) < nl)
+			if not ok_here and detail == "":
+				detail = "day %d file %d" % [desk.sim.day, desk.case_index + 1]
+			ok = ok and ok_here
+			desk._stamp("deny")
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+	check(ok and with_legend > 0 and without > 0, "pip legend: shown on the Price line of every file with a hollow pip, never once the years are a number (%d with, %d without) %s" % [with_legend, without, detail])
+	desk._stop_shake()
+	desk.queue_free()
+	await process_frame
