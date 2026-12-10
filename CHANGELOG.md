@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- From shift 4, one stranger on every shift has exactly as many years left as their request costs: approving them kills them, and the desk and the Glass show it. Shifts 1-3 stay death-free.
 - Under the hood: more checks (tutorial tips, prices, the status bar and the line after each stamp) now read what the desk shows through the test contract (nothing looks different).
 - The whole screen now has a faint old-monitor look: soft scanlines, fine dithering and darker corners, drawn by the game itself. It never moves and never gets in the way of a click.
 - The note after the price now shows the same ring you see in the Vitality pips (same size and colour, red on a red file), so "ring = what approving takes" matches at a glance.

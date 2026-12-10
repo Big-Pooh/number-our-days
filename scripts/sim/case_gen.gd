@@ -4,6 +4,7 @@ extends RefCounted
 
 
 const NAMED_LAST_SLOT := 1  ## 0-based: the named citizen's file is file 1 or file 2
+const PROTECT_YEARS := 10.0  ## = ShiftSim.PROTECT_THRESHOLD_YEARS (pinned by _test_unnamed_death_dealing)
 
 
 ## `rules` + `min_deny` (from the shift's data): if fewer than `min_deny` files should be denied,
@@ -53,7 +54,8 @@ static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNum
 ## every file, always > 0), i.e. in (cost-1, cost]. Which file, by priority: one the rules APPROVE whose
 ## approval already leaves it under ShiftSim's protect threshold (the rule-following clerk meets the
 ## death, and every score works out exactly as before), else one the rules DENY (scores for a
-## rule-following clerk unchanged), else any unnamed file. The pick and the half-year come from the
+## rule-following clerk unchanged), else any unnamed file (the only case that costs the rule-follower
+## a conscience point; 8 of 200 seeds, pinned by _test_unnamed_death_dealing). The pick and the half-year come from the
 ## seeded deal itself (the unnamed files' wellness), with NO extra rng draws, so every later shift deals exactly
 ## as before. Runs last, after the re-deals; years drive no rule, so no verdict changes.
 static func _deal_doomed(cases: Array, rules: Array, doomed: int) -> void:
@@ -80,11 +82,8 @@ static func _deal_doomed(cases: Array, rules: Array, doomed: int) -> void:
 				continue
 			var c: Dictionary = cases[pool[(mix + k) % pool.size()]]
 			var cost := cost_of(c)
-			c["years_left"] = cost if cost <= 0.5 or (mix / pool.size()) % 2 == 0 else cost - 0.5
+			c["years_left"] = cost if cost <= 0.5 or floori(float(mix) / pool.size()) % 2 == 0 else cost - 0.5
 			break
-
-
-const PROTECT_YEARS := 10.0  ## = ShiftSim.PROTECT_THRESHOLD_YEARS (pinned by _test_unnamed_death_dealing)
 
 
 static func cost_of(c: Dictionary) -> float:
