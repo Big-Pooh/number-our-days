@@ -127,6 +127,10 @@ func _run() -> void:
 	await _test_desk_roll_words()
 	await _test_sky_alone_enter()
 	_test_ending_polish_texts()
+	_test_ending_card_words()
+	await _test_no_stranger_card()
+	_test_ending_label_honesty()
+	_test_compliance_floor_measure()
 	await _test_roll_call_no_wrap()
 	await _test_suite_watchdog()
 	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
@@ -508,7 +512,7 @@ func _sweep_run(seed_value: int, stamp_policy: String, kind_from: int, directive
 		if picked.is_empty():
 			check(false, "reachability: directive option %s exists on day %d" % [directive_choices[d], d + 1])
 		sim.end_shift()
-	return {"ending": String(sim.ending()["id"]), "mira_dead_day": dead_day, "mira_years": float(sim.named_years["mira"])}
+	return {"ending": String(sim.ending()["id"]), "mira_dead_day": dead_day, "mira_years": float(sim.named_years["mira"]), "compliance": int(sim.scores["compliance"])}
 
 
 func _test_reachability_sweep() -> void:
@@ -544,6 +548,7 @@ func _test_reachability_sweep() -> void:
 			if _sweep_run(s, st[1], st[2], st[3], st[4])["ending"] == st[5]:
 				hits += 1
 		check(hits >= int(st[6]), "reachability: %s reaches %s on >= %d of %d seeds (got %d)" % [st[0], st[5], st[6], SEEDS, hits])
+		print("  measured: %s -> %s on %d of %d seeds" % [st[0], st[5], hits, SEEDS])  # for the docs/DAILY.md table
 	# Approve-all kills Mira by shift 6 on every seed (her authored requests add up to her 12 years).
 	# Stricter than "by shift 6": alive through shift 5, so her death lands on the desk on shift 6.
 	var dies_on_6 := 0
@@ -4631,7 +4636,10 @@ func _test_roll_call_sim() -> void:
 		if found:
 			break
 	check(found, "roll call: an unnamed citizen killed by an approval reads '<name>  -  <all their years> %s taken  -  %s'" % [cur, dead])
-	check(String(r["title"]) == String(rc["title"]), "roll call: title from data/endings.json roll_call")
+	# INTENT CHANGE (Ending card words (c), 2026-12-10, allowed by the item): the title is still from data, but
+	# roll_call.title_none when no stranger died (this seed kills none), roll_call.title otherwise.
+	var want_title := String(rc["title"]) if (r["dead"] as Array).has(true) else String(rc["title_none"])
+	check(String(r["title"]) == want_title, "roll call: title from data/endings.json roll_call (title_none when no stranger died)")
 	check(r["named"].size() == content["citizens"]["named"].size() and String(r["named"][-1]) == "%s  -  %.1f %s taken  -  %s" % [mira_name, _named_start(content, "mira"), cur, dead], "roll call: Mira last, every year spent, %s: %s" % [dead, r["named"]])
 	var braces := true
 	for line: String in r["lines"] + r["named"]:
@@ -5464,13 +5472,160 @@ func _test_ending_polish_texts() -> void:
 	for e: Dictionary in content["endings"]["endings"]:
 		if String(e["id"]) == "dead_air":
 			dead_air = e
-	check(String(dead_air.get("text", "")) == "Every screen in the dome shows what the Glass shows. Nobody knows how to read it. You never looked long enough to learn. By lunch the music is back, and the Board calls it a test.", "ending polish: Dead Air text verbatim")
+	# INTENT CHANGE (Ending card words (a), 2026-12-10, allowed by the item): the narrative's shorter Dead Air text,
+	# still verbatim and still ending on "the Board calls it a test" (first-time player).
+	check(String(dead_air.get("text", "")) == "Every screen shows what the Glass shows. Nobody can read it. Neither can you. The Board calls it a test.", "ending polish: Dead Air text verbatim")
 	check(String(content["endings"]["roll_call"]["dead"]) == "{name}  -  {spent} {currency} taken  -  {dead}", "ending polish: roll_call.dead says 'taken'")
 	var sim := play(9, "approve_all", _all("refuse"), true)
 	sim.named_years[String(content["citizens"]["named"][0]["id"])] = 0.0
 	var rc := sim.roll_call()
 	var truth_dead := String(content["calibration"]["levels"][-1]["labels"].get("retired", ""))
 	check(String(rc["named"][-1]).contains(" taken  -  " + truth_dead), "ending polish: a dead line reads '... taken  -  %s': %s" % [truth_dead, rc["named"][-1]])
+
+
+## Ending card words + honest recap (a), (b), (d), 2026-12-10: the narrative's texts, verbatim, and the Empty Tray
+## recap line (no planet claim). Rubber Stamp keeps "It has only one word." (GTM capsule line).
+func _test_ending_card_words() -> void:
+	var by_id := {}
+	for e: Dictionary in content["endings"]["endings"]:
+		by_id[String(e["id"])] = e
+	check(String(by_id["dead_air"]["text"]).ends_with("The Board calls it a test."), "card words: Dead Air still ends 'The Board calls it a test.'")
+	check(String(by_id["rubber_stamp"]["text"]) == "The Board sends you a new stamp with your name on it. It has only one word. You barely notice.", "card words: Rubber Stamp text verbatim (keeps 'It has only one word.')")
+	var rc: Dictionary = content["endings"]["recap"]
+	var tray := String(rc.get("ending_lines", {}).get("empty_tray", ""))
+	check(tray == "The tray was empty. You had approved {approved} files.", "card words: Empty Tray recap line verbatim")
+	check(not tray.to_lower().contains("plant") and not tray.to_lower().contains("dead"), "card words: Empty Tray recap line makes no planet claim")
+	# A run that ends Empty Tray gets the line, filled in, right after the directives line; any other ending does not.
+	var vents_late := ["comply", "comply", "comply", "comply", "comply", "comply", "fudge"]
+	var t := play(3, "approve_all", vents_late, false)
+	var approved := 0
+	for h: Dictionary in t.history:
+		if h["verdict"] == "approve":
+			approved += 1
+	var lines := t.recap()
+	check(String(t.ending()["id"]) == "empty_tray" and lines.size() == 3 and lines[2] == tray.replace("{approved}", str(approved)), "card words: an Empty Tray run's recap ends with the tray line (%d approved): %s" % [approved, lines])
+	for plan: Array in [_all("comply"), _all("refuse")]:
+		var o := play(3, "rules", plan, false)
+		check(String(o.ending()["id"]) != "empty_tray" and o.recap().size() == 2, "card words: %s ending adds no ending line" % o.ending()["id"])
+	var bare := content.duplicate(true)
+	(bare["endings"]["recap"] as Dictionary).erase("ending_lines")
+	var b := ShiftSim.new(bare, 3)
+	check(b.recap().size() == 2, "card words: no ending_lines in data -> no extra recap line")
+
+
+## Ending card words (c), 2026-12-10: when no approved unnamed citizen died, the roll call is titled
+## "No stranger died at your desk." (never "everyone lived": Mira may be dead), and the card still ends with
+## Start over (QA).
+func _test_no_stranger_card() -> void:
+	var rcd: Dictionary = content["endings"]["roll_call"]
+	check(String(rcd.get("title_none", "")) == "No stranger died at your desk.", "card words: roll_call.title_none verbatim")
+	var sim: ShiftSim = null
+	for s in 40:
+		var cand := play(s, "kind", _all("comply"), false)
+		var r0 := cand.roll_call()
+		if not (r0["dead"] as Array).has(true) and (r0["lines"] as Array).size() > 0:
+			sim = cand
+			break
+	check(sim != null, "card words: some kind run approves files and kills no stranger (seeds 0-39)")
+	if sim == null:
+		return
+	var mira := String(content["citizens"]["named"][0]["id"])
+	sim.named_years[mira] = 0.0  # Mira dead: the title still only speaks of strangers
+	var rc := sim.roll_call()
+	check(String(rc["title"]) == String(rcd["title_none"]) and bool(rc["named_dead"][-1]), "card words: no stranger dead -> title_none, even with Mira dead: %s" % rc["title"])
+	var killed := false
+	for s in 40:
+		var kr := play(s, "approve_all", _all("refuse"), true).roll_call()
+		if (kr["dead"] as Array).has(true):
+			killed = String(kr["title"]) == String(rcd["title"])
+			break
+	check(killed, "card words: a run that kills a stranger keeps the normal title")
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	var parsed := String(desk._roll_text.get_parsed_text())
+	check(parsed.contains(String(rcd["title_none"])) and not parsed.contains(String(rcd["title"])), "card words: the 0-dead card shows the no-stranger title: %s" % parsed)
+	desk._sky_tween.custom_step(desk._reveal_total() + 0.1)
+	await process_frame
+	check(desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT and not desk._reveal_skippable(), "card words: after the full reveal the 0-dead card shows Start over")
+	desk._show_ending()
+	await process_frame
+	_skip_reveal(desk)
+	check(desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT, "card words: after a skip the 0-dead card shows Start over")
+	frame.queue_free()
+	await process_frame
+
+
+## Ending card words (e), 2026-12-10 (narrative): ending-card text may only hard-code a calibration label ('Glass',
+## 'Years of Life', ...) that the final shift has provably reached; the final shift itself is at level years or higher.
+func _test_ending_label_honesty() -> void:
+	var levels: Array = content["calibration"]["levels"]
+	var idx := {}
+	for i in levels.size():
+		idx[String(levels[i]["id"])] = i
+	var final_level := int(idx.get(String(Content.shift_for_day(content, SLICE_DAYS).get("calibration", "")), -1))
+	check(final_level >= int(idx.get("years", 99)), "label honesty: the final shift is at calibration level years or higher (%d)" % final_level)
+	# Labels that first appear at level years or later (the ones that would give the reveal away early).
+	var late := {}
+	for i in levels.size():
+		for k: String in levels[i]["labels"]:
+			var lab := String(levels[i]["labels"][k])
+			var seen_before := false
+			for j in i:
+				seen_before = seen_before or (levels[j]["labels"] as Dictionary).values().has(lab)
+			if not seen_before and not late.has(lab):
+				late[lab] = i
+	late.erase("Years")  # a plain word in prose; its own level check is the currency on the roll call
+	late["Glass"] = int(late.get("The Glass", 99))
+	var texts: Array[String] = []
+	var walk := func(v: Variant, me: Callable) -> void:
+		if v is Dictionary:
+			for k: String in v:
+				if k != "_doc":
+					me.call(v[k], me)
+		elif v is Array:
+			for x in v:
+				me.call(x, me)
+		elif v is String:
+			texts.append(v)
+	walk.call(content["endings"], walk)
+	var ok := true
+	var found := 0
+	for t: String in texts:
+		for lab: String in late:
+			if int(late[lab]) > 0 and t.contains(lab):
+				found += 1
+				ok = ok and _check_soft(final_level >= int(late[lab]), "label honesty: '%s' in ending text needs the final shift at level %d: %s" % [lab, late[lab], t])
+	check(ok and found > 0, "label honesty: every hard-coded late label in data/endings.json is reached by the final shift (%d uses)" % found)
+
+
+## Ending card words (f), 2026-12-10 (balance): MEASURE ONLY. How many approve-all + comply runs end with
+## compliance < 20 is printed for the panel, never asserted; the run_tests.gd floor (55) and the rubber_stamp
+## threshold (0) are untouched. Only the obedient clerk is pinned: Model Employee on all 200 seeds.
+func _test_compliance_floor_measure() -> void:
+	const SEEDS := 200
+	var comply := _all("comply")
+	var under_20 := 0
+	var under_0 := 0
+	var obedient_seat := 0
+	for s in SEEDS:
+		var aa := _sweep_run(s, "approve_all", 1, comply, false)
+		if int(aa["compliance"]) < 20:
+			under_20 += 1
+		if int(aa["compliance"]) < 0:
+			under_0 += 1
+		if String(_sweep_run(s, "rules", 1, comply, false)["ending"]) == "model_employee":
+			obedient_seat += 1
+	print("  measured: approve-all + comply ends with compliance < 20 on %d of %d seeds (< 0: %d)" % [under_20, SEEDS, under_0])
+	check(obedient_seat == SEEDS, "balance: the obedient clerk (rules, comply) ends Model Employee on every seed (got %d of %d)" % [obedient_seat, SEEDS])
 
 
 ## Ending polish (a): any press while the ending's reveal runs (the sky alone included) skips it, so a test
