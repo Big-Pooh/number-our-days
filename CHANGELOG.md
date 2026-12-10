@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The note after the price now shows the same ring you see in the Vitality pips (same size and colour, red on a red file), so "ring = what approving takes" matches at a glance.
 - Vitality pips are now drawn shapes (a filled dot for each year kept, a ring for what approving takes, a small dot for what is gone), and they drain the moment the stamp lands.
 - Under the hood: tests now read the years and pips through a small read-only "test contract" on the desk (docs/TEST_CONTRACT.md), so the pips can be redrawn as shapes without rewriting checks (nothing looks different).
 - The file card leans a little when your mouse rests on it, and a small note after the price says what a hollow pip means: "o = what approving takes".

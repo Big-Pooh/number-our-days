@@ -608,7 +608,10 @@ func _pip_legend(c: Dictionary) -> String:
 	var ring := ""
 	if legend.begins_with(ShiftSim.PIP_STAKE):
 		ring = PipShapes.tag(ShiftSim.PIP_STAKE, _pip_tint(c))
-		legend = legend.substr(ShiftSim.PIP_STAKE.length())
+		if ring == ShiftSim.PIP_STAKE:
+			ring = ""  # shape not cached (tag's fallback): keep the old small muted letter instead
+		else:
+			legend = legend.substr(ShiftSim.PIP_STAKE.length())
 	return "   %s[font_size=%d][color=#%s]%s[/color][/font_size]" % [ring, LEGEND_FONT, C_RECAP.to_html(false), _bb_escape(legend)]
 
 

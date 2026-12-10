@@ -4082,7 +4082,7 @@ func _test_desk_pip_shapes() -> void:
 			await create_timer(desk.TICK_TIME - desk.SLAM_TIME * 0.5 + 0.05).timeout
 			# INTENT CHANGE (item "Pip legend shows the ring shape", 2026-12-10): the leaving card also shows the
 			# legend's ring [img]; the count stays exact (PIPS + that one ring, which must be present when shown).
-			beat_ok = beat_ok and desk.ghost_years()["line"] == after and legend_rings == (1 if before.contains(ShiftSim.PIP_STAKE) else 0) and String(desk._ghost_text.text).count("[img ") == ShiftSim.PIPS + legend_rings
+			beat_ok = beat_ok and desk.ghost_years()["line"] == after and legend_rings == (1 if not desk.sim.years_as_number() and before.contains(ShiftSim.PIP_STAKE) else 0) and String(desk._ghost_text.text).count("[img ") == ShiftSim.PIPS + legend_rings
 	check(shapes_ok and files > 2, "pip shapes UI: every pip file shows %d tinted shapes and no pip glyph, contract line unchanged (%d files) %s" % [ShiftSim.PIPS, files, detail])
 	check(beat_ok and drains > 0, "pip shapes UI: an approval's pips hold until the stamp lands, then drain by TICK_TIME (%d drains)" % drains)
 	await _settle()
