@@ -90,6 +90,7 @@ func _run() -> void:
 	await _test_desk_shake()
 	await _test_desk_hover_tilt()
 	await _test_desk_pip_legend()
+	await _test_desk_pip_shapes()
 	await _test_skin()
 	await _test_skin_slice2a()
 	await _test_skin_slice2b()
@@ -4000,6 +4001,87 @@ func _test_desk_vitality_pips() -> void:
 			desk._directive_chosen(d["options"][0]["id"])
 	check(red_ok and reds > 0 and plains > 0, "pips UI: red files show their pips in citation red, others do not (%d red, %d plain) %s" % [reds, plains, detail])
 	check(ghost_ok, "pips UI: an approved file's pips tick down to what is left, keeping the red")
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+## 2D art pass slice 2b: Vitality pips drawn as shapes (PipShapes: disc / ring / dot, drawn in code), not
+## glyphs; the desk contract still reads the sim's glyph line; pips drain in the stamp's beat.
+func _test_desk_pip_shapes() -> void:
+	var tex := PipShapes.ensure()
+	var kept: Image = (tex[ShiftSim.PIP_KEPT] as ImageTexture).get_image()
+	var stake: Image = (tex[ShiftSim.PIP_STAKE] as ImageTexture).get_image()
+	var gone: Image = (tex[ShiftSim.PIP_GONE] as ImageTexture).get_image()
+	var mid := int(PipShapes.DRAW_PX * 0.5)
+	check(kept.get_pixel(mid, mid).a > 0.99 and stake.get_pixel(mid, mid).a < 0.01 and gone.get_pixel(mid, mid).a > 0.99, "pip shapes: kept is a filled disc, stake a hollow ring, gone a dot")
+	check(kept.get_pixel(0, 0).a < 0.01 and stake.get_pixel(0, 0).a < 0.01 and gone.get_pixel(0, 0).a < 0.01, "pip shapes: corners transparent")
+	var ink := {}
+	for g: String in tex:
+		var n := 0
+		var img: Image = (tex[g] as ImageTexture).get_image()
+		for y in PipShapes.DRAW_PX:
+			for x in PipShapes.DRAW_PX:
+				n += 1 if img.get_pixel(x, y).a > 0.5 else 0
+		ink[g] = n
+	check(int(ink[ShiftSim.PIP_GONE]) > 0 and int(ink[ShiftSim.PIP_GONE]) < int(ink[ShiftSim.PIP_STAKE]) and int(ink[ShiftSim.PIP_STAKE]) < int(ink[ShiftSim.PIP_KEPT]), "pip shapes: gone dot < ring < disc in ink (%s)" % ink)
+	var cached := true
+	for g: String in PipShapes.PATH:
+		cached = cached and ResourceLoader.has_cached(String(PipShapes.PATH[g])) and load(String(PipShapes.PATH[g])) == tex[g]
+	check(cached, "pip shapes: each shape is served from its virtual res:// path (no asset file)")
+	check(PipShapes.ensure() == tex and (PipShapes.ensure()[ShiftSim.PIP_KEPT] as ImageTexture) == tex[ShiftSim.PIP_KEPT], "pip shapes: drawn once per run")
+	# to_bb / to_glyphs are exact inverses; text without pips passes through.
+	var line := "Vit[lb]ality " + ShiftSim.PIP_KEPT.repeat(3) + ShiftSim.PIP_STAKE.repeat(2) + ShiftSim.PIP_GONE.repeat(5)
+	var bb := PipShapes.to_bb(line, GameSkin.CITATION)
+	var bare := RegEx.create_from_string("\\[img[^\\]]*\\][^\\[]*\\[/img\\]").sub(bb, "", true)  # "o" is also in "color"
+	check(bb.count("[img ") == ShiftSim.PIPS and bare == "Vit[lb]ality " and bb.count("color=#" + GameSkin.CITATION.to_html(false) + "]") == ShiftSim.PIPS, "pip shapes: every glyph becomes a tinted [img], none left as text")
+	check(PipShapes.to_glyphs(bb) == line and PipShapes.to_bb("Years 12.5", GameSkin.INK) == "Years 12.5", "pip shapes: to_glyphs undoes to_bb; the number form is unchanged")
+	var truth := "Years of Life left 3.0"
+	var oddly := "Vo o " + ShiftSim.PIP_STAKE + ShiftSim.PIP_KEPT
+	var oddly_bb := PipShapes.to_bb(oddly, GameSkin.INK)
+	check(PipShapes.to_bb(truth, GameSkin.INK) == truth and oddly_bb.begins_with("Vo o [img ") and oddly_bb.count("[img ") == 2 and PipShapes.to_bb("Vitality", GameSkin.INK) == "Vitality", "pip shapes: only the trailing pip run becomes shapes, never an 'o' in a label")
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 7)
+	desk._show_intro()
+	desk._begin_cases()
+	var shapes_ok := true
+	var files := 0
+	var beat_ok := true
+	var drains := 0
+	var detail := ""
+	while desk.case_index < desk.sim.cases.size():
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		if desk.sim.years_as_number() or desk.sim.is_concluded(c):
+			break
+		files += 1
+		var txt := String(desk._file_text.text)
+		var row := txt.substr(txt.find("\nWellness "))
+		row = row.substr(0, row.find("\n", 1))
+		var tint: Color = GameSkin.CITATION if desk.sim.pips_red(c) else GameSkin.INK
+		var here: bool = row.count("[img ") == ShiftSim.PIPS and row.count("color=#" + tint.to_html(false) + "]") == ShiftSim.PIPS and not row.contains(ShiftSim.PIP_KEPT) and not row.contains(ShiftSim.PIP_GONE) and desk.shown_years()["line"] == desk.sim.years_line(c)
+		if not here and detail == "":
+			detail = "file %d: %s" % [desk.case_index + 1, row]
+		shapes_ok = shapes_ok and here
+		var before: String = desk.sim.years_line(c)
+		var after: String = desk.sim.years_line(c, desk.sim.years_after(c, "approve"))
+		desk._stamp("approve")
+		if before != after:
+			drains += 1
+			# Still full while the stamp is landing (before SLAM_TIME), emptied by TICK_TIME.
+			await create_timer(desk.SLAM_TIME * 0.5).timeout
+			beat_ok = beat_ok and desk.ghost_years()["line"] == before
+			await create_timer(desk.TICK_TIME - desk.SLAM_TIME * 0.5 + 0.05).timeout
+			beat_ok = beat_ok and desk.ghost_years()["line"] == after and String(desk._ghost_text.text).count("[img ") == ShiftSim.PIPS
+	check(shapes_ok and files > 2, "pip shapes UI: every pip file shows %d tinted shapes and no pip glyph, contract line unchanged (%d files) %s" % [ShiftSim.PIPS, files, detail])
+	check(beat_ok and drains > 0, "pip shapes UI: an approval's pips hold until the stamp lands, then drain by TICK_TIME (%d drains)" % drains)
 	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()

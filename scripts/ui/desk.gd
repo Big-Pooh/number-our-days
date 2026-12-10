@@ -562,21 +562,37 @@ func _tick_years(c: Dictionary, verdict: String, old_text: String) -> void:
 	# Built once on the sim the file was stamped under (even if the run restarts mid-tick), so the label
 	# and the number-or-pips form stay that shift's; each frame only re-formats the years (pips keep red).
 	var s := sim
-	var line := _bb_escape(s.years_line(c))
+	var tint := _pip_tint(c)
+	var line := PipShapes.to_bb(_bb_escape(s.years_line(c)), tint)
 	var head := old_text.substr(0, at) + seg.substr(0, seg.find(line))
 	var tail := old_text.substr(at + seg.find(line) + line.length())
 	_tick_tween = create_tween()
+	# Pips drain in the stamp's beat: they hold until the mark lands (SLAM_TIME), then empty while it springs
+	# back, done by TICK_TIME like the number form (which counts down from the press).
+	var wait := 0.0 if s.years_as_number() else SLAM_TIME
+	if wait > 0.0:
+		_tick_tween.tween_interval(wait)
+	var last := [s.years_line(c)]  # re-build the ghost text only when the shown line changes (pips: ~10 times)
 	_tick_tween.tween_method(func(v: float) -> void:
-		_ghost_text.text = head + _bb_escape(s.years_line(c, v)) + tail, from, to, TICK_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		var now := s.years_line(c, v)
+		if now != last[0]:
+			last[0] = now
+			_ghost_text.text = head + PipShapes.to_bb(_bb_escape(now), tint) + tail, from, to, TICK_TIME - wait).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 ## The file's years line as BBCode: escaped, and in citation red while sim.pips_red (before level "years",
 ## approving would leave the citizen under the protect threshold).
+## Pips are drawn as shapes (PipShapes), tinted like the text around them.
 func _years_bb(c: Dictionary) -> String:
-	var line := _bb_escape(sim.years_line(c))
+	var line := PipShapes.to_bb(_bb_escape(sim.years_line(c)), _pip_tint(c))
 	if sim.pips_red(c):
 		return "[color=#%s]%s[/color]" % [C_CITATION.to_html(false), line]
 	return line
+
+
+## The pip shapes' tint: citation red on a red file, else the file's ink.
+func _pip_tint(c: Dictionary) -> Color:
+	return C_CITATION if sim.pips_red(c) else C_INK
 
 
 ## After the price, in small muted type (the years line has no room at 1280x720): what a hollow pip means (data/calibration.json pip_legend), on
@@ -1443,5 +1459,5 @@ func _years_shown_in(txt: String) -> Dictionary:
 	if seg.begins_with(red_open) and seg.ends_with("[/color]"):
 		out["red"] = true
 		seg = seg.substr(red_open.length(), seg.length() - red_open.length() - "[/color]".length())
-	out["line"] = seg.replace("[lb]", "[")
+	out["line"] = PipShapes.to_glyphs(seg).replace("[lb]", "[")  # pip shapes read back as the sim's glyphs
 	return out

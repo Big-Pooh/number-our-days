@@ -28,6 +28,9 @@ All in tests/run_tests.gd; intent kept, each now exact equality (was `contains`)
 5. `_test_desk_visible_years`: "two fast approvals end on the second file's counted-down years" -> `ghost_years()` (name checks unchanged).
 6. `_test_desk_pip_legend` (added 12-10, not protected): the Price line is found after the "Wellness" row instead of after the glyph text.
 
+## Slice 2 (art pass 2b, 2026-12-10)
+Pips are inline [img] shapes (scripts/ui/pip_shapes.gd); `_years_shown_in` maps each pip tag back to its glyph (`PipShapes.to_glyphs`), so checks 1-5 are unchanged. A round trip can hide a rendering bug (an 'o' in a label turned into a ring would read back as 'o'), so `_test_desk_pip_shapes` also checks the raw BBCode.
+
 ## Next slices
 - Slice 2 (art pass 2b): when pips become shapes, `shown_years()` must also read the shape widget (kept /
   stake / gone counts and red) so checks 1-5 hold unchanged; the legend text ("o = ...") needs its own item.
