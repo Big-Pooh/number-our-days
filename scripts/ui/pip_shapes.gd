@@ -53,25 +53,39 @@ static func draw_shape(radius: float, stroke: float) -> Image:
 	return img
 
 
-## The [img] tag that shows one pip glyph as its shape, tinted `tint`.
+## The [img] tag that shows one pip glyph as its shape, tinted `tint`. Falls back to the glyph itself if the
+## shape is not in the resource cache (so a pip can never silently vanish).
 static func tag(glyph: String, tint: Color) -> String:
 	ensure()
+	if not ResourceLoader.has_cached(String(PATH[glyph])):
+		return glyph
 	return "[img width=%d height=%d color=#%s]%s[/img]" % [GameSkin.PIP_PX, GameSkin.PIP_PX, tint.to_html(false), PATH[glyph]]
 
 
-## An escaped years line with every pip glyph swapped for its shape. Text without pips (the number form,
-## "Vitality " before the pips) is returned unchanged.
+## An escaped years line with its pips swapped for shapes. Only the last word is touched, and only when it is
+## all pip glyphs: PIP_STAKE is the letter "o", so a label ("Years of Life left 3.0") must never become rings.
 static func to_bb(escaped_line: String, tint: Color) -> String:
+	var at := escaped_line.rfind(" ") + 1
+	var run := escaped_line.substr(at)
+	if run == "":
+		return escaped_line
 	var out := ""
-	for ch in escaped_line:
-		out += tag(ch, tint) if PATH.has(ch) else ch
-	return out
+	for ch in run:
+		if not PATH.has(ch):
+			return escaped_line
+		out += tag(ch, tint)
+	return escaped_line.substr(0, at) + out
+
+
+static var _undo := {}
 
 
 ## Undoes to_bb: every pip [img] tag (any size or tint) back to its glyph; other text unchanged.
 static func to_glyphs(bb: String) -> String:
+	if _undo.is_empty():
+		for g: String in PATH:
+			_undo[g] = RegEx.create_from_string("\\[img[^\\]]*\\]" + String(PATH[g]).replace(".", "\\.") + "\\[/img\\]")
 	var out := bb
 	for g: String in PATH:
-		var re := RegEx.create_from_string("\\[img[^\\]]*\\]" + String(PATH[g]).replace(".", "\\.") + "\\[/img\\]")
-		out = re.sub(out, g, true)
+		out = (_undo[g] as RegEx).sub(out, g, true)
 	return out

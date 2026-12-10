@@ -572,8 +572,12 @@ func _tick_years(c: Dictionary, verdict: String, old_text: String) -> void:
 	var wait := 0.0 if s.years_as_number() else SLAM_TIME
 	if wait > 0.0:
 		_tick_tween.tween_interval(wait)
+	var last := [s.years_line(c)]  # re-build the ghost text only when the shown line changes (pips: ~10 times)
 	_tick_tween.tween_method(func(v: float) -> void:
-		_ghost_text.text = head + PipShapes.to_bb(_bb_escape(s.years_line(c, v)), tint) + tail, from, to, TICK_TIME - wait).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		var now := s.years_line(c, v)
+		if now != last[0]:
+			last[0] = now
+			_ghost_text.text = head + PipShapes.to_bb(_bb_escape(now), tint) + tail, from, to, TICK_TIME - wait).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 ## The file's years line as BBCode: escaped, and in citation red while sim.pips_red (before level "years",

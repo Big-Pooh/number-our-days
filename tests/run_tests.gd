@@ -4039,6 +4039,10 @@ func _test_desk_pip_shapes() -> void:
 	var bare := RegEx.create_from_string("\\[img[^\\]]*\\][^\\[]*\\[/img\\]").sub(bb, "", true)  # "o" is also in "color"
 	check(bb.count("[img ") == ShiftSim.PIPS and bare == "Vit[lb]ality " and bb.count("color=#" + GameSkin.CITATION.to_html(false) + "]") == ShiftSim.PIPS, "pip shapes: every glyph becomes a tinted [img], none left as text")
 	check(PipShapes.to_glyphs(bb) == line and PipShapes.to_bb("Years 12.5", GameSkin.INK) == "Years 12.5", "pip shapes: to_glyphs undoes to_bb; the number form is unchanged")
+	var truth := "Years of Life left 3.0"
+	var oddly := "Vo o " + ShiftSim.PIP_STAKE + ShiftSim.PIP_KEPT
+	var oddly_bb := PipShapes.to_bb(oddly, GameSkin.INK)
+	check(PipShapes.to_bb(truth, GameSkin.INK) == truth and oddly_bb.begins_with("Vo o [img ") and oddly_bb.count("[img ") == 2 and PipShapes.to_bb("Vitality", GameSkin.INK) == "Vitality", "pip shapes: only the trailing pip run becomes shapes, never an 'o' in a label")
 	var frame := Control.new()
 	frame.size = Vector2(1280, 720)
 	root.add_child(frame)
