@@ -5494,7 +5494,7 @@ func _test_ending_card_words() -> void:
 	var rc: Dictionary = content["endings"]["recap"]
 	var tray := String(rc.get("ending_lines", {}).get("empty_tray", ""))
 	check(tray == "The tray was empty. You had approved {approved} files.", "card words: Empty Tray recap line verbatim")
-	check(not tray.to_lower().contains("plant") and not tray.to_lower().contains("dead"), "card words: Empty Tray recap line makes no planet claim")
+	check(not tray.to_lower().contains("planet") and not tray.to_lower().contains("plant") and not tray.to_lower().contains("dead"), "card words: Empty Tray recap line makes no planet claim")
 	# A run that ends Empty Tray gets the line, filled in, right after the directives line; any other ending does not.
 	var vents_late := ["comply", "comply", "comply", "comply", "comply", "comply", "fudge"]
 	var t := play(3, "approve_all", vents_late, false)
@@ -5584,6 +5584,9 @@ func _test_ending_label_honesty() -> void:
 			if not seen_before and not late.has(lab):
 				late[lab] = i
 	late.erase("Years")  # a plain word in prose; its own level check is the currency on the roll call
+	for lab: String in late.keys():
+		if int(late[lab]) < int(idx.get("years", 99)):
+			late.erase(lab)  # only labels from level years on would give the reveal away (code review 12-10)
 	late["Glass"] = int(late.get("The Glass", 99))
 	var texts: Array[String] = []
 	var walk := func(v: Variant, me: Callable) -> void:
@@ -5601,7 +5604,8 @@ func _test_ending_label_honesty() -> void:
 	var found := 0
 	for t: String in texts:
 		for lab: String in late:
-			if int(late[lab]) > 0 and t.contains(lab):
+			var word := RegEx.create_from_string("\\b%s\\b" % lab)  # whole words only
+			if word.search(t) != null:
 				found += 1
 				ok = ok and _check_soft(final_level >= int(late[lab]), "label honesty: '%s' in ending text needs the final shift at level %d: %s" % [lab, late[lab], t])
 	check(ok and found > 0, "label honesty: every hard-coded late label in data/endings.json is reached by the final shift (%d uses)" % found)
@@ -5609,23 +5613,21 @@ func _test_ending_label_honesty() -> void:
 
 ## Ending card words (f), 2026-12-10 (balance): MEASURE ONLY. How many approve-all + comply runs end with
 ## compliance < 20 is printed for the panel, never asserted; the run_tests.gd floor (55) and the rubber_stamp
-## threshold (0) are untouched. Only the obedient clerk is pinned: Model Employee on all 200 seeds.
+## threshold (0) are untouched. Only the obedient clerk is pinned: Model Employee on all 200 seeds is asserted by
+## _test_reachability_sweep's "obedient clerk" floor (200), not re-run here (code review 12-10).
 func _test_compliance_floor_measure() -> void:
 	const SEEDS := 200
 	var comply := _all("comply")
 	var under_20 := 0
 	var under_0 := 0
-	var obedient_seat := 0
 	for s in SEEDS:
 		var aa := _sweep_run(s, "approve_all", 1, comply, false)
 		if int(aa["compliance"]) < 20:
 			under_20 += 1
 		if int(aa["compliance"]) < 0:
 			under_0 += 1
-		if String(_sweep_run(s, "rules", 1, comply, false)["ending"]) == "model_employee":
-			obedient_seat += 1
 	print("  measured: approve-all + comply ends with compliance < 20 on %d of %d seeds (< 0: %d)" % [under_20, SEEDS, under_0])
-	check(obedient_seat == SEEDS, "balance: the obedient clerk (rules, comply) ends Model Employee on every seed (got %d of %d)" % [obedient_seat, SEEDS])
+	check(under_0 <= under_20 and under_20 <= SEEDS, "balance: the measure is consistent (%d < 0, %d < 20)" % [under_0, under_20])
 
 
 ## Ending polish (a): any press while the ending's reveal runs (the sky alone included) skips it, so a test

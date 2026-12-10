@@ -727,7 +727,8 @@ func recap() -> Array[String]:
 			refused += 1
 	out.append(String(rc.get("directives", "")).replace("{refused}", str(refused)).replace("{total}", str(directive_log.size())))
 	# recap.ending_lines: one extra line for the ending this run reaches (e.g. Empty Tray), after the directives.
-	var extra := String(rc.get("ending_lines", {}).get(String(ending().get("id", "")), ""))
+	var by_end: Dictionary = rc.get("ending_lines", {})
+	var extra := String(by_end.get(String(ending().get("id", "")), ""))
 	if extra != "":
 		out.append(extra.replace("{approved}", str(approved)).replace("{denied}", str(denied)))
 	return out
