@@ -596,14 +596,20 @@ func _pip_tint(c: Dictionary) -> Color:
 
 
 ## After the price, in small muted type (the years line has no room at 1280x720): what a hollow pip means (data/calibration.json pip_legend), on
-## every file that shows one. Empty once the years are a number or when the file shows no hollow pip.
+## every file that shows one; its leading "o" is shown as the ring shape (PipShapes). Empty once the years are a number or when the file shows no hollow pip.
 func _pip_legend(c: Dictionary) -> String:
 	if sim.years_as_number() or not sim.years_line(c).contains(ShiftSim.PIP_STAKE):
 		return ""
 	var legend := String(sim.content["calibration"].get("pip_legend", ""))
 	if legend == "":
 		return ""
-	return "   [font_size=%d][color=#%s]%s[/color][/font_size]" % [LEGEND_FONT, C_RECAP.to_html(false), _bb_escape(legend)]
+	# The leading hollow-pip glyph is drawn as the same ring, size and tint as on the Vitality line (first-time
+	# player 12-10: same shape and colour so the two match at a glance); the words stay small and muted (narrative).
+	var ring := ""
+	if legend.begins_with(ShiftSim.PIP_STAKE):
+		ring = PipShapes.tag(ShiftSim.PIP_STAKE, _pip_tint(c))
+		legend = legend.substr(ShiftSim.PIP_STAKE.length())
+	return "   %s[font_size=%d][color=#%s]%s[/color][/font_size]" % [ring, LEGEND_FONT, C_RECAP.to_html(false), _bb_escape(legend)]
 
 
 ## The next file slides in from the right (under the ghost, if one is leaving).

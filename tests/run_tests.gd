@@ -4072,6 +4072,7 @@ func _test_desk_pip_shapes() -> void:
 		shapes_ok = shapes_ok and here
 		var before: String = desk.sim.years_line(c)
 		var after: String = desk.sim.years_line(c, desk.sim.years_after(c, "approve"))
+		var legend_rings := String(desk._pip_legend(c)).count("[img ")  # the ghost copies the Price line's legend ring too
 		desk._stamp("approve")
 		if before != after:
 			drains += 1
@@ -4079,7 +4080,9 @@ func _test_desk_pip_shapes() -> void:
 			await create_timer(desk.SLAM_TIME * 0.5).timeout
 			beat_ok = beat_ok and desk.ghost_years()["line"] == before
 			await create_timer(desk.TICK_TIME - desk.SLAM_TIME * 0.5 + 0.05).timeout
-			beat_ok = beat_ok and desk.ghost_years()["line"] == after and String(desk._ghost_text.text).count("[img ") == ShiftSim.PIPS
+			# INTENT CHANGE (item "Pip legend shows the ring shape", 2026-12-10): the leaving card also shows the
+			# legend's ring [img]; the count stays exact (PIPS + that one ring, which must be present when shown).
+			beat_ok = beat_ok and desk.ghost_years()["line"] == after and legend_rings == (1 if before.contains(ShiftSim.PIP_STAKE) else 0) and String(desk._ghost_text.text).count("[img ") == ShiftSim.PIPS + legend_rings
 	check(shapes_ok and files > 2, "pip shapes UI: every pip file shows %d tinted shapes and no pip glyph, contract line unchanged (%d files) %s" % [ShiftSim.PIPS, files, detail])
 	check(beat_ok and drains > 0, "pip shapes UI: an approval's pips hold until the stamp lands, then drain by TICK_TIME (%d drains)" % drains)
 	await _settle()
@@ -6061,6 +6064,9 @@ func _test_desk_pip_legend() -> void:
 	await process_frame
 	var with_legend := 0
 	var without := 0
+	var rings := 0
+	var ring_bad := 0
+	var style_tags := RegEx.create_from_string("\\[/?(font_size|color)[^\\]]*\\]")
 	var ok := true
 	var detail := ""
 	desk.sim = ShiftSim.new(content, 7)
@@ -6069,10 +6075,22 @@ func _test_desk_pip_legend() -> void:
 		desk._begin_cases()
 		while desk.case_index < desk.sim.cases.size():
 			var c: Dictionary = desk.sim.cases[desk.case_index]
-			var txt := String(desk._file_text.text)
+			# INTENT CHANGE (item "Pip legend shows the ring shape" allows migrating this check; intent kept): the
+			# legend's leading "o" is now drawn as the ring [img], so the legend is read from the displayed text with
+			# the pip shapes read back as glyphs and the size/colour tags removed. Stricter: the ring checks below.
+			var raw := String(desk._file_text.text)
+			var txt := style_tags.sub(PipShapes.to_glyphs(raw), "", true)
 			var line: String = desk.sim.years_line(c)
 			var want: bool = not desk.sim.years_as_number() and line.contains(ShiftSim.PIP_STAKE)
 			var has := txt.contains(legend)
+			if want:
+				# The legend's ring is the same shape, size and tint as the Vitality ring, never the letter "o".
+				var ring := PipShapes.tag(ShiftSim.PIP_STAKE, desk._pip_tint(c))
+				var p_at := raw.find("Price: ")
+				var r_at := raw.find(ring, p_at)
+				rings += 1
+				if r_at < 0 or raw.find(ring) >= p_at or not raw.substr(r_at + ring.length()).begins_with("[font_size=") or raw.contains(legend):
+					ring_bad += 1
 			if want:
 				with_legend += 1
 			else:
@@ -6091,6 +6109,7 @@ func _test_desk_pip_legend() -> void:
 		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 		desk._directive_chosen(d["options"][0]["id"])
 	check(ok and with_legend > 0 and without > 0, "pip legend: shown on the Price line of every file with a hollow pip, never once the years are a number (%d with, %d without) %s" % [with_legend, without, detail])
+	check(rings == with_legend and ring_bad == 0, "pip legend: its ring is the Vitality ring's shape, size and tint, before the small muted words, never the letter (%d of %d bad)" % [ring_bad, rings])
 	desk._stop_shake()
 	desk.queue_free()
 	await process_frame
