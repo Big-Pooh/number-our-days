@@ -760,12 +760,15 @@ func _test_desk_tutorial() -> void:
 	check(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "shift 1 intro card fits without scrolling")
 	desk._begin_cases()
 	var hints: Array = s1["hints"]
-	check(String(desk._file_text.text).contains(String(hints[0])), "file 1 shows its tutorial hint")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_file() (the displayed file text: BBCode stripped; the needle has no BBCode, so 'shows' now means the player can read it).
+	check(desk.shown_file().contains(String(hints[0])), "file 1 shows its tutorial hint")
 	desk._stamp(Rules.correct_verdict(desk.sim.cases[0], desk.sim.shift["rules"]))
-	check(String(desk._file_text.text).contains(String(hints[1])), "file 2 shows its tutorial hint")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_file() (the displayed file text: BBCode stripped; the needle has no BBCode, so 'shows' now means the player can read it).
+	check(desk.shown_file().contains(String(hints[1])), "file 2 shows its tutorial hint")
 	desk._stamp(Rules.correct_verdict(desk.sim.cases[1], desk.sim.shift["rules"]))
 	var label := String(content["shifts"]["hint_label"])
-	check(not String(desk._file_text.text).contains(label + ":"), "file 3 has no hint")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_file() (the displayed file text: BBCode stripped; the needle has no BBCode, so 'shows' now means the player can read it).
+	check(not desk.shown_file().contains(label + ":"), "file 3 has no hint")
 	desk.queue_free()
 	await process_frame
 
@@ -1533,12 +1536,14 @@ func _test_desk_friction() -> void:
 		desk._begin_cases()
 		var day: int = desk.sim.day
 		var req: Dictionary = desk.sim.cases[0]["request"]
-		var shown := String(desk._file_text.text)
+		# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_file() (the displayed file text: BBCode stripped; the needle has no BBCode, so 'shows' now means the player can read it).
+		var shown: String = desk.shown_file()
 		ok = ok and _check_soft(shown.contains("%d %s" % [int(req["credits"]), friendly]), "day %d: the file shows the price in %s" % [day, friendly])
 		if day == hb_day:
 			ok = ok and _check_soft(shown.contains(label + ": " + desk.sim.hint_for(0)), "day %d: file 1 shows the price tip" % day)
 			desk._stamp(Rules.correct_verdict(desk.sim.cases[0], desk.sim.shift["rules"]))
-			ok = ok and _check_soft(not String(desk._file_text.text).contains(label + ":"), "day %d: file 2 has no tip" % day)
+			# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_file() (the displayed file text: BBCode stripped; the needle has no BBCode, so 'shows' now means the player can read it).
+			ok = ok and _check_soft(not desk.shown_file().contains(label + ":"), "day %d: file 2 has no tip" % day)
 		desk._peek()
 		# The line from data, exactly; on a carried-over line with its "Yesterday: " cue in front (Glass carry-over clarity, 2026-12-04).
 		ok = ok and _check_soft(String(desk._glass_text.text) == desk.sim.glass_yesterday_cue("approved") + desk.sim.glass_peek_line(), "day %d: peeking shows the level's Glass line" % day)
@@ -2194,7 +2199,8 @@ func _test_desk_consequence() -> void:
 	check(desk.size == Vector2(1280, 720), "consequence test runs at a true 1280x720 desk")
 	desk._begin_cases()
 	await process_frame
-	check(desk._consequence.text == "", "no consequence line before the first stamp")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_consequence() (the consequence line's displayed text; same string, same comparison).
+	check(desk.shown_consequence() == "", "no consequence line before the first stamp")
 	var status_y: float = desk._status.get_global_rect().position.y
 	var ok := true
 	var stamped := 0
@@ -2205,9 +2211,11 @@ func _test_desk_consequence() -> void:
 		stamped += 1
 		var want: String = desk.sim.consequence_line(desk.sim.history.back())
 		if v == "approve" and c["named"]:
-			ok = _check_soft(desk._consequence.text == "" and desk._glass_text.text == want, "Mira approved: her line in the Glass, not repeated in the status bar") and ok
+			# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_consequence() (the consequence line's displayed text; same string, same comparison).
+			ok = _check_soft(desk.shown_consequence() == "" and desk._glass_text.text == want, "Mira approved: her line in the Glass, not repeated in the status bar") and ok
 			continue
-		ok = _check_soft(want != "" and desk._consequence.text == want, "stamp %d (%s %s): consequence shown '%s'" % [stamped, v, c["name"], String(desk._consequence.text).left(40)]) and ok
+		# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_consequence() (the consequence line's displayed text; same string, same comparison).
+		ok = _check_soft(want != "" and desk.shown_consequence() == want, "stamp %d (%s %s): consequence shown '%s'" % [stamped, v, c["name"], desk.shown_consequence().left(40)]) and ok
 	check(ok and stamped == 4, "each stamp puts its own consequence line on the desk")
 	await process_frame
 	check(is_equal_approx(desk._status.get_global_rect().position.y, status_y), "the consequence line does not move the status bar")
@@ -2252,7 +2260,8 @@ func _test_desk_consequence() -> void:
 	check(avail > 0.0 and worst <= avail, "every consequence line fits one line beside the widest status at 1280x720 (%d of %d px: %s)" % [worst, avail, worst_line.left(40)])
 	# A new shift clears it.
 	desk._show_intro()
-	check(desk._consequence.text == "", "a new shift clears the consequence line")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_consequence() (the consequence line's displayed text; same string, same comparison).
+	check(desk.shown_consequence() == "", "a new shift clears the consequence line")
 	frame.queue_free()
 	await process_frame
 
@@ -2276,7 +2285,8 @@ func _test_consequence_under_file() -> void:
 	await process_frame
 	var line_r: Rect2 = desk._consequence.get_global_rect()
 	var file_r: Rect2 = desk._file_box.get_global_rect()
-	check(desk._consequence.text != "", "a stamp shows its consequence line")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_consequence() (the consequence line's displayed text; same string, same comparison).
+	check(desk.shown_consequence() != "", "a stamp shows its consequence line")
 	check(line_r.position.y >= file_r.end.y - 0.5 and absf(line_r.position.x - file_r.position.x) <= 0.5, "the consequence line starts right under the file column (x %.0f vs %.0f, y %.0f under %.0f)" % [line_r.position.x, file_r.position.x, line_r.position.y, file_r.end.y])
 	var holder_end: float = desk._citation_holder.get_global_rect().end.y
 	check(line_r.position.y >= holder_end - 0.5 and line_r.position.y - holder_end <= desk.GAP + 0.5, "the consequence line follows the citation slip space within one gap (%.0f px)" % (line_r.position.y - holder_end))
@@ -3148,10 +3158,12 @@ func _test_desk_glass_yesterday() -> void:
 	desk._show_intro()
 	desk._begin_cases()
 	var n: int = desk.sim.cases.size()
-	check(String(desk._status.text) == desk.sim.status_line() and String(desk._status.text).contains("%d files left" % n), "desk status: shift 1 starts with %d files left" % n)
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_status() (the status bar's displayed text; same string, same comparison).
+	check(desk.shown_status() == desk.sim.status_line() and desk.shown_status().contains("%d files left" % n), "desk status: shift 1 starts with %d files left" % n)
 	while desk.case_index < n:
 		desk._stamp("approve")
-	check(String(desk._status.text).ends_with(String(content["shifts"]["status"]["none"])), "desk status: desk clear after the last stamp")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_status() (the status bar's displayed text; same string, same comparison).
+	check(desk.shown_status().ends_with(String(content["shifts"]["status"]["none"])), "desk status: desk clear after the last stamp")
 	desk.sim.choose_directive(String(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"]))
 	desk.sim.end_shift()
 	desk._show_intro()  # starts shift 2
@@ -3188,7 +3200,8 @@ func _test_desk_glass_yesterday() -> void:
 	# Start over (a fresh sim, then the intro): the status bar counts shift 1's files again.
 	desk.sim = ShiftSim.new(Content.load_all(), 5)
 	desk._show_intro()
-	check(String(desk._status.text) == desk.sim.status_line() and String(desk._status.text).contains("Shift 1") and not String(desk._status.text).ends_with(String(content["shifts"]["status"]["none"])), "desk status: Start over shows Shift 1 with its files left")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_status() (the status bar's displayed text; same string, same comparison).
+	check(desk.shown_status() == desk.sim.status_line() and desk.shown_status().contains("Shift 1") and not desk.shown_status().ends_with(String(content["shifts"]["status"]["none"])), "desk status: Start over shows Shift 1 with its files left")
 	# Fit with the cue: longest name over many deals + 3 letters, cue on both lines.
 	var long_name := ""
 	for sd in 30:
@@ -3262,7 +3275,8 @@ func _test_intro_wording() -> void:
 	var txt := String(desk._overlay_text.text)
 	check(txt.contains("[b]Day 1[/b]") and txt.contains("%d folders on the desk." % desk.sim.cases.size()), "desk intro: card uses the data words: %s" % txt)
 	check(not txt.contains("files are waiting") and not txt.contains("Shift 1"), "desk intro: no hard-coded 'Shift N' / 'files are waiting'")
-	check(String(desk._status.text).begins_with("Day 1"), "desk intro: status bar shares the title")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_status() (the status bar's displayed text; same string, same comparison).
+	check(desk.shown_status().begins_with("Day 1"), "desk intro: status bar shares the title")
 	# Real data: the card still reads Shift 1 and the waiting line.
 	desk.sim = ShiftSim.new(Content.load_all(), 42)
 	desk._show_intro()
@@ -6153,6 +6167,16 @@ func _test_desk_contract() -> void:
 	desk._file_text.text = keep
 	desk._ghost_text.text = keep
 	check(desk.ghost_years()["line"] == real["line"], "test contract: ghost_years() reads the ghost file the same way")
+	# Slice 2 (2026-12-10): file text, status bar and consequence line.
+	desk._file_text.text = "[b]FILE 1 / 5[/b]\n[url=price]12 Cur[/url] [lb]tip[rb] [color=#ff0000]Ink[/color]"
+	check(desk.shown_file() == "FILE 1 / 5\n12 Cur [tip] Ink", "test contract: shown_file() is the displayed text (tags stripped, escapes undone): %s" % desk.shown_file())
+	desk._file_text.text = keep
+	check(desk.shown_file().contains(String(c["name"])) and not desk.shown_file().contains("[b]"), "test contract: shown_file() shows the real first file's name, no BBCode")
+	desk._status.text = "planted status"
+	desk._consequence.text = "planted consequence"
+	check(desk.shown_status() == "planted status" and desk.shown_consequence() == "planted consequence", "test contract: shown_status()/shown_consequence() read the displayed labels")
+	desk._consequence.text = ""
+	check(desk.shown_consequence() == "", "test contract: no consequence line -> empty")
 	desk._stop_shake()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()

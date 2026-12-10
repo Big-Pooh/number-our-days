@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Under the hood: more checks (tutorial tips, prices, the status bar and the line after each stamp) now read what the desk shows through the test contract (nothing looks different).
 - The whole screen now has a faint old-monitor look: soft scanlines, fine dithering and darker corners, drawn by the game itself. It never moves and never gets in the way of a click.
 - The note after the price now shows the same ring you see in the Vitality pips (same size and colour, red on a red file), so "ring = what approving takes" matches at a glance.
 - Vitality pips are now drawn shapes (a filled dot for each year kept, a ring for what approving takes, a small dot for what is gone), and they drain the moment the stamp lands.
