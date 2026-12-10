@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- Under the hood: more checks (tutorial tips, prices, the status bar and the line after each stamp) now read what the desk shows through the test contract (nothing looks different).
+- The whole screen now has a faint old-monitor look: soft scanlines, fine dithering and darker corners, drawn by the game itself. It never moves and never gets in the way of a click.
+- The note after the price now shows the same ring you see in the Vitality pips (same size and colour, red on a red file), so "ring = what approving takes" matches at a glance.
+- Vitality pips are now drawn shapes (a filled dot for each year kept, a ring for what approving takes, a small dot for what is gone), and they drain the moment the stamp lands.
+- Under the hood: tests now read the years and pips through a small read-only "test contract" on the desk (docs/TEST_CONTRACT.md), so the pips can be redrawn as shapes without rewriting checks (nothing looks different).
+- The file card leans a little when your mouse rests on it, and a small note after the price says what a hollow pip means: "o = what approving takes".
+- Ending card: shorter Dead Air and Rubber Stamp texts; when no stranger died at your desk the list says so ("No stranger died at your desk.") instead of an empty title; Empty Tray adds "The tray was empty. You had approved N files." to your record.
+- Under the hood: the game's look is now applied as one theme over the whole desk, so the art pass can restyle panels in one place (nothing looks different).
 - Under the hood: the desk's text sizes and every animation timing (stamp slam, squash, shake, card slides, the ending's pacing) now live in the same skin file, so the art pass tunes the feel in one place (nothing looks or moves differently).
 - Under the hood: the start screen, the citizen portrait and the final sky now take their colours from the same skin file too (nothing looks different).
 - Under the hood: the desk's colours and panel styles now live in one skin file, ready for the art pass (nothing looks different).

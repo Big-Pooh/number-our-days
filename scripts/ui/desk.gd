@@ -45,6 +45,12 @@ const SHAKE_DEAD := GameSkin.SHAKE_DEAD  ## a stamp that spends a citizen's last
 const GHOST_TIME := GameSkin.GHOST_TIME
 const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves
 const SLIDE_TIME := GameSkin.SLIDE_TIME
+## Hover tilt: the file card leans TILT_DEG about its centre while the mouse is over it, and stands up when
+## it leaves, a stamp lands or the run starts over. Fixed angle, no randomness. Only the card turns: the stamp
+## buttons sit outside the file area, so their click areas never move.
+const TILT_DEG := GameSkin.TILT_DEG
+const TILT_TIME := GameSkin.TILT_TIME
+const LEGEND_FONT := GameSkin.LEGEND_FONT
 const CONCLUDE_HOLD := GameSkin.CONCLUDE_HOLD  ## a pre-stamped file (her years already spent) rests on the desk this long, then moves on
 const TICK_TIME := SLAM_TIME + GHOST_HOLD + GHOST_TIME * 0.5  ## the years count down while the stamped file is still readable
 const YEARS_SEP := "   -   "  ## between Wellness and the years line on a file
@@ -117,6 +123,7 @@ var _slam_from := SLAM_SCALE  ## test hook: the scale the last stamp mark slamme
 var _squash_to := SQUASH  ## test hook: the squashed scale the last stamp mark landed at
 var _shake: Control  ## holds the file card and ghost; only this moves in the screen shake (test hook)
 var _shake_tween: Tween  ## test hook
+var _tilt_tween: Tween  ## test hook
 var _approve: Button
 var _deny: Button
 var _rules_text: RichTextLabel
@@ -150,6 +157,7 @@ var _overlay_buttons: BoxContainer
 var _recal_box: VBoxContainer
 var _recal_tween: Tween
 var _title_screen: TitleScreen
+var crt: CrtOverlay  ## the full-screen CRT/dither pass (null when GameSkin.CRT_ON is false)
 var _heartbeat: Heartbeat
 var _stamp_sound: StampSound
 var _chime_hz := 0.0  ## data/shifts.json stamp_sound.chime_hz, read once with the volume
@@ -162,12 +170,16 @@ func _ready() -> void:
 	_build_ui()
 	sim = Game.new_run()
 	_show_intro()
+	_build_crt()  # before the title screen: the title stays the desk's last child; the CanvasLayer draws on top anyway
 	_build_title_screen()
 
 
 # ---------- UI construction ----------
 
 func _build_ui() -> void:
+	# The game's Theme (GameSkin.build_theme) at the desk root: every Label/RichTextLabel/Button/PanelContainer
+	# below inherits its ink, font sizes and panel box, so the per-node overrides it duplicates are gone (skin 2b-ii).
+	theme = GameSkin.build_theme()
 	_bg = ColorRect.new()
 	_bg.color = C_BG
 	_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -260,7 +272,6 @@ func _build_ui() -> void:
 	_consequence.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_consequence.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS  # a guard; tests keep every line inside
 	_consequence.clip_text = true
-	_consequence.add_theme_color_override("font_color", C_INK)
 	status_row.add_child(_consequence)
 	_status = _label("", 16)
 	_status.add_theme_color_override("font_color", C_RECAP)
@@ -356,6 +367,13 @@ func _update_concluded_slot() -> void:
 	_concluded_slot.visible = line != ""
 
 
+## The CRT/dither screen over everything (art pass slice 3); its own CanvasLayer, so draw order never matters.
+func _build_crt() -> void:
+	if GameSkin.CRT_ON:
+		crt = CrtOverlay.new()
+		add_child(crt)
+
+
 ## The start screen sits over everything; shift 1's intro card is already waiting underneath it.
 func _build_title_screen() -> void:
 	_title_screen = TitleScreen.new()
@@ -402,6 +420,8 @@ func _build_file_slot() -> void:
 	_file_portrait = _portrait(PORTRAIT_SIZE)
 	_file_card = _panel(_card_row(_file_text, _file_portrait))
 	_file_card.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_file_card.mouse_entered.connect(_tilt_card.bind(true))
+	_file_card.mouse_exited.connect(_untilt_if_left)
 	_shake.add_child(_file_card)
 	_ghost_text = _rich(20)
 	_ghost_text.scroll_active = false
@@ -456,6 +476,7 @@ func _portrait(sz: Vector2) -> CitizenPortrait:
 ## Instant in the sim. old_wear < 0 means the file had no portrait. dead: the approval spent the last of
 ## the citizen's years, so the file is inked with stamp_mark("dead") in grey and the face greys out.
 func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := false) -> void:
+	_stop_tilt()  # the ghost is drawn upright, so the card under it stands up too (also for "concluded")
 	if _ghost_tween:
 		_ghost_tween.kill()
 	var col := C_DEAD if dead else (C_GOOD if verdict == "approve" else C_DENY)
@@ -505,6 +526,30 @@ func _shake_desk(delay: float, strength: float) -> void:
 		_shake_tween.tween_property(_shake, "position", o * strength, SHAKE_STEP)
 
 
+## Leans the file card TILT_DEG about its centre (on) or stands it back up (off), over TILT_TIME.
+func _tilt_card(on: bool) -> void:
+	if _tilt_tween:
+		_tilt_tween.kill()
+	_file_card.pivot_offset = _file_card.size / 2.0
+	_tilt_tween = create_tween()
+	_tilt_tween.tween_property(_file_card, "rotation_degrees", TILT_DEG if on else 0.0, TILT_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+## The tilt turns the card's hit area too, so a mouse near the edge can "leave" the turned card while it is
+## still inside the upright one: only a mouse outside the upright rect stands it up (no edge flicker).
+func _untilt_if_left() -> void:
+	if not _file_card.get_global_rect().has_point(_file_card.get_global_mouse_position()):
+		_tilt_card(false)
+
+
+## Stands the file card up at once (a stamp, Start over).
+func _stop_tilt() -> void:
+	if _tilt_tween:
+		_tilt_tween.kill()
+		_tilt_tween = null
+	_file_card.rotation_degrees = 0.0
+
+
 func _stop_shake() -> void:
 	if _shake_tween:
 		_shake_tween.kill()
@@ -526,33 +571,73 @@ func _tick_years(c: Dictionary, verdict: String, old_text: String) -> void:
 	# Built once on the sim the file was stamped under (even if the run restarts mid-tick), so the label
 	# and the number-or-pips form stay that shift's; each frame only re-formats the years (pips keep red).
 	var s := sim
-	var line := _bb_escape(s.years_line(c))
+	var tint := _pip_tint(c)
+	var line := PipShapes.to_bb(_bb_escape(s.years_line(c)), tint)
 	var head := old_text.substr(0, at) + seg.substr(0, seg.find(line))
 	var tail := old_text.substr(at + seg.find(line) + line.length())
 	_tick_tween = create_tween()
+	# Pips drain in the stamp's beat: they hold until the mark lands (SLAM_TIME), then empty while it springs
+	# back, done by TICK_TIME like the number form (which counts down from the press).
+	var wait := 0.0 if s.years_as_number() else SLAM_TIME
+	if wait > 0.0:
+		_tick_tween.tween_interval(wait)
+	var last := [s.years_line(c)]  # re-build the ghost text only when the shown line changes (pips: ~10 times)
 	_tick_tween.tween_method(func(v: float) -> void:
-		_ghost_text.text = head + _bb_escape(s.years_line(c, v)) + tail, from, to, TICK_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		var now := s.years_line(c, v)
+		if now != last[0]:
+			last[0] = now
+			_ghost_text.text = head + PipShapes.to_bb(_bb_escape(now), tint) + tail, from, to, TICK_TIME - wait).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 ## The file's years line as BBCode: escaped, and in citation red while sim.pips_red (before level "years",
 ## approving would leave the citizen under the protect threshold).
+## Pips are drawn as shapes (PipShapes), tinted like the text around them.
 func _years_bb(c: Dictionary) -> String:
-	var line := _bb_escape(sim.years_line(c))
+	var line := PipShapes.to_bb(_bb_escape(sim.years_line(c)), _pip_tint(c))
 	if sim.pips_red(c):
 		return "[color=#%s]%s[/color]" % [C_CITATION.to_html(false), line]
 	return line
+
+
+## The pip shapes' tint: citation red on a red file, else the file's ink.
+func _pip_tint(c: Dictionary) -> Color:
+	return C_CITATION if sim.pips_red(c) else C_INK
+
+
+## After the price, in small muted type (the years line has no room at 1280x720): what a hollow pip means (data/calibration.json pip_legend), on
+## every file that shows one; its leading "o" is shown as the ring shape (PipShapes). Empty once the years are a number or when the file shows no hollow pip.
+func _pip_legend(c: Dictionary) -> String:
+	if sim.years_as_number() or not sim.years_line(c).contains(ShiftSim.PIP_STAKE):
+		return ""
+	var legend := String(sim.content["calibration"].get("pip_legend", ""))
+	if legend == "":
+		return ""
+	# The leading hollow-pip glyph is drawn as the same ring, size and tint as on the Vitality line (first-time
+	# player 12-10: same shape and colour so the two match at a glance); the words stay small and muted (narrative).
+	var ring := ""
+	if legend.begins_with(ShiftSim.PIP_STAKE):
+		ring = PipShapes.tag(ShiftSim.PIP_STAKE, _pip_tint(c))
+		if ring == ShiftSim.PIP_STAKE:
+			ring = ""  # shape not cached (tag's fallback): keep the old small muted letter instead
+		else:
+			legend = legend.substr(ShiftSim.PIP_STAKE.length())
+	return "   %s[font_size=%d][color=#%s]%s[/color][/font_size]" % [ring, LEGEND_FONT, C_RECAP.to_html(false), _bb_escape(legend)]
 
 
 ## The next file slides in from the right (under the ghost, if one is leaving).
 func _slide_in_card(delay: float) -> void:
 	if _card_tween:
 		_card_tween.kill()
+	_stop_tilt()
 	_file_card.position = Vector2(maxf(_file_slot.size.x, 200.0) * 0.5, 0.0)
 	_file_card.modulate.a = 0.0
 	_card_tween = create_tween()
 	_card_tween.tween_interval(delay)
 	_card_tween.tween_property(_file_card, "position", Vector2.ZERO, SLIDE_TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	_card_tween.parallel().tween_property(_file_card, "modulate:a", 1.0, SLIDE_TIME * 0.8)
+	_card_tween.tween_callback(func() -> void:  # the new file leans at once if the mouse already rests on it
+		if _file_card.get_global_rect().has_point(_file_card.get_global_mouse_position()):
+			_tilt_card(true))
 
 
 ## A short squash on the pressed stamp button, so a key press feels like a mouse press.
@@ -623,10 +708,11 @@ func _rich(size: int) -> RichTextLabel:
 	return r
 
 
+## A desk panel: white, ink border 2, PAD padding. The box comes from the desk's Theme, so the panel must sit
+## under the desk root to show it (every caller adds it there).
 func _panel(child: Control) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	p.add_theme_stylebox_override("panel", GameSkin.panel_box(PAD))
 	p.add_child(child)
 	return p
 
@@ -824,6 +910,7 @@ func _show_intro() -> void:
 	_stamp_sound.stop()
 	_stop_conclude()
 	_stop_shake()
+	_stop_tilt()
 	var shift := sim.start_shift()
 	case_index = 0
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
@@ -881,7 +968,7 @@ func _show_case() -> void:
 	var note := sim.request_note(c)
 	# A file with the citizen's own words drops the spacer line above the request, so the note costs no height.
 	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _years_bb(c), "" if note != "" else "\n"]
-	txt += "Requests: [b]%s[/b]\nPrice: %s" % [_bb_escape(String(req["label"])), price]
+	txt += "Requests: [b]%s[/b]\nPrice: %s%s" % [_bb_escape(String(req["label"])), price, _pip_legend(c)]
 	if note != "":
 		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)
 	var hint := sim.hint_for(case_index)
@@ -1356,3 +1443,55 @@ func _update_status() -> void:
 	# The shift and the files still waiting (ShiftSim.status_line): the sky in the Glass panel shows the
 	# planet, the heartbeat is heard on the price.
 	_status.text = sim.status_line()
+
+
+# --- Test contract (docs/TEST_CONTRACT.md) ---------------------------------------------------------
+# Read-only views of what the desk SHOWS, for tests. They read the displayed widgets (never the sim), so
+# a test that uses them still proves the player sees it; a visual change (e.g. pips drawn as shapes) only
+# has to keep these answers true.
+
+## The years line on the current file: {"line": plain text (escapes undone, no BBCode), "red": shown in
+## citation red}. "line" is "" when the file shows no years line.
+func shown_years() -> Dictionary:
+	return _years_shown_in(String(_file_text.text))
+
+
+## The same for the departing (ghost) file, i.e. after an approval's count-down.
+func ghost_years() -> Dictionary:
+	return _years_shown_in(String(_ghost_text.text))
+
+
+## The current file as the player reads it: BBCode stripped, escapes undone (pip shapes are images, so they
+## are not in it; use shown_years() for those).
+func shown_file() -> String:
+	return _file_text.get_parsed_text()
+
+
+## The status bar's text.
+func shown_status() -> String:
+	return _status.text
+
+
+## The consequence line right of the status bar ("" when none).
+func shown_consequence() -> String:
+	return _consequence.text
+
+
+## The years segment of a file's BBCode: the "Wellness N" row, after YEARS_SEP.
+func _years_shown_in(txt: String) -> Dictionary:
+	var out := {"line": "", "red": false}
+	var at := txt.find("\nWellness ")
+	if at < 0:
+		return out
+	var end := txt.find("\n", at + 1)
+	var row := txt.substr(at + 1, (end if end >= 0 else txt.length()) - at - 1)
+	var sep := row.find(YEARS_SEP)
+	if sep < 0:
+		return out
+	var seg := row.substr(sep + YEARS_SEP.length())
+	var red_open := "[color=#%s]" % C_CITATION.to_html(false)
+	if seg.begins_with(red_open) and seg.ends_with("[/color]"):
+		out["red"] = true
+		seg = seg.substr(red_open.length(), seg.length() - red_open.length() - "[/color]".length())
+	out["line"] = PipShapes.to_glyphs(seg).replace("[lb]", "[")  # pip shapes read back as the sim's glyphs
+	return out

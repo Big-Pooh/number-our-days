@@ -88,9 +88,15 @@ func _run() -> void:
 	_test_stamp_sound()
 	await _test_desk_stamp_sound()
 	await _test_desk_shake()
+	await _test_desk_hover_tilt()
+	await _test_desk_pip_legend()
+	await _test_desk_pip_shapes()
 	await _test_skin()
 	await _test_skin_slice2a()
 	await _test_skin_slice2b()
+	await _test_skin_slice2b_ii()
+	await _test_desk_contract()
+	await _test_desk_crt()
 	_test_shift_summary()
 	_test_words_pass()
 	await _test_desk_shift_summary()
@@ -126,6 +132,10 @@ func _run() -> void:
 	await _test_desk_roll_words()
 	await _test_sky_alone_enter()
 	_test_ending_polish_texts()
+	_test_ending_card_words()
+	await _test_no_stranger_card()
+	_test_ending_label_honesty()
+	_test_compliance_floor_measure()
 	await _test_roll_call_no_wrap()
 	await _test_suite_watchdog()
 	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
@@ -507,7 +517,7 @@ func _sweep_run(seed_value: int, stamp_policy: String, kind_from: int, directive
 		if picked.is_empty():
 			check(false, "reachability: directive option %s exists on day %d" % [directive_choices[d], d + 1])
 		sim.end_shift()
-	return {"ending": String(sim.ending()["id"]), "mira_dead_day": dead_day, "mira_years": float(sim.named_years["mira"])}
+	return {"ending": String(sim.ending()["id"]), "mira_dead_day": dead_day, "mira_years": float(sim.named_years["mira"]), "compliance": int(sim.scores["compliance"])}
 
 
 func _test_reachability_sweep() -> void:
@@ -543,6 +553,7 @@ func _test_reachability_sweep() -> void:
 			if _sweep_run(s, st[1], st[2], st[3], st[4])["ending"] == st[5]:
 				hits += 1
 		check(hits >= int(st[6]), "reachability: %s reaches %s on >= %d of %d seeds (got %d)" % [st[0], st[5], st[6], SEEDS, hits])
+		print("  measured: %s -> %s on %d of %d seeds" % [st[0], st[5], hits, SEEDS])  # for the docs/DAILY.md table
 	# Approve-all kills Mira by shift 6 on every seed (her authored requests add up to her 12 years).
 	# Stricter than "by shift 6": alive through shift 5, so her death lands on the desk on shift 6.
 	var dies_on_6 := 0
@@ -749,12 +760,15 @@ func _test_desk_tutorial() -> void:
 	check(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "shift 1 intro card fits without scrolling")
 	desk._begin_cases()
 	var hints: Array = s1["hints"]
-	check(String(desk._file_text.text).contains(String(hints[0])), "file 1 shows its tutorial hint")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_file() (the displayed file text: BBCode stripped; the needle has no BBCode, so 'shows' now means the player can read it).
+	check(desk.shown_file().contains(String(hints[0])), "file 1 shows its tutorial hint")
 	desk._stamp(Rules.correct_verdict(desk.sim.cases[0], desk.sim.shift["rules"]))
-	check(String(desk._file_text.text).contains(String(hints[1])), "file 2 shows its tutorial hint")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_file() (the displayed file text: BBCode stripped; the needle has no BBCode, so 'shows' now means the player can read it).
+	check(desk.shown_file().contains(String(hints[1])), "file 2 shows its tutorial hint")
 	desk._stamp(Rules.correct_verdict(desk.sim.cases[1], desk.sim.shift["rules"]))
 	var label := String(content["shifts"]["hint_label"])
-	check(not String(desk._file_text.text).contains(label + ":"), "file 3 has no hint")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_file() (the displayed file text: BBCode stripped; the needle has no BBCode, so 'shows' now means the player can read it).
+	check(not desk.shown_file().contains(label + ":"), "file 3 has no hint")
 	desk.queue_free()
 	await process_frame
 
@@ -1522,12 +1536,14 @@ func _test_desk_friction() -> void:
 		desk._begin_cases()
 		var day: int = desk.sim.day
 		var req: Dictionary = desk.sim.cases[0]["request"]
-		var shown := String(desk._file_text.text)
+		# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_file() (the displayed file text: BBCode stripped; the needle has no BBCode, so 'shows' now means the player can read it).
+		var shown: String = desk.shown_file()
 		ok = ok and _check_soft(shown.contains("%d %s" % [int(req["credits"]), friendly]), "day %d: the file shows the price in %s" % [day, friendly])
 		if day == hb_day:
 			ok = ok and _check_soft(shown.contains(label + ": " + desk.sim.hint_for(0)), "day %d: file 1 shows the price tip" % day)
 			desk._stamp(Rules.correct_verdict(desk.sim.cases[0], desk.sim.shift["rules"]))
-			ok = ok and _check_soft(not String(desk._file_text.text).contains(label + ":"), "day %d: file 2 has no tip" % day)
+			# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_file() (the displayed file text: BBCode stripped; the needle has no BBCode, so 'shows' now means the player can read it).
+			ok = ok and _check_soft(not desk.shown_file().contains(label + ":"), "day %d: file 2 has no tip" % day)
 		desk._peek()
 		# The line from data, exactly; on a carried-over line with its "Yesterday: " cue in front (Glass carry-over clarity, 2026-12-04).
 		ok = ok and _check_soft(String(desk._glass_text.text) == desk.sim.glass_yesterday_cue("approved") + desk.sim.glass_peek_line(), "day %d: peeking shows the level's Glass line" % day)
@@ -2183,7 +2199,8 @@ func _test_desk_consequence() -> void:
 	check(desk.size == Vector2(1280, 720), "consequence test runs at a true 1280x720 desk")
 	desk._begin_cases()
 	await process_frame
-	check(desk._consequence.text == "", "no consequence line before the first stamp")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_consequence() (the consequence line's displayed text; same string, same comparison).
+	check(desk.shown_consequence() == "", "no consequence line before the first stamp")
 	var status_y: float = desk._status.get_global_rect().position.y
 	var ok := true
 	var stamped := 0
@@ -2194,9 +2211,11 @@ func _test_desk_consequence() -> void:
 		stamped += 1
 		var want: String = desk.sim.consequence_line(desk.sim.history.back())
 		if v == "approve" and c["named"]:
-			ok = _check_soft(desk._consequence.text == "" and desk._glass_text.text == want, "Mira approved: her line in the Glass, not repeated in the status bar") and ok
+			# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_consequence() (the consequence line's displayed text; same string, same comparison).
+			ok = _check_soft(desk.shown_consequence() == "" and desk._glass_text.text == want, "Mira approved: her line in the Glass, not repeated in the status bar") and ok
 			continue
-		ok = _check_soft(want != "" and desk._consequence.text == want, "stamp %d (%s %s): consequence shown '%s'" % [stamped, v, c["name"], String(desk._consequence.text).left(40)]) and ok
+		# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_consequence() (the consequence line's displayed text; same string, same comparison).
+		ok = _check_soft(want != "" and desk.shown_consequence() == want, "stamp %d (%s %s): consequence shown '%s'" % [stamped, v, c["name"], desk.shown_consequence().left(40)]) and ok
 	check(ok and stamped == 4, "each stamp puts its own consequence line on the desk")
 	await process_frame
 	check(is_equal_approx(desk._status.get_global_rect().position.y, status_y), "the consequence line does not move the status bar")
@@ -2241,7 +2260,8 @@ func _test_desk_consequence() -> void:
 	check(avail > 0.0 and worst <= avail, "every consequence line fits one line beside the widest status at 1280x720 (%d of %d px: %s)" % [worst, avail, worst_line.left(40)])
 	# A new shift clears it.
 	desk._show_intro()
-	check(desk._consequence.text == "", "a new shift clears the consequence line")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_consequence() (the consequence line's displayed text; same string, same comparison).
+	check(desk.shown_consequence() == "", "a new shift clears the consequence line")
 	frame.queue_free()
 	await process_frame
 
@@ -2265,7 +2285,8 @@ func _test_consequence_under_file() -> void:
 	await process_frame
 	var line_r: Rect2 = desk._consequence.get_global_rect()
 	var file_r: Rect2 = desk._file_box.get_global_rect()
-	check(desk._consequence.text != "", "a stamp shows its consequence line")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_consequence() (the consequence line's displayed text; same string, same comparison).
+	check(desk.shown_consequence() != "", "a stamp shows its consequence line")
 	check(line_r.position.y >= file_r.end.y - 0.5 and absf(line_r.position.x - file_r.position.x) <= 0.5, "the consequence line starts right under the file column (x %.0f vs %.0f, y %.0f under %.0f)" % [line_r.position.x, file_r.position.x, line_r.position.y, file_r.end.y])
 	var holder_end: float = desk._citation_holder.get_global_rect().end.y
 	check(line_r.position.y >= holder_end - 0.5 and line_r.position.y - holder_end <= desk.GAP + 0.5, "the consequence line follows the citation slip space within one gap (%.0f px)" % (line_r.position.y - holder_end))
@@ -3137,10 +3158,12 @@ func _test_desk_glass_yesterday() -> void:
 	desk._show_intro()
 	desk._begin_cases()
 	var n: int = desk.sim.cases.size()
-	check(String(desk._status.text) == desk.sim.status_line() and String(desk._status.text).contains("%d files left" % n), "desk status: shift 1 starts with %d files left" % n)
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_status() (the status bar's displayed text; same string, same comparison).
+	check(desk.shown_status() == desk.sim.status_line() and desk.shown_status().contains("%d files left" % n), "desk status: shift 1 starts with %d files left" % n)
 	while desk.case_index < n:
 		desk._stamp("approve")
-	check(String(desk._status.text).ends_with(String(content["shifts"]["status"]["none"])), "desk status: desk clear after the last stamp")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_status() (the status bar's displayed text; same string, same comparison).
+	check(desk.shown_status().ends_with(String(content["shifts"]["status"]["none"])), "desk status: desk clear after the last stamp")
 	desk.sim.choose_directive(String(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"]))
 	desk.sim.end_shift()
 	desk._show_intro()  # starts shift 2
@@ -3177,7 +3200,8 @@ func _test_desk_glass_yesterday() -> void:
 	# Start over (a fresh sim, then the intro): the status bar counts shift 1's files again.
 	desk.sim = ShiftSim.new(Content.load_all(), 5)
 	desk._show_intro()
-	check(String(desk._status.text) == desk.sim.status_line() and String(desk._status.text).contains("Shift 1") and not String(desk._status.text).ends_with(String(content["shifts"]["status"]["none"])), "desk status: Start over shows Shift 1 with its files left")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_status() (the status bar's displayed text; same string, same comparison).
+	check(desk.shown_status() == desk.sim.status_line() and desk.shown_status().contains("Shift 1") and not desk.shown_status().ends_with(String(content["shifts"]["status"]["none"])), "desk status: Start over shows Shift 1 with its files left")
 	# Fit with the cue: longest name over many deals + 3 letters, cue on both lines.
 	var long_name := ""
 	for sd in 30:
@@ -3251,7 +3275,8 @@ func _test_intro_wording() -> void:
 	var txt := String(desk._overlay_text.text)
 	check(txt.contains("[b]Day 1[/b]") and txt.contains("%d folders on the desk." % desk.sim.cases.size()), "desk intro: card uses the data words: %s" % txt)
 	check(not txt.contains("files are waiting") and not txt.contains("Shift 1"), "desk intro: no hard-coded 'Shift N' / 'files are waiting'")
-	check(String(desk._status.text).begins_with("Day 1"), "desk intro: status bar shares the title")
+	# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_status() (the status bar's displayed text; same string, same comparison).
+	check(desk.shown_status().begins_with("Day 1"), "desk intro: status bar shares the title")
 	# Real data: the card still reads Shift 1 and the waiting line.
 	desk.sim = ShiftSim.new(Content.load_all(), 42)
 	desk._show_intro()
@@ -3957,7 +3982,6 @@ func _test_desk_vitality_pips() -> void:
 	var desk: Control = load("res://scenes/main.tscn").instantiate()
 	frame.add_child(desk)
 	await process_frame
-	var red_tag := "[color=#%s]" % desk.C_CITATION.to_html(false)
 	var red_ok := true
 	var reds := 0
 	var plains := 0
@@ -3970,26 +3994,112 @@ func _test_desk_vitality_pips() -> void:
 			desk._begin_cases()
 			while desk.case_index < desk.sim.cases.size():
 				var c: Dictionary = desk.sim.cases[desk.case_index]
-				var line: String = desk._bb_escape(desk.sim.years_line(c))
-				var txt := String(desk._file_text.text)
+				# INTENT CHANGE (Test contract slice 1, 2026-12-10): read through desk.shown_years() (the
+				# displayed text, parsed) instead of the glyph BBCode, so pips may become shapes; now exact
+				# equality instead of contains (stricter). Intent kept: red files show red pips, others not.
+				var line: String = desk.sim.years_line(c)
+				var shown: Dictionary = desk.shown_years()
 				var red: bool = desk.sim.pips_red(c)
 				if red:
 					reds += 1
-					red_ok = red_ok and txt.contains(red_tag + line + "[/color]")
 				else:
 					plains += 1
-					red_ok = red_ok and txt.contains(line) and not txt.contains(red_tag + line)
+				red_ok = red_ok and shown["line"] == line and bool(shown["red"]) == red
 				if not red_ok and detail == "":
 					detail = "seed %d day %d file %d" % [20 + sd, desk.sim.day, desk.case_index + 1]
 				var want: String = desk.sim.years_line(c, desk.sim.years_after(c, "approve"))
 				desk._stamp("approve")
 				await create_timer(desk.TICK_TIME + 0.05).timeout
-				var ghost := String(desk._ghost_text.text)
-				ghost_ok = ghost_ok and ghost.contains(want) and (not red or ghost.contains(red_tag + want))
+				var ghost: Dictionary = desk.ghost_years()  # INTENT CHANGE (slice 1): exact, red kept, via the contract
+				ghost_ok = ghost_ok and ghost["line"] == want and bool(ghost["red"]) == red
 			var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 			desk._directive_chosen(d["options"][0]["id"])
 	check(red_ok and reds > 0 and plains > 0, "pips UI: red files show their pips in citation red, others do not (%d red, %d plain) %s" % [reds, plains, detail])
 	check(ghost_ok, "pips UI: an approved file's pips tick down to what is left, keeping the red")
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+## 2D art pass slice 2b: Vitality pips drawn as shapes (PipShapes: disc / ring / dot, drawn in code), not
+## glyphs; the desk contract still reads the sim's glyph line; pips drain in the stamp's beat.
+func _test_desk_pip_shapes() -> void:
+	var tex := PipShapes.ensure()
+	var kept: Image = (tex[ShiftSim.PIP_KEPT] as ImageTexture).get_image()
+	var stake: Image = (tex[ShiftSim.PIP_STAKE] as ImageTexture).get_image()
+	var gone: Image = (tex[ShiftSim.PIP_GONE] as ImageTexture).get_image()
+	var mid := int(PipShapes.DRAW_PX * 0.5)
+	check(kept.get_pixel(mid, mid).a > 0.99 and stake.get_pixel(mid, mid).a < 0.01 and gone.get_pixel(mid, mid).a > 0.99, "pip shapes: kept is a filled disc, stake a hollow ring, gone a dot")
+	check(kept.get_pixel(0, 0).a < 0.01 and stake.get_pixel(0, 0).a < 0.01 and gone.get_pixel(0, 0).a < 0.01, "pip shapes: corners transparent")
+	var ink := {}
+	for g: String in tex:
+		var n := 0
+		var img: Image = (tex[g] as ImageTexture).get_image()
+		for y in PipShapes.DRAW_PX:
+			for x in PipShapes.DRAW_PX:
+				n += 1 if img.get_pixel(x, y).a > 0.5 else 0
+		ink[g] = n
+	check(int(ink[ShiftSim.PIP_GONE]) > 0 and int(ink[ShiftSim.PIP_GONE]) < int(ink[ShiftSim.PIP_STAKE]) and int(ink[ShiftSim.PIP_STAKE]) < int(ink[ShiftSim.PIP_KEPT]), "pip shapes: gone dot < ring < disc in ink (%s)" % ink)
+	var cached := true
+	for g: String in PipShapes.PATH:
+		cached = cached and ResourceLoader.has_cached(String(PipShapes.PATH[g])) and load(String(PipShapes.PATH[g])) == tex[g]
+	check(cached, "pip shapes: each shape is served from its virtual res:// path (no asset file)")
+	check(PipShapes.ensure() == tex and (PipShapes.ensure()[ShiftSim.PIP_KEPT] as ImageTexture) == tex[ShiftSim.PIP_KEPT], "pip shapes: drawn once per run")
+	# to_bb / to_glyphs are exact inverses; text without pips passes through.
+	var line := "Vit[lb]ality " + ShiftSim.PIP_KEPT.repeat(3) + ShiftSim.PIP_STAKE.repeat(2) + ShiftSim.PIP_GONE.repeat(5)
+	var bb := PipShapes.to_bb(line, GameSkin.CITATION)
+	var bare := RegEx.create_from_string("\\[img[^\\]]*\\][^\\[]*\\[/img\\]").sub(bb, "", true)  # "o" is also in "color"
+	check(bb.count("[img ") == ShiftSim.PIPS and bare == "Vit[lb]ality " and bb.count("color=#" + GameSkin.CITATION.to_html(false) + "]") == ShiftSim.PIPS, "pip shapes: every glyph becomes a tinted [img], none left as text")
+	check(PipShapes.to_glyphs(bb) == line and PipShapes.to_bb("Years 12.5", GameSkin.INK) == "Years 12.5", "pip shapes: to_glyphs undoes to_bb; the number form is unchanged")
+	var truth := "Years of Life left 3.0"
+	var oddly := "Vo o " + ShiftSim.PIP_STAKE + ShiftSim.PIP_KEPT
+	var oddly_bb := PipShapes.to_bb(oddly, GameSkin.INK)
+	check(PipShapes.to_bb(truth, GameSkin.INK) == truth and oddly_bb.begins_with("Vo o [img ") and oddly_bb.count("[img ") == 2 and PipShapes.to_bb("Vitality", GameSkin.INK) == "Vitality", "pip shapes: only the trailing pip run becomes shapes, never an 'o' in a label")
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 7)
+	desk._show_intro()
+	desk._begin_cases()
+	var shapes_ok := true
+	var files := 0
+	var beat_ok := true
+	var drains := 0
+	var detail := ""
+	while desk.case_index < desk.sim.cases.size():
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		if desk.sim.years_as_number() or desk.sim.is_concluded(c):
+			break
+		files += 1
+		var txt := String(desk._file_text.text)
+		var row := txt.substr(txt.find("\nWellness "))
+		row = row.substr(0, row.find("\n", 1))
+		var tint: Color = GameSkin.CITATION if desk.sim.pips_red(c) else GameSkin.INK
+		var here: bool = row.count("[img ") == ShiftSim.PIPS and row.count("color=#" + tint.to_html(false) + "]") == ShiftSim.PIPS and not row.contains(ShiftSim.PIP_KEPT) and not row.contains(ShiftSim.PIP_GONE) and desk.shown_years()["line"] == desk.sim.years_line(c)
+		if not here and detail == "":
+			detail = "file %d: %s" % [desk.case_index + 1, row]
+		shapes_ok = shapes_ok and here
+		var before: String = desk.sim.years_line(c)
+		var after: String = desk.sim.years_line(c, desk.sim.years_after(c, "approve"))
+		var legend_rings := String(desk._pip_legend(c)).count("[img ")  # the ghost copies the Price line's legend ring too
+		desk._stamp("approve")
+		if before != after:
+			drains += 1
+			# Still full while the stamp is landing (before SLAM_TIME), emptied by TICK_TIME.
+			await create_timer(desk.SLAM_TIME * 0.5).timeout
+			beat_ok = beat_ok and desk.ghost_years()["line"] == before
+			await create_timer(desk.TICK_TIME - desk.SLAM_TIME * 0.5 + 0.05).timeout
+			# INTENT CHANGE (item "Pip legend shows the ring shape", 2026-12-10): the leaving card also shows the
+			# legend's ring [img]; the count stays exact (PIPS + that one ring, which must be present when shown).
+			beat_ok = beat_ok and desk.ghost_years()["line"] == after and legend_rings == (1 if not desk.sim.years_as_number() and before.contains(ShiftSim.PIP_STAKE) else 0) and String(desk._ghost_text.text).count("[img ") == ShiftSim.PIPS + legend_rings
+	check(shapes_ok and files > 2, "pip shapes UI: every pip file shows %d tinted shapes and no pip glyph, contract line unchanged (%d files) %s" % [ShiftSim.PIPS, files, detail])
+	check(beat_ok and drains > 0, "pip shapes UI: an approval's pips hold until the stamp lands, then drain by TICK_TIME (%d drains)" % drains)
 	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
@@ -4020,7 +4130,9 @@ func _test_desk_visible_years() -> void:
 			var c: Dictionary = desk.sim.cases[desk.case_index]
 			var line: String = desk.sim.years_line(c)
 			var txt := String(desk._file_text.text)
-			if not txt.contains(line):
+			# INTENT CHANGE (Test contract slice 1, 2026-12-10): the years line is read through
+			# desk.shown_years() (exact equality, stricter than contains), not the glyph text.
+			if desk.shown_years()["line"] != line:
 				shown = false
 				detail = "day %d file %d lacks '%s'" % [desk.sim.day, desk.case_index + 1, line]
 			var note: String = desk.sim.request_note(c)
@@ -4031,13 +4143,13 @@ func _test_desk_visible_years() -> void:
 			var want: String = desk.sim.years_line(c, desk.sim.years_after(c, verdict))
 			desk._stamp(verdict)
 			await create_timer(desk.TICK_TIME + 0.05).timeout
-			var ghost := String(desk._ghost_text.text)
+			var ghost: String = desk.ghost_years()["line"]  # INTENT CHANGE (slice 1): exact, via the contract
 			if verdict == "approve":
 				approvals += 1
-				ticked = ticked and ghost.contains(want)
+				ticked = ticked and ghost == want
 			else:
 				denials += 1
-				kept = kept and ghost.contains(line)
+				kept = kept and ghost == line
 		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 		desk._directive_chosen(d["options"][0]["id"])
 	check(shown, "years UI: every file on every shift shows its years line (%s)" % detail)
@@ -4051,7 +4163,8 @@ func _test_desk_visible_years() -> void:
 	desk._stamp("approve")
 	await create_timer(desk.TICK_TIME + 0.05).timeout
 	var g2 := String(desk._ghost_text.text)
-	check(g2.contains(desk.sim.years_line(c2, desk.sim.years_after(c2, "approve"))) and g2.contains(String(c2["name"])) and not g2.contains(String(c1["name"]) + "[/b]"), "years UI: two fast approvals end on the second file's counted-down years")
+	# INTENT CHANGE (Test contract slice 1): the counted-down years via desk.ghost_years() (exact).
+	check(desk.ghost_years()["line"] == desk.sim.years_line(c2, desk.sim.years_after(c2, "approve")) and g2.contains(String(c2["name"])) and not g2.contains(String(c1["name"]) + "[/b]"), "years UI: two fast approvals end on the second file's counted-down years")
 	check(notes, "years UI: Mira's file shows her note for the day")
 	check(ticked and approvals > 10, "years UI: an approved file's years tick down to what is left after the request (%d approvals)" % approvals)
 	check(kept and denials > 10, "years UI: a denied file keeps its years (%d denials)" % denials)
@@ -4630,7 +4743,10 @@ func _test_roll_call_sim() -> void:
 		if found:
 			break
 	check(found, "roll call: an unnamed citizen killed by an approval reads '<name>  -  <all their years> %s taken  -  %s'" % [cur, dead])
-	check(String(r["title"]) == String(rc["title"]), "roll call: title from data/endings.json roll_call")
+	# INTENT CHANGE (Ending card words (c), 2026-12-10, allowed by the item): the title is still from data, but
+	# roll_call.title_none when no stranger died (this seed kills none), roll_call.title otherwise.
+	var want_title := String(rc["title"]) if (r["dead"] as Array).has(true) else String(rc["title_none"])
+	check(String(r["title"]) == want_title, "roll call: title from data/endings.json roll_call (title_none when no stranger died)")
 	check(r["named"].size() == content["citizens"]["named"].size() and String(r["named"][-1]) == "%s  -  %.1f %s taken  -  %s" % [mira_name, _named_start(content, "mira"), cur, dead], "roll call: Mira last, every year spent, %s: %s" % [dead, r["named"]])
 	var braces := true
 	for line: String in r["lines"] + r["named"]:
@@ -5463,13 +5579,162 @@ func _test_ending_polish_texts() -> void:
 	for e: Dictionary in content["endings"]["endings"]:
 		if String(e["id"]) == "dead_air":
 			dead_air = e
-	check(String(dead_air.get("text", "")) == "Every screen in the dome shows what the Glass shows. Nobody knows how to read it. You never looked long enough to learn. By lunch the music is back, and the Board calls it a test.", "ending polish: Dead Air text verbatim")
+	# INTENT CHANGE (Ending card words (a), 2026-12-10, allowed by the item): the narrative's shorter Dead Air text,
+	# still verbatim and still ending on "the Board calls it a test" (first-time player).
+	check(String(dead_air.get("text", "")) == "Every screen shows what the Glass shows. Nobody can read it. Neither can you. The Board calls it a test.", "ending polish: Dead Air text verbatim")
 	check(String(content["endings"]["roll_call"]["dead"]) == "{name}  -  {spent} {currency} taken  -  {dead}", "ending polish: roll_call.dead says 'taken'")
 	var sim := play(9, "approve_all", _all("refuse"), true)
 	sim.named_years[String(content["citizens"]["named"][0]["id"])] = 0.0
 	var rc := sim.roll_call()
 	var truth_dead := String(content["calibration"]["levels"][-1]["labels"].get("retired", ""))
 	check(String(rc["named"][-1]).contains(" taken  -  " + truth_dead), "ending polish: a dead line reads '... taken  -  %s': %s" % [truth_dead, rc["named"][-1]])
+
+
+## Ending card words + honest recap (a), (b), (d), 2026-12-10: the narrative's texts, verbatim, and the Empty Tray
+## recap line (no planet claim). Rubber Stamp keeps "It has only one word." (GTM capsule line).
+func _test_ending_card_words() -> void:
+	var by_id := {}
+	for e: Dictionary in content["endings"]["endings"]:
+		by_id[String(e["id"])] = e
+	check(String(by_id["dead_air"]["text"]).ends_with("The Board calls it a test."), "card words: Dead Air still ends 'The Board calls it a test.'")
+	check(String(by_id["rubber_stamp"]["text"]) == "The Board sends you a new stamp with your name on it. It has only one word. You barely notice.", "card words: Rubber Stamp text verbatim (keeps 'It has only one word.')")
+	var rc: Dictionary = content["endings"]["recap"]
+	var tray := String(rc.get("ending_lines", {}).get("empty_tray", ""))
+	check(tray == "The tray was empty. You had approved {approved} files.", "card words: Empty Tray recap line verbatim")
+	check(not tray.to_lower().contains("planet") and not tray.to_lower().contains("plant") and not tray.to_lower().contains("dead"), "card words: Empty Tray recap line makes no planet claim")
+	# A run that ends Empty Tray gets the line, filled in, right after the directives line; any other ending does not.
+	var vents_late := ["comply", "comply", "comply", "comply", "comply", "comply", "fudge"]
+	var t := play(3, "approve_all", vents_late, false)
+	var approved := 0
+	for h: Dictionary in t.history:
+		if h["verdict"] == "approve":
+			approved += 1
+	var lines := t.recap()
+	check(String(t.ending()["id"]) == "empty_tray" and lines.size() == 3 and lines[2] == tray.replace("{approved}", str(approved)), "card words: an Empty Tray run's recap ends with the tray line (%d approved): %s" % [approved, lines])
+	for plan: Array in [_all("comply"), _all("refuse")]:
+		var o := play(3, "rules", plan, false)
+		check(String(o.ending()["id"]) != "empty_tray" and o.recap().size() == 2, "card words: %s ending adds no ending line" % o.ending()["id"])
+	var bare := content.duplicate(true)
+	(bare["endings"]["recap"] as Dictionary).erase("ending_lines")
+	var b := ShiftSim.new(bare, 3)
+	check(b.recap().size() == 2, "card words: no ending_lines in data -> no extra recap line")
+
+
+## Ending card words (c), 2026-12-10: when no approved unnamed citizen died, the roll call is titled
+## "No stranger died at your desk." (never "everyone lived": Mira may be dead), and the card still ends with
+## Start over (QA).
+func _test_no_stranger_card() -> void:
+	var rcd: Dictionary = content["endings"]["roll_call"]
+	check(String(rcd.get("title_none", "")) == "No stranger died at your desk.", "card words: roll_call.title_none verbatim")
+	var sim: ShiftSim = null
+	for s in 40:
+		var cand := play(s, "kind", _all("comply"), false)
+		var r0 := cand.roll_call()
+		if not (r0["dead"] as Array).has(true) and (r0["lines"] as Array).size() > 0:
+			sim = cand
+			break
+	check(sim != null, "card words: some kind run approves files and kills no stranger (seeds 0-39)")
+	if sim == null:
+		return
+	var mira := String(content["citizens"]["named"][0]["id"])
+	sim.named_years[mira] = 0.0  # Mira dead: the title still only speaks of strangers
+	var rc := sim.roll_call()
+	check(String(rc["title"]) == String(rcd["title_none"]) and bool(rc["named_dead"][-1]), "card words: no stranger dead -> title_none, even with Mira dead: %s" % rc["title"])
+	var killed := false
+	for s in 40:
+		var kr := play(s, "approve_all", _all("refuse"), true).roll_call()
+		if (kr["dead"] as Array).has(true):
+			killed = String(kr["title"]) == String(rcd["title"])
+			break
+	check(killed, "card words: a run that kills a stranger keeps the normal title")
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	var parsed := String(desk._roll_text.get_parsed_text())
+	check(parsed.contains(String(rcd["title_none"])) and not parsed.contains(String(rcd["title"])), "card words: the 0-dead card shows the no-stranger title: %s" % parsed)
+	desk._sky_tween.custom_step(desk._reveal_total() + 0.1)
+	await process_frame
+	check(desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT and not desk._reveal_skippable(), "card words: after the full reveal the 0-dead card shows Start over")
+	desk._show_ending()
+	await process_frame
+	_skip_reveal(desk)
+	check(desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT, "card words: after a skip the 0-dead card shows Start over")
+	frame.queue_free()
+	await process_frame
+
+
+## Ending card words (e), 2026-12-10 (narrative): ending-card text may only hard-code a calibration label ('Glass',
+## 'Years of Life', ...) that the final shift has provably reached; the final shift itself is at level years or higher.
+func _test_ending_label_honesty() -> void:
+	var levels: Array = content["calibration"]["levels"]
+	var idx := {}
+	for i in levels.size():
+		idx[String(levels[i]["id"])] = i
+	var final_level := int(idx.get(String(Content.shift_for_day(content, SLICE_DAYS).get("calibration", "")), -1))
+	check(final_level >= int(idx.get("years", 99)), "label honesty: the final shift is at calibration level years or higher (%d)" % final_level)
+	# Labels that first appear at level years or later (the ones that would give the reveal away early).
+	var late := {}
+	for i in levels.size():
+		for k: String in levels[i]["labels"]:
+			var lab := String(levels[i]["labels"][k])
+			var seen_before := false
+			for j in i:
+				seen_before = seen_before or (levels[j]["labels"] as Dictionary).values().has(lab)
+			if not seen_before and not late.has(lab):
+				late[lab] = i
+	late.erase("Years")  # a plain word in prose; its own level check is the currency on the roll call
+	for lab: String in late.keys():
+		if int(late[lab]) < int(idx.get("years", 99)):
+			late.erase(lab)  # only labels from level years on would give the reveal away (code review 12-10)
+	late["Glass"] = int(late.get("The Glass", 99))
+	var texts: Array[String] = []
+	var walk := func(v: Variant, me: Callable) -> void:
+		if v is Dictionary:
+			for k: String in v:
+				if k != "_doc":
+					me.call(v[k], me)
+		elif v is Array:
+			for x in v:
+				me.call(x, me)
+		elif v is String:
+			texts.append(v)
+	walk.call(content["endings"], walk)
+	var ok := true
+	var found := 0
+	for t: String in texts:
+		for lab: String in late:
+			var word := RegEx.create_from_string("\\b%s\\b" % lab)  # whole words only
+			if word.search(t) != null:
+				found += 1
+				ok = ok and _check_soft(final_level >= int(late[lab]), "label honesty: '%s' in ending text needs the final shift at level %d: %s" % [lab, late[lab], t])
+	check(ok and found > 0, "label honesty: every hard-coded late label in data/endings.json is reached by the final shift (%d uses)" % found)
+
+
+## Ending card words (f), 2026-12-10 (balance): MEASURE ONLY. How many approve-all + comply runs end with
+## compliance < 20 is printed for the panel, never asserted; the run_tests.gd floor (55) and the rubber_stamp
+## threshold (0) are untouched. Only the obedient clerk is pinned: Model Employee on all 200 seeds is asserted by
+## _test_reachability_sweep's "obedient clerk" floor (200), not re-run here (code review 12-10).
+func _test_compliance_floor_measure() -> void:
+	const SEEDS := 200
+	var comply := _all("comply")
+	var under_20 := 0
+	var under_0 := 0
+	for s in SEEDS:
+		var aa := _sweep_run(s, "approve_all", 1, comply, false)
+		if int(aa["compliance"]) < 20:
+			under_20 += 1
+		if int(aa["compliance"]) < 0:
+			under_0 += 1
+	print("  measured: approve-all + comply ends with compliance < 20 on %d of %d seeds (< 0: %d)" % [under_20, SEEDS, under_0])
+	check(under_0 <= under_20 and under_20 <= SEEDS, "balance: the measure is consistent (%d < 0, %d < 20)" % [under_0, under_20])
 
 
 ## Ending polish (a): any press while the ending's reveal runs (the sky alone included) skips it, so a test
@@ -5687,5 +5952,292 @@ func _test_skin_slice2b() -> void:
 	check(desk._approve.get_theme_font_size("font_size") == 26 and desk._consequence.get_theme_font_size("font_size") == 18, "skin 2b: stamp (26) and consequence (18) font sizes unchanged on the real desk")
 	for n: Node in [l, r, b]:
 		n.free()
+	desk.queue_free()
+	await process_frame
+
+
+## Skin layer, slice 2b-ii: build_theme() is applied at the desk root and the per-node overrides it duplicated are
+## gone (the _panel box, the consequence line's second ink), with NO visual change. The count pins the number of
+## add_theme_*_override calls left in desk.gd: it must not go up (a new inline look belongs in GameSkin) nor down
+## (a dropped override needs this test updated on purpose, i.e. a look check below). Was 31, now 29 (QA 12-09).
+func _test_skin_slice2b_ii() -> void:
+	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	# Code lines only: a comment that mentions an override call must not move the count (QA).
+	var code_lines := PackedStringArray()
+	for line: String in desk_src.split("\n"):
+		if not line.strip_edges().begins_with("#"):
+			code_lines.append(line)
+	var calls := RegEx.create_from_string("add_theme_[a-z_]+_override\\(").search_all("\n".join(code_lines)).size()
+	check(calls == 29, "skin 2b-ii: desk.gd has exactly 29 add_theme_*_override calls (was 31; got %d)" % calls)
+	check(desk_src.contains("theme = GameSkin.build_theme()"), "skin 2b-ii: the desk applies GameSkin.build_theme() at its root")
+	# Every widget the desk makes at runtime (recal rows, card buttons, roll call) goes through _label/_rich/_button,
+	# which set their own ink and size, so the Theme cannot restyle one later (QA: the tree walk below is one moment).
+	for ctor: String in ["Label.new()", "RichTextLabel.new()", "Button.new()"]:
+		var n := RegEx.create_from_string("(?<![A-Za-z])" + ctor.replace("(", "\\(").replace(")", "\\)")).search_all(desk_src).size()
+		check(n == 1, "skin 2b-ii: desk.gd creates %s only in its styling helper (got %d)" % [ctor, n])
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var th: Theme = desk.theme
+	check(th != null and th.get_color("font_color", "Label") == Color("#2b2a33") and th.get_font_size("font_size", "Button") == 18 and th.get_color("default_color", "RichTextLabel") == Color("#2b2a33"), "skin 2b-ii: the desk root carries the game Theme")
+	# Every PanelContainer in the desk (title screen included) either keeps its own box or shows the Theme's desk
+	# panel exactly as before (white, ink border 2 on every side, square, padding PAD); only the 3 desk panels rely on it.
+	var themed: Array[Node] = []
+	for n: Node in desk.find_children("*", "PanelContainer", true, false):
+		var pc := n as PanelContainer
+		if pc.has_theme_stylebox_override("panel"):
+			continue
+		themed.append(pc)
+		var sb := pc.get_theme_stylebox("panel") as StyleBoxFlat
+		check(sb != null and sb.bg_color == Color.WHITE and sb.border_color == Color("#2b2a33") and sb.border_width_left == 2 and sb.border_width_top == 2 and sb.border_width_right == 2 and sb.border_width_bottom == 2 and sb.corner_radius_top_left == 0 and sb.content_margin_left == 16 and sb.content_margin_top == 16 and sb.content_margin_right == 16 and sb.content_margin_bottom == 16, "skin 2b-ii: themed panel %s keeps the desk panel look" % pc.name)
+	check(themed.size() == 3 and desk._file_card in themed and desk._file_ghost in themed, "skin 2b-ii: exactly the 3 desk panels (rules, file card, ghost) take their box from the Theme (got %d)" % themed.size())
+	check(desk._title_screen.find_children("*", "PanelContainer", true, false).is_empty(), "skin 2b-ii: the title screen has no PanelContainer the Theme could restyle")
+	# The Theme must not restyle anything else: every Label, RichTextLabel and Button in the desk (title screen
+	# included) still sets the ink and size the Theme would otherwise change from the engine default.
+	var labels := desk.find_children("*", "Label", true, false)
+	var riches := desk.find_children("*", "RichTextLabel", true, false)
+	var buttons := desk.find_children("*", "Button", true, false)
+	check(labels.size() > 3 and riches.size() > 3 and buttons.size() > 3, "skin 2b-ii: the walk sees the desk's labels, rich labels and buttons (not vacuous)")
+	for n: Node in labels:
+		check(n.has_theme_color_override("font_color") and n.has_theme_font_size_override("font_size"), "skin 2b-ii: label %s sets its own ink and size (Theme changes nothing)" % n.name)
+	for n: Node in riches:
+		check(n.has_theme_color_override("default_color"), "skin 2b-ii: rich label %s sets its own ink" % n.name)
+	for n: Node in buttons:
+		check(n.has_theme_font_size_override("font_size"), "skin 2b-ii: button %s sets its own font size" % n.name)
+	check(desk._consequence.get_theme_color("font_color") == Color("#2b2a33") and desk._consequence.get_theme_font_size("font_size") == 18, "skin 2b-ii: the consequence line keeps ink and size 18")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- 2D art pass, slice 2a: hover tilt + pip legend ----------
+
+func _test_desk_hover_tilt() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 7)
+	desk._show_intro()
+	desk._begin_cases()
+	await _settle()
+	check(desk.TILT_DEG == GameSkin.TILT_DEG and desk.TILT_DEG > 0.0 and desk.TILT_DEG <= 3.0 and desk.TILT_TIME == GameSkin.TILT_TIME and desk.TILT_TIME > 0.0, "hover tilt: a small fixed angle and time, from GameSkin")
+	check(desk._file_card.mouse_entered.get_connections().size() > 0, "hover tilt: the file card listens for the mouse entering")
+	check(desk._file_card.mouse_exited.get_connections().size() > 0, "hover tilt: the file card listens for the mouse leaving")
+	var row_rect: Rect2 = desk._stamps_row.get_global_rect()
+	var a_rect: Rect2 = desk._approve.get_global_rect()
+	var d_rect: Rect2 = desk._deny.get_global_rect()
+	desk._file_card.mouse_entered.emit()
+	check(desk._tilt_tween != null and desk._tilt_tween.is_running(), "hover tilt: entering the card starts the tilt tween")
+	# Stepped by hand (not wall-clock), so every runner sees the same tilt.
+	desk._tilt_tween.custom_step(desk.TILT_TIME + 0.01)
+	await process_frame
+	check(is_equal_approx(desk._file_card.rotation_degrees, desk.TILT_DEG) and desk._file_card.pivot_offset.is_equal_approx(desk._file_card.size / 2.0), "hover tilt: the card leans TILT_DEG about its centre")
+	check(desk._stamps_row.get_global_rect() == row_rect and desk._approve.get_global_rect() == a_rect and desk._deny.get_global_rect() == d_rect and not desk._approve.disabled and not desk._deny.disabled, "hover tilt: the stamp buttons' click areas never move and stay enabled")
+	check(not desk._file_card.is_ancestor_of(desk._stamps_row) and desk._file_card.get_parent() == desk._shake, "hover tilt: only the file card turns (the stamps are outside it)")
+	desk._file_card.mouse_exited.emit()  # headless mouse at (0, 0): outside the upright card
+	desk._tilt_tween.custom_step(desk.TILT_TIME + 0.01)
+	check(is_equal_approx(desk._file_card.rotation_degrees, 0.0), "hover tilt: leaving the card stands it back up")
+	# A stamp stands the leaning card up at once (the next file arrives upright).
+	desk._file_card.mouse_entered.emit()
+	desk._tilt_tween.custom_step(desk.TILT_TIME + 0.01)
+	check(desk._file_card.rotation_degrees > 0.0, "hover tilt: leaning before the stamp (the next check is not vacuous)")
+	desk._stamp("approve")
+	check(desk._file_card.rotation_degrees == 0.0 and (desk._tilt_tween == null or not desk._tilt_tween.is_valid()), "hover tilt: a stamp stands the card up and stops the tilt")
+	await _settle()
+	# Headless the mouse rests at (0, 0), off the card: the slide-in's re-tilt must not lean the new file.
+	check(not desk._file_card.get_global_rect().has_point(desk._file_card.get_global_mouse_position()) and desk._file_card.rotation_degrees == 0.0, "hover tilt: the next file arrives upright when the mouse is not on it")
+	# A pre-stamped (concluded) file leaving also stands the card up (its ghost is upright).
+	desk._file_card.mouse_entered.emit()
+	desk._tilt_tween.custom_step(desk.TILT_TIME + 0.01)
+	check(desk._file_card.rotation_degrees > 0.0, "hover tilt: leaning before a concluded file leaves (not vacuous)")
+	desk._play_stamp("concluded", String(desk._file_text.text))
+	check(desk._file_card.rotation_degrees == 0.0, "hover tilt: a concluded file leaving stands the card up")
+	await _settle()
+	# The tilt's corner travel stays small (the slot clips): half the card width * sin(TILT_DEG) <= 6 px.
+	check(desk._file_card.size.x / 2.0 * sin(deg_to_rad(desk.TILT_DEG)) <= 6.0, "hover tilt: the leaning corners move at most 6 px at 1280x720")
+	# Start over mid-tilt: stopped, upright.
+	desk._file_card.mouse_entered.emit()
+	desk._tilt_tween.custom_step(desk.TILT_TIME * 0.5)
+	check(desk._file_card.rotation_degrees > 0.0, "hover tilt: mid-tilt before Start over (the next check is not vacuous)")
+	desk._show_intro()
+	check(desk._file_card.rotation_degrees == 0.0 and (desk._tilt_tween == null or not desk._tilt_tween.is_valid()), "hover tilt: Start over stops the tilt with the card upright")
+	await process_frame
+	check(desk._file_card.rotation_degrees == 0.0, "hover tilt: stays upright after Start over")
+	desk._stop_shake()
+	desk.queue_free()
+	await process_frame
+
+
+func _test_desk_pip_legend() -> void:
+	var content := Content.load_all()
+	var legend := String(content["calibration"].get("pip_legend", ""))
+	check(legend.begins_with(ShiftSim.PIP_STAKE + " ") and not legend.contains("[") and legend.length() <= 30, "pip legend: data text starts with the hollow pip glyph, no BBCode, short")
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var with_legend := 0
+	var without := 0
+	var rings := 0
+	var ring_bad := 0
+	var style_tags := RegEx.create_from_string("\\[/?(font_size|color)[^\\]]*\\]")
+	var ok := true
+	var detail := ""
+	desk.sim = ShiftSim.new(content, 7)
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			var c: Dictionary = desk.sim.cases[desk.case_index]
+			# INTENT CHANGE (item "Pip legend shows the ring shape" allows migrating this check; intent kept): the
+			# legend's leading "o" is now drawn as the ring [img], so the legend is read from the displayed text with
+			# the pip shapes read back as glyphs and the size/colour tags removed. Stricter: the ring checks below.
+			var raw := String(desk._file_text.text)
+			var txt := style_tags.sub(PipShapes.to_glyphs(raw), "", true)
+			var line: String = desk.sim.years_line(c)
+			var want: bool = not desk.sim.years_as_number() and line.contains(ShiftSim.PIP_STAKE)
+			var has := txt.contains(legend)
+			if want:
+				# The legend's ring is the same shape, size and tint as the Vitality ring, never the letter "o".
+				var ring := PipShapes.tag(ShiftSim.PIP_STAKE, desk._pip_tint(c))
+				var p_at := raw.find("Price: ")
+				var r_at := raw.find(ring, p_at)
+				rings += 1
+				if r_at < 0 or raw.find(ring) >= p_at or not raw.substr(r_at + ring.length()).begins_with("[font_size=") or raw.contains(legend):
+					ring_bad += 1
+			if want:
+				with_legend += 1
+			else:
+				without += 1
+			# The legend sits on the Price line (after the pips; the years line has no room), only once.
+			var ok_here: bool = has == want and txt.count(legend) <= 1
+			if want:
+				var at := txt.find("Price: ")
+				var nl := txt.find("\n", at)
+				# Test contract slice 1: the years row is found by its separator, not its glyphs (intent kept).
+				ok_here = ok_here and desk.shown_years()["line"] == line and at > txt.find("\nWellness ") and txt.find(legend) > at and (nl < 0 or txt.find(legend) < nl)
+			if not ok_here and detail == "":
+				detail = "day %d file %d" % [desk.sim.day, desk.case_index + 1]
+			ok = ok and ok_here
+			desk._stamp("deny")
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+	check(ok and with_legend > 0 and without > 0, "pip legend: shown on the Price line of every file with a hollow pip, never once the years are a number (%d with, %d without) %s" % [with_legend, without, detail])
+	check(rings == with_legend and ring_bad == 0, "pip legend: its ring is the Vitality ring's shape, size and tint, before the small muted words, never the letter (%d of %d bad)" % [ring_bad, rings])
+	desk._stop_shake()
+	desk.queue_free()
+	await process_frame
+
+
+## Test contract, slice 1 (docs/TEST_CONTRACT.md): (1) every desk member the tests name (desk.<name>) exists,
+## so a rename fails here, once, by name; (2) desk.shown_years()/ghost_years() read the DISPLAYED text, not
+## the sim (planted text changes the answer), find red, undo escapes, and match the sim on a real file.
+func _test_desk_contract() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	var src := FileAccess.get_file_as_string("res://tests/run_tests.gd")
+	var re := RegEx.create_from_string("(?<![/\\w])desk\\.(?!gd\\b)([A-Za-z_][A-Za-z0-9_]*)")
+	var consts: Dictionary = desk.get_script().get_script_constant_map()
+	var names := {}
+	for m: RegExMatch in re.search_all(src):
+		names[m.get_string(1)] = true
+	var missing: Array[String] = []
+	for n: String in names:
+		if not (n in desk or desk.has_method(n) or consts.has(n) or desk.has_signal(n)):
+			missing.append(n)
+	check(names.size() > 50 and missing.is_empty(), "test contract: every desk member the tests use exists (%d names; missing %s)" % [names.size(), missing])
+	desk.sim = ShiftSim.new(content, 3)
+	desk._show_intro()
+	desk._begin_cases()
+	var c: Dictionary = desk.sim.cases[0]
+	var real: Dictionary = desk.shown_years()
+	check(real["line"] == desk.sim.years_line(c) and bool(real["red"]) == desk.sim.pips_red(c), "test contract: shown_years() matches the first file's years line and colour")
+	var keep := String(desk._file_text.text)
+	var red := "[color=#%s]" % desk.C_CITATION.to_html(false)
+	desk._file_text.text = "[b]FILE 1 / 5[/b]\n\nX\nAge 30   -   District 2\nWellness 50   -   %sVitality [lb]zq[/color]\nRequests: y" % red
+	var planted: Dictionary = desk.shown_years()
+	check(planted["line"] == "Vitality [zq" and bool(planted["red"]), "test contract: shown_years() reads the displayed text (red found, escapes undone): %s" % planted)
+	desk._file_text.text = "[b]FILE 1 / 5[/b]\n\nX\nAge 30   -   District 2\nWellness 50\nRequests: y"
+	check(desk.shown_years()["line"] == "" and not bool(desk.shown_years()["red"]), "test contract: no years segment -> empty line, not red")
+	desk._file_text.text = keep
+	desk._ghost_text.text = keep
+	check(desk.ghost_years()["line"] == real["line"], "test contract: ghost_years() reads the ghost file the same way")
+	# Slice 2 (2026-12-10): file text, status bar and consequence line.
+	desk._file_text.text = "[b]FILE 1 / 5[/b]\n[url=price]12 Cur[/url] [lb]tip[rb] [color=#ff0000]Ink[/color]"
+	check(desk.shown_file() == "FILE 1 / 5\n12 Cur [tip] Ink", "test contract: shown_file() is the displayed text (tags stripped, escapes undone): %s" % desk.shown_file())
+	desk._file_text.text = keep
+	check(desk.shown_file().contains(String(c["name"])) and not desk.shown_file().contains("[b]"), "test contract: shown_file() shows the real first file's name, no BBCode")
+	desk._status.text = "planted status"
+	desk._consequence.text = "planted consequence"
+	check(desk.shown_status() == "planted status" and desk.shown_consequence() == "planted consequence", "test contract: shown_status()/shown_consequence() read the displayed labels")
+	desk._consequence.text = ""
+	check(desk.shown_consequence() == "", "test contract: no consequence line -> empty")
+	desk._stop_shake()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+## 2D art pass slice 3: the full-screen CRT/dither pass. Headless runs do not render, so this pins the wiring and
+## the rules (on top, never takes the mouse, static, faint); the look itself is checked by the web smoke screenshots.
+func _test_desk_crt() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var crt: CrtOverlay = desk.crt
+	if not GameSkin.CRT_ON:  # the off switch: no overlay at all
+		check(crt == null, "crt: GameSkin.CRT_ON false builds no overlay")
+		desk.queue_free()
+		await process_frame
+		return
+	check(crt != null and crt.get_parent() == desk, "crt: the desk builds the CRT overlay as its own child")
+	if crt == null:
+		desk.queue_free()
+		await process_frame
+		return
+	var top := true
+	for n: Node in desk.find_children("*", "CanvasLayer", true, false):
+		if n != crt and (n as CanvasLayer).layer >= crt.layer:
+			top = false
+	check(crt.layer == GameSkin.CRT_LAYER and top and crt.visible, "crt: its CanvasLayer is above every other layer the desk draws, and visible")
+	var rects := crt.get_children()
+	var r: ColorRect = crt.rect
+	check(rects.size() == 1 and rects[0] == r and r.mouse_filter == Control.MOUSE_FILTER_IGNORE and r.focus_mode == Control.FOCUS_NONE,
+		"crt: one full-screen rect that never takes the mouse or focus (stamp buttons keep their click areas)")
+	check(r.anchor_left == 0.0 and r.anchor_top == 0.0 and r.anchor_right == 1.0 and r.anchor_bottom == 1.0
+		and r.size == desk.get_viewport_rect().size, "crt: the rect covers the whole screen (%s)" % r.size)
+	var mat := r.material as ShaderMaterial
+	check(mat != null and mat.shader != null and mat.shader.resource_path == "res://scripts/ui/crt.gdshader", "crt: the rect draws crt.gdshader")
+	if mat == null or mat.shader == null:
+		desk.queue_free()
+		await process_frame
+		return
+	var code := mat.shader.code
+	check(code.contains("shader_type canvas_item;") and code.contains("hint_screen_texture") and code.contains("mix(c,"),
+		"crt: a canvas_item shader over the screen texture that mixes back to the untouched screen by strength")
+	var moving := RegEx.create_from_string("\\b(TIME|rand\\w*|noise\\w*|hash\\w*)\\b")
+	var no_comments := RegEx.create_from_string("//[^\\n]*").sub(code, "", true)
+	check(moving.search(no_comments) == null, "crt: static and deterministic (no TIME, no noise or random in the shader)")
+	var want := {"strength": GameSkin.CRT_STRENGTH, "levels": GameSkin.CRT_LEVELS, "scan_dark": GameSkin.CRT_SCAN_DARK,
+		"scan_px": GameSkin.CRT_SCAN_PX, "vignette": GameSkin.CRT_VIGNETTE, "dither_px": GameSkin.CRT_DITHER_PX}
+	var bad := []
+	for k: String in want:
+		if not is_equal_approx(float(crt.param(k)), float(want[k])) or not code.contains("uniform float " + k):
+			bad.append(k)
+	check(bad.is_empty(), "crt: every shader uniform is declared and set from GameSkin.CRT_* (bad: %s)" % [bad])
+	# Faint enough to keep the 14 px roll call and the legend readable (art pass rule; retune here, never past these).
+	check(GameSkin.CRT_SCAN_DARK <= 0.1 and GameSkin.CRT_VIGNETTE <= 0.25 and GameSkin.CRT_LEVELS >= 16.0
+		and GameSkin.CRT_DITHER_PX <= 2.0 and GameSkin.CRT_STRENGTH <= 1.0, "crt: the look stays faint (scanlines, vignette, colour steps, cell size)")
+	# The title screen and the ending card sit under it too: the layer is a child of the desk root, not of a panel.
+	check(not (desk._overlay as Node).is_ancestor_of(crt) and not (desk._title_screen == null or (desk._title_screen as Node).is_ancestor_of(crt)),
+		"crt: not inside the overlay card or the title screen")
 	desk.queue_free()
 	await process_frame

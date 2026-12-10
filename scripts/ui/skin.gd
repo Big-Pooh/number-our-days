@@ -4,9 +4,9 @@ extends RefCounted
 ## resource file, no downloaded fonts). Named GameSkin because Godot has a native 3D class Skin.
 ## Static helpers only (no autoload). Backlog "Skin layer": slice 1 moved the desk's palette and style
 ## boxes here, slice 2a the title screen, portrait and ending-sky palettes and the title's buttons, slice 2b-i
-## the desk's font sizes, its Label/RichTextLabel/Button font overrides and its feel timings, all with NO
-## visual change; applying the Theme (and dropping the overrides it duplicates) follows in slice 2b-ii, so
-## the art pass only edits this file.
+## the desk's font sizes, its Label/RichTextLabel/Button font overrides and its feel timings, and slice 2b-ii
+## applies build_theme() at the desk root (dropping the desk overrides it duplicated), all with NO visual
+## change, so the art pass only edits this file.
 
 ## Desk palette (values unchanged from desk.gd).
 const BG := Color("#f4efe6")
@@ -59,6 +59,7 @@ const RECAP_FONT := 16
 const STAMP_FONT := 26
 const CONSEQUENCE_FONT := 18  ## the consequence line; the largest size the 1280x720 one-line fit allows
 const ROLL_FONT := 14
+const PIP_PX := 12  ## a Vitality pip shape's size on the file (art pass slice 2b; the 20 px text's "•" is ~7 px)
 
 ## Feel timings (seconds) and motion. The sim is updated instantly; these only animate what you see.
 ## desk.gd keeps these names as aliases (slice 2b); the art pass tunes them here.
@@ -71,6 +72,9 @@ const SHAKE_STEP := 0.035
 const SHAKE_DEAD := 1.6  ## a stamp that spends a citizen's last years lands harder
 const GHOST_TIME := 0.3
 const SLIDE_TIME := 0.25
+const TILT_DEG := 0.8  ## small: the slot clips, so the corners move only ~5 px; the file card leans this far while the mouse is over it (art pass slice 2a)
+const TILT_TIME := 0.12
+const LEGEND_FONT := 14  ## the one-line pip legend after the pips (what "o" means)
 const CONCLUDE_HOLD := 2.5  ## a pre-stamped file (her years already spent) rests on the desk this long, then moves on
 const RECAL_START := 0.5
 const RECAL_STRIKE := 0.4
@@ -89,6 +93,17 @@ const REVEAL_SILENCE := 2.0  ## after Mira, before the ending title
 const REVEAL_MAX := 30.0
 const REVEAL_BPM := 72.0  ## the soft beat under each dead name (one lub-dub, ~0.8 s)
 const SKIP_ARM := 0.4  ## a press this soon after the ending card opens is ignored (a double Enter/click on Clock out)
+
+## Full-screen CRT/dither pass (2D art pass slice 3, scripts/ui/crt_overlay.gd + crt.gdshader). Static: no
+## motion, no noise. Kept faint so the 14 px roll call and the legend stay readable at 1280x720.
+const CRT_ON := true
+const CRT_LAYER := 100  ## above every CanvasItem the desk and title screen draw
+const CRT_STRENGTH := 1.0  ## 0 = screen unchanged
+const CRT_LEVELS := 24.0  ## colour steps per channel before the ordered dither
+const CRT_SCAN_DARK := 0.06  ## every other row this much darker
+const CRT_SCAN_PX := 2.0
+const CRT_VIGNETTE := 0.18
+const CRT_DITHER_PX := 1.0
 
 ## Stamp button: border width and corner radius for every state.
 const STAMP_BORDER := 4
@@ -194,8 +209,10 @@ static func style_button(b: Button) -> void:
 	b.add_theme_font_size_override("font_size", BUTTON_FONT)
 
 
-## The game's Theme, built in code. Not applied yet (slice 2b-ii applies it and drops the per-node
-## overrides it duplicates); built now so tests can pin it to the desk's current look.
+## The game's Theme, built in code and applied at the desk root (desk._build_ui). The desk's plain panels take
+## their box from it. style_label/style_rich/style_button still set ink and size per node, so a widget built
+## before it joins the tree (and anything outside the desk) looks the same. The desk panels SHARE the Theme's
+## panel box: to animate one panel's box, give it its own override first (never mutate the shared box).
 static func build_theme() -> Theme:
 	var t := Theme.new()
 	t.set_color("font_color", "Label", INK)

@@ -2,6 +2,28 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-10 — merged dev → main (1941 tests passing; web: OK at 15:3xZ on the CRT slice, not re-run since: this run changed tests/docs only)
+
+### For the owner (playtest #2)
+- Not quite ready yet, by panel call: today made the stamp feel good (drawn pips that drain on the stamp, CRT look), but strangers still almost never die (~0.3 per approve-all run). The panel moved one change AHEAD of your playtest: from shift 4, one stranger per shift whose approval kills them (sim/data only, the stamp rule-check is untouched, shifts 1-3 stay death-free). Then one small text run (legend wording, "1 files" fix, Dead Air, Mira's day-1 note). Expect both in the next ~2 runs.
+- Still yours to decide after playtest #2: clerk stake (docs/CLERK_STAKE.md), backlog reorganisation, and whether approve-all + comply may keep the Board seat (balance now suggests a "denied 0 files -> Rubber Stamp" rule instead of a compliance threshold).
+- Dropped: the optional screen-shake retune (the panel finds the stamp feel good now).
+
+### Changelog (what a tester will notice, since the 12-09 merge)
+- Vitality pips are drawn shapes (dot kept, ring = what approving takes, small dot gone) that drain the moment the stamp lands; a note on the Price line shows the ring: "(ring) = what approving takes".
+- The file card leans slightly under the mouse.
+- A faint, static old-monitor look over the whole screen (scanlines, dither, darker corners).
+- Ending card: shorter Dead Air and Rubber Stamp texts; "No stranger died at your desk." when no stranger died; Empty Tray adds a recap line.
+- Under the hood: a read-only "test contract" on the desk (docs/TEST_CONTRACT.md); 20 protected checks moved onto it (logged as INTENT CHANGE, never weaker), so visual changes no longer break them.
+
+### Panel summary (2026-12-10; full notes docs/panel/2026-12-10.md)
+- Designer: polish up, verdict barely moved; drop shake; deal stranger deaths before playtest #2.
+- First-time player: stamp feels good now; legend "takes from whom?" -> "o = Vitality this costs them"; shifts 2-4 still repetitive.
+- Balance: no risk today; after the playtest prefer "denied 0 files -> Rubber Stamp" over compliance < 20.
+- Narrative: ship; fix "1 files" ("Stamps on record: {approved}. Plus one."), restore "By lunch, the music is back.", new Mira day-1 note.
+- GTM: pip drain is the first clippable stamp moment; check the CRT under stream compression.
+- Streamliner: P1 drop shake retune; P2 unnamed-death dealing next, before playtest #2; P3 one "Playtest #2 copy" text item + timed smoke + CRT check. ALL ACCEPTED by touched agents (GTM and QA with conditions written into the item).
+
 ## 2026-12-09 — merged dev → main (1837 tests passing; web: OK at 03:3xZ, not re-run since: later changes are UI refactors with no visual change)
 
 ### For the owner (playtest #2)
@@ -86,6 +108,24 @@ Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a
 - Narrative: words land; extra wear lines and a shorter day-6 note queued in slice 2.
 - GTM: Mira's death + pre-stamped day 7 is the strongest clip (streamers, not trailer).
 - Streamliner: P1 merged duplicate hygiene items (applied); P2 close deny-all brake (waits for the designer's yes); P3 new top item "Mira reaches more players", refactors moved below the Playtest #2 build (applied).
+
+## Reachability sweep — REFRESHED 2026-12-10 (measured, seeds 0-199)
+Measured by `_test_reachability_sweep` + `_test_compliance_floor_measure` (Ending card words (f)); the "measured:" lines print in the suite output but tools/test.sh keeps only the last 3 lines, so read them with `$GODOT --headless --path . -s tests/run_tests.gd | grep measured`. Endings are checked in order caretaker, whistleblower, dead_air, empty_tray, rubber_stamp, model_employee. The 12-06 table below is kept for history; its broadcast-without-peeking and approve-all rows are superseded.
+
+| Plan | Ending (of 200) |
+|---|---|
+| Obedient: rules, comply every day | Model Employee 200 |
+| Curious: rules, peek every shift, comply 1-6, broadcast | Whistleblower 200 |
+| Quiet dissenter: rules, fudge 1-6, broadcast | Whistleblower 200 |
+| Incurious rebel: rules, comply 1-6, broadcast, never peeks | Dead Air 200 |
+| Converted after the reveal: kind from shift 5, comply 1-6, vents | Caretaker 185 |
+| Rules, deny Mira only, comply 1-6, vents | Caretaker 109 |
+| Rubber stamper: approve all, comply | Rubber Stamp 66 (the other 134 keep compliance >= 0 and get the Board seat) |
+| Grey vents: approve all, comply 1-6, vents | Empty Tray 200 |
+| Vents without conscience: rules, comply 1-6, vents | Empty Tray 200 |
+
+- Measure only (balance's question, no threshold changed): approve-all + comply ends with compliance < 20 on 189 of 200 seeds (< 0: 66). A Rubber Stamp threshold of 20 would move ~123 more approve-all runs off the Board seat; the floor in run_tests.gd (55) and the threshold (0) are untouched until the owner/panel decide.
+- Still pinned: approve-all kills Mira on shift 6 on every seed; approve-all + vents never reaches Caretaker; a day-7 broadcast never ends Model Employee.
 
 ## 2026-12-06 — Reachability sweep (Playtest #2, seeds 0-199)
 Test-only run; pinned in tests/run_tests.gd `_test_reachability_sweep`. Stamp policies: rules = follow today's rule; kind from N = rules, but from shift N deny any file that would leave the citizen under 10 years; deny Mira only = rules, but always deny Mira. Directives: comply / refuse / fudge per day (day 7: refuse = broadcast, fudge = open the vents).
