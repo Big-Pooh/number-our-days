@@ -705,7 +705,7 @@ func ending() -> Dictionary:
 
 ## The "your choices" recap under the ending (data/endings.json recap): one line for files approved and
 ## denied, one for directives defied (any option that costs compliance: every "refuse", and opening the
-## vents). Empty when the recap block is missing. A named citizen's fate (named_fate_line) is NOT here:
+## vents), then recap.ending_lines[<this run's ending id>] if any. Empty when the recap block is missing. A named citizen's fate (named_fate_line) is NOT here:
 ## the roll call carries it under her own line (roll_call()["fates"]), so the ending says it once
 ## (Playtest #2 roll call 2c-ii; first-time player 12-07: "recap repeats Mira's line").
 func recap() -> Array[String]:
@@ -726,6 +726,11 @@ func recap() -> Array[String]:
 		if bool(dl.get("defied", false)):
 			refused += 1
 	out.append(String(rc.get("directives", "")).replace("{refused}", str(refused)).replace("{total}", str(directive_log.size())))
+	# recap.ending_lines: one extra line for the ending this run reaches (e.g. Empty Tray), after the directives.
+	var by_end: Dictionary = rc.get("ending_lines", {})
+	var extra := String(by_end.get(String(ending().get("id", "")), ""))
+	if extra != "":
+		out.append(extra.replace("{approved}", str(approved)).replace("{denied}", str(denied)))
 	return out
 
 
@@ -778,7 +783,8 @@ func named_fate_line(citizen_id: String) -> String:
 ## "named", "named_dead", "fates"}. lines: one per approved unnamed file, in the order stamped (a name that
 ## appears on more than one line reads roll_call.same_name, "{name} of District {district}", on each of
 ## them; a name used once stays bare); named: one per named citizen (data order; Mira is the only one),
-## shown last, with every year she spent at the desk, approved or not; fates: her named_fate_line for
+## shown last, with every year she spent at the desk, approved or not; title: roll_call.title_none instead
+## when no line is dead; fates: her named_fate_line for
 ## each (parallel to named; "" when none), shown under her line instead of in the recap.
 ## {} when the roll_call block is missing. Pure; reads only history and named_years.
 func roll_call() -> Dictionary:
@@ -815,7 +821,11 @@ func roll_call() -> Dictionary:
 		named.append(_roll_line(rc, String(n["name"]), _named_start_years(id) - left, left))
 		named_dead.append(_roll_dead(left))
 		fates.append(named_fate_line(id))
-	return {"title": String(rc.get("title", "")), "lines": lines, "dead": dead, "payoffs": payoff_lines(), "named": named, "named_dead": named_dead, "fates": fates}
+	# title_none when no approved unnamed citizen died (named citizens excluded: it never says everyone lived).
+	var title := String(rc.get("title", ""))
+	if not dead.has(true) and String(rc.get("title_none", "")) != "":
+		title = String(rc["title_none"])
+	return {"title": title, "lines": lines, "dead": dead, "payoffs": payoff_lines(), "named": named, "named_dead": named_dead, "fates": fates}
 
 
 ## A roll-call line is "dead" when its years print as 0.0 (one rule for the text and the reveal).

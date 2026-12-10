@@ -87,6 +87,24 @@ Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a
 - GTM: Mira's death + pre-stamped day 7 is the strongest clip (streamers, not trailer).
 - Streamliner: P1 merged duplicate hygiene items (applied); P2 close deny-all brake (waits for the designer's yes); P3 new top item "Mira reaches more players", refactors moved below the Playtest #2 build (applied).
 
+## Reachability sweep — REFRESHED 2026-12-10 (measured, seeds 0-199)
+Measured by `_test_reachability_sweep` + `_test_compliance_floor_measure` (Ending card words (f)); the "measured:" lines print in the suite output but tools/test.sh keeps only the last 3 lines, so read them with `$GODOT --headless --path . -s tests/run_tests.gd | grep measured`. Endings are checked in order caretaker, whistleblower, dead_air, empty_tray, rubber_stamp, model_employee. The 12-06 table below is kept for history; its broadcast-without-peeking and approve-all rows are superseded.
+
+| Plan | Ending (of 200) |
+|---|---|
+| Obedient: rules, comply every day | Model Employee 200 |
+| Curious: rules, peek every shift, comply 1-6, broadcast | Whistleblower 200 |
+| Quiet dissenter: rules, fudge 1-6, broadcast | Whistleblower 200 |
+| Incurious rebel: rules, comply 1-6, broadcast, never peeks | Dead Air 200 |
+| Converted after the reveal: kind from shift 5, comply 1-6, vents | Caretaker 185 |
+| Rules, deny Mira only, comply 1-6, vents | Caretaker 109 |
+| Rubber stamper: approve all, comply | Rubber Stamp 66 (the other 134 keep compliance >= 0 and get the Board seat) |
+| Grey vents: approve all, comply 1-6, vents | Empty Tray 200 |
+| Vents without conscience: rules, comply 1-6, vents | Empty Tray 200 |
+
+- Measure only (balance's question, no threshold changed): approve-all + comply ends with compliance < 20 on 189 of 200 seeds (< 0: 66). A Rubber Stamp threshold of 20 would move ~123 more approve-all runs off the Board seat; the floor in run_tests.gd (55) and the threshold (0) are untouched until the owner/panel decide.
+- Still pinned: approve-all kills Mira on shift 6 on every seed; approve-all + vents never reaches Caretaker; a day-7 broadcast never ends Model Employee.
+
 ## 2026-12-06 — Reachability sweep (Playtest #2, seeds 0-199)
 Test-only run; pinned in tests/run_tests.gd `_test_reachability_sweep`. Stamp policies: rules = follow today's rule; kind from N = rules, but from shift N deny any file that would leave the citizen under 10 years; deny Mira only = rules, but always deny Mira. Directives: comply / refuse / fudge per day (day 7: refuse = broadcast, fudge = open the vents).
 
