@@ -367,7 +367,6 @@ func _update_concluded_slot() -> void:
 	_concluded_slot.visible = line != ""
 
 
-## The start screen sits over everything; shift 1's intro card is already waiting underneath it.
 ## The CRT/dither screen over everything (art pass slice 3); its own CanvasLayer, so draw order never matters.
 func _build_crt() -> void:
 	if GameSkin.CRT_ON:
@@ -375,6 +374,7 @@ func _build_crt() -> void:
 		add_child(crt)
 
 
+## The start screen sits over everything; shift 1's intro card is already waiting underneath it.
 func _build_title_screen() -> void:
 	_title_screen = TitleScreen.new()
 	_title_screen.setup(sim.content["shifts"].get("title_screen", {}), not OS.has_feature("web"))

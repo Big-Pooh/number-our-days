@@ -6169,9 +6169,15 @@ func _test_desk_crt() -> void:
 	root.add_child(desk)
 	await process_frame
 	var crt: CrtOverlay = desk.crt
-	check(GameSkin.CRT_ON and crt != null and crt.get_parent() == desk, "crt: the desk builds the CRT overlay as its own child")
+	if not GameSkin.CRT_ON:  # the off switch: no overlay at all
+		check(crt == null, "crt: GameSkin.CRT_ON false builds no overlay")
+		desk.queue_free()
+		await process_frame
+		return
+	check(crt != null and crt.get_parent() == desk, "crt: the desk builds the CRT overlay as its own child")
 	if crt == null:
 		desk.queue_free()
+		await process_frame
 		return
 	var top := true
 	for n: Node in desk.find_children("*", "CanvasLayer", true, false):
@@ -6188,6 +6194,7 @@ func _test_desk_crt() -> void:
 	check(mat != null and mat.shader != null and mat.shader.resource_path == "res://scripts/ui/crt.gdshader", "crt: the rect draws crt.gdshader")
 	if mat == null or mat.shader == null:
 		desk.queue_free()
+		await process_frame
 		return
 	var code := mat.shader.code
 	check(code.contains("shader_type canvas_item;") and code.contains("hint_screen_texture") and code.contains("mix(c,"),
@@ -6209,4 +6216,4 @@ func _test_desk_crt() -> void:
 	check(not (desk._overlay as Node).is_ancestor_of(crt) and not (desk._title_screen == null or (desk._title_screen as Node).is_ancestor_of(crt)),
 		"crt: not inside the overlay card or the title screen")
 	desk.queue_free()
-
+	await process_frame
