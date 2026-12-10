@@ -157,6 +157,7 @@ var _overlay_buttons: BoxContainer
 var _recal_box: VBoxContainer
 var _recal_tween: Tween
 var _title_screen: TitleScreen
+var crt: CrtOverlay  ## the full-screen CRT/dither pass (null when GameSkin.CRT_ON is false)
 var _heartbeat: Heartbeat
 var _stamp_sound: StampSound
 var _chime_hz := 0.0  ## data/shifts.json stamp_sound.chime_hz, read once with the volume
@@ -169,6 +170,7 @@ func _ready() -> void:
 	_build_ui()
 	sim = Game.new_run()
 	_show_intro()
+	_build_crt()  # before the title screen: the title stays the desk's last child; the CanvasLayer draws on top anyway
 	_build_title_screen()
 
 
@@ -366,6 +368,13 @@ func _update_concluded_slot() -> void:
 
 
 ## The start screen sits over everything; shift 1's intro card is already waiting underneath it.
+## The CRT/dither screen over everything (art pass slice 3); its own CanvasLayer, so draw order never matters.
+func _build_crt() -> void:
+	if GameSkin.CRT_ON:
+		crt = CrtOverlay.new()
+		add_child(crt)
+
+
 func _build_title_screen() -> void:
 	_title_screen = TitleScreen.new()
 	_title_screen.setup(sim.content["shifts"].get("title_screen", {}), not OS.has_feature("web"))

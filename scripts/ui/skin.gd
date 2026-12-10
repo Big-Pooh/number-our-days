@@ -94,6 +94,17 @@ const REVEAL_MAX := 30.0
 const REVEAL_BPM := 72.0  ## the soft beat under each dead name (one lub-dub, ~0.8 s)
 const SKIP_ARM := 0.4  ## a press this soon after the ending card opens is ignored (a double Enter/click on Clock out)
 
+## Full-screen CRT/dither pass (2D art pass slice 3, scripts/ui/crt_overlay.gd + crt.gdshader). Static: no
+## motion, no noise. Kept faint so the 14 px roll call and the legend stay readable at 1280x720.
+const CRT_ON := true
+const CRT_LAYER := 100  ## above every CanvasItem the desk and title screen draw
+const CRT_STRENGTH := 1.0  ## 0 = screen unchanged
+const CRT_LEVELS := 24.0  ## colour steps per channel before the ordered dither
+const CRT_SCAN_DARK := 0.06  ## every other row this much darker
+const CRT_SCAN_PX := 2.0
+const CRT_VIGNETTE := 0.18
+const CRT_DITHER_PX := 1.0
+
 ## Stamp button: border width and corner radius for every state.
 const STAMP_BORDER := 4
 const STAMP_CORNER := 6
