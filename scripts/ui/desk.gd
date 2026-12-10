@@ -412,7 +412,7 @@ func _build_file_slot() -> void:
 	_file_card = _panel(_card_row(_file_text, _file_portrait))
 	_file_card.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_file_card.mouse_entered.connect(_tilt_card.bind(true))
-	_file_card.mouse_exited.connect(_tilt_card.bind(false))
+	_file_card.mouse_exited.connect(_untilt_if_left)
 	_shake.add_child(_file_card)
 	_ghost_text = _rich(20)
 	_ghost_text.scroll_active = false
@@ -467,6 +467,7 @@ func _portrait(sz: Vector2) -> CitizenPortrait:
 ## Instant in the sim. old_wear < 0 means the file had no portrait. dead: the approval spent the last of
 ## the citizen's years, so the file is inked with stamp_mark("dead") in grey and the face greys out.
 func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := false) -> void:
+	_stop_tilt()  # the ghost is drawn upright, so the card under it stands up too (also for "concluded")
 	if _ghost_tween:
 		_ghost_tween.kill()
 	var col := C_DEAD if dead else (C_GOOD if verdict == "approve" else C_DENY)
@@ -510,7 +511,6 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 ## and ends at rest. A new stamp restarts it from rest; Start over (_show_intro) stops it.
 func _shake_desk(delay: float, strength: float) -> void:
 	_stop_shake()
-	_stop_tilt()
 	_shake_tween = create_tween()
 	_shake_tween.tween_interval(delay)
 	for o: Vector2 in SHAKE_OFFSETS:
@@ -524,6 +524,13 @@ func _tilt_card(on: bool) -> void:
 	_file_card.pivot_offset = _file_card.size / 2.0
 	_tilt_tween = create_tween()
 	_tilt_tween.tween_property(_file_card, "rotation_degrees", TILT_DEG if on else 0.0, TILT_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+## The tilt turns the card's hit area too, so a mouse near the edge can "leave" the turned card while it is
+## still inside the upright one: only a mouse outside the upright rect stands it up (no edge flicker).
+func _untilt_if_left() -> void:
+	if not _file_card.get_global_rect().has_point(_file_card.get_global_mouse_position()):
+		_tilt_card(false)
 
 
 ## Stands the file card up at once (a stamp, Start over).

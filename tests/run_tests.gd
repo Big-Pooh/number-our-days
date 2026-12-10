@@ -5930,7 +5930,7 @@ func _test_desk_hover_tilt() -> void:
 	check(is_equal_approx(desk._file_card.rotation_degrees, desk.TILT_DEG) and desk._file_card.pivot_offset.is_equal_approx(desk._file_card.size / 2.0), "hover tilt: the card leans TILT_DEG about its centre")
 	check(desk._stamps_row.get_global_rect() == row_rect and desk._approve.get_global_rect() == a_rect and desk._deny.get_global_rect() == d_rect and not desk._approve.disabled and not desk._deny.disabled, "hover tilt: the stamp buttons' click areas never move and stay enabled")
 	check(not desk._file_card.is_ancestor_of(desk._stamps_row) and desk._file_card.get_parent() == desk._shake, "hover tilt: only the file card turns (the stamps are outside it)")
-	desk._file_card.mouse_exited.emit()
+	desk._file_card.mouse_exited.emit()  # headless mouse at (0, 0): outside the upright card
 	desk._tilt_tween.custom_step(desk.TILT_TIME + 0.01)
 	check(is_equal_approx(desk._file_card.rotation_degrees, 0.0), "hover tilt: leaving the card stands it back up")
 	# A stamp stands the leaning card up at once (the next file arrives upright).
@@ -5940,6 +5940,17 @@ func _test_desk_hover_tilt() -> void:
 	desk._stamp("approve")
 	check(desk._file_card.rotation_degrees == 0.0 and (desk._tilt_tween == null or not desk._tilt_tween.is_valid()), "hover tilt: a stamp stands the card up and stops the tilt")
 	await _settle()
+	# Headless the mouse rests at (0, 0), off the card: the slide-in's re-tilt must not lean the new file.
+	check(not desk._file_card.get_global_rect().has_point(desk._file_card.get_global_mouse_position()) and desk._file_card.rotation_degrees == 0.0, "hover tilt: the next file arrives upright when the mouse is not on it")
+	# A pre-stamped (concluded) file leaving also stands the card up (its ghost is upright).
+	desk._file_card.mouse_entered.emit()
+	desk._tilt_tween.custom_step(desk.TILT_TIME + 0.01)
+	check(desk._file_card.rotation_degrees > 0.0, "hover tilt: leaning before a concluded file leaves (not vacuous)")
+	desk._play_stamp("concluded", String(desk._file_text.text))
+	check(desk._file_card.rotation_degrees == 0.0, "hover tilt: a concluded file leaving stands the card up")
+	await _settle()
+	# The tilt's corner travel stays small (the slot clips): half the card width * sin(TILT_DEG) <= 6 px.
+	check(desk._file_card.size.x / 2.0 * sin(deg_to_rad(desk.TILT_DEG)) <= 6.0, "hover tilt: the leaning corners move at most 6 px at 1280x720")
 	# Start over mid-tilt: stopped, upright.
 	desk._file_card.mouse_entered.emit()
 	desk._tilt_tween.custom_step(desk.TILT_TIME * 0.5)
