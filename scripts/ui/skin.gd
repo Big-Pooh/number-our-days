@@ -59,6 +59,7 @@ const RECAP_FONT := 16
 const STAMP_FONT := 26
 const CONSEQUENCE_FONT := 18  ## the consequence line; the largest size the 1280x720 one-line fit allows
 const ROLL_FONT := 14
+const PIP_PX := 12  ## a Vitality pip shape's size on the file (art pass slice 2b; the 20 px text's "•" is ~7 px)
 
 ## Feel timings (seconds) and motion. The sim is updated instantly; these only animate what you see.
 ## desk.gd keeps these names as aliases (slice 2b); the art pass tunes them here.
