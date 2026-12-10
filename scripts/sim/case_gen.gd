@@ -13,7 +13,9 @@ const NAMED_LAST_SLOT := 1  ## 0-based: the named citizen's file is file 1 or fi
 ## The named citizen is moved to file 1 or 2 BEFORE the re-deal, so the re-dealt DENY is still the
 ## earliest unnamed file (file 1 or 2, under shift 1's tips). `deny_under_tips` (data) then also puts
 ## a DENY among files 1-2 on every seed: see _deny_under_tips (a swap, no rng draws).
-static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNumberGenerator, named_years: Dictionary, rules: Array = [], min_deny: int = 0, deny_under_tips: bool = false) -> Array:
+## `doomed` (data: shifts[].doomed) is how many unnamed files are dealt with years in (cost-1, cost]
+## (approving one kills a stranger): see _deal_doomed. Every other unnamed file is kept alive by it.
+static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNumberGenerator, named_years: Dictionary, rules: Array = [], min_deny: int = 0, deny_under_tips: bool = false, doomed: int = 0) -> Array:
 	var cit: Dictionary = content["citizens"]
 	var out := []
 	var named_slot := rng.randi_range(0, max(0, count - 1))
@@ -40,7 +42,59 @@ static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNum
 	_ensure_denials(content, day, out, rng, rules, min_deny)
 	if deny_under_tips and not rules.is_empty():
 		_deny_under_tips(out, rules, day)
+	_deal_doomed(out, rules, doomed)
 	return out
+
+
+## Unnamed deaths are dealt, never left to chance (balance 12-08, streamliner 12-10 P2): first every
+## unnamed file whose approval would kill (years <= its request's cost) is lifted to cost + 0.5 (alive,
+## still under the protect threshold, so its conscience effect is unchanged), so shifts without `doomed`
+## (1-3, the demo) are death-free; then `doomed` unnamed files get years cost or cost - 0.5 (snapped like
+## every file, always > 0), i.e. in (cost-1, cost]. Which file, by priority: one the rules APPROVE whose
+## approval already leaves it under ShiftSim's protect threshold (the rule-following clerk meets the
+## death, and every score works out exactly as before), else one the rules DENY (scores for a
+## rule-following clerk unchanged), else any unnamed file. The pick and the half-year come from the
+## seeded deal itself (the unnamed files' wellness), with NO extra rng draws, so every later shift deals exactly
+## as before. Runs last, after the re-deals; years drive no rule, so no verdict changes.
+static func _deal_doomed(cases: Array, rules: Array, doomed: int) -> void:
+	for c: Dictionary in cases:
+		if not bool(c["named"]) and doomed_years(c):
+			c["years_left"] = cost_of(c) + 0.5
+	var mix := 0
+	for c: Dictionary in cases:
+		if not bool(c["named"]):  # unnamed only: her authored wellness must not move the pick
+			mix += int(c.get("wellness", 0))
+	for k in doomed:
+		var pools: Array = [[], [], []]  # approve + already under the threshold, deny, any
+		for i in cases.size():
+			var c: Dictionary = cases[i]
+			if bool(c["named"]) or doomed_years(c):
+				continue
+			pools[2].append(i)
+			if Rules.correct_verdict(c, rules) == "deny":
+				pools[1].append(i)
+			elif float(c["years_left"]) - cost_of(c) < PROTECT_YEARS:
+				pools[0].append(i)
+		for pool: Array in pools:
+			if pool.is_empty():
+				continue
+			var c: Dictionary = cases[pool[(mix + k) % pool.size()]]
+			var cost := cost_of(c)
+			c["years_left"] = cost if cost <= 0.5 or (mix / pool.size()) % 2 == 0 else cost - 0.5
+			break
+
+
+const PROTECT_YEARS := 10.0  ## = ShiftSim.PROTECT_THRESHOLD_YEARS (pinned by _test_unnamed_death_dealing)
+
+
+static func cost_of(c: Dictionary) -> float:
+	return float(c.get("request", {}).get("years_cost", 0.0))
+
+
+## True when the file's years are in (0, cost]: approving it spends all of them (as ShiftSim.approval_kills).
+static func doomed_years(c: Dictionary) -> bool:
+	var y := float(c.get("years_left", 0.0))
+	return y > 0.0 and y <= cost_of(c)
 
 
 ## Shift 1's tips sit on files 1-2 and Mira (always APPROVE) takes one of those slots, so the tutorial
