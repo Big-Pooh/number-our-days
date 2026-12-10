@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Under the hood: tests now read the years and pips through a small read-only "test contract" on the desk (docs/TEST_CONTRACT.md), so the pips can be redrawn as shapes without rewriting checks (nothing looks different).
 - The file card leans a little when your mouse rests on it, and a small note after the price says what a hollow pip means: "o = what approving takes".
 - Ending card: shorter Dead Air and Rubber Stamp texts; when no stranger died at your desk the list says so ("No stranger died at your desk.") instead of an empty title; Empty Tray adds "The tray was empty. You had approved N files." to your record.
 - Under the hood: the game's look is now applied as one theme over the whole desk, so the art pass can restyle panels in one place (nothing looks different).

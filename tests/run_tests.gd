@@ -94,6 +94,7 @@ func _run() -> void:
 	await _test_skin_slice2a()
 	await _test_skin_slice2b()
 	await _test_skin_slice2b_ii()
+	await _test_desk_contract()
 	_test_shift_summary()
 	_test_words_pass()
 	await _test_desk_shift_summary()
@@ -3965,7 +3966,6 @@ func _test_desk_vitality_pips() -> void:
 	var desk: Control = load("res://scenes/main.tscn").instantiate()
 	frame.add_child(desk)
 	await process_frame
-	var red_tag := "[color=#%s]" % desk.C_CITATION.to_html(false)
 	var red_ok := true
 	var reds := 0
 	var plains := 0
@@ -3978,22 +3978,24 @@ func _test_desk_vitality_pips() -> void:
 			desk._begin_cases()
 			while desk.case_index < desk.sim.cases.size():
 				var c: Dictionary = desk.sim.cases[desk.case_index]
-				var line: String = desk._bb_escape(desk.sim.years_line(c))
-				var txt := String(desk._file_text.text)
+				# INTENT CHANGE (Test contract slice 1, 2026-12-10): read through desk.shown_years() (the
+				# displayed text, parsed) instead of the glyph BBCode, so pips may become shapes; now exact
+				# equality instead of contains (stricter). Intent kept: red files show red pips, others not.
+				var line: String = desk.sim.years_line(c)
+				var shown: Dictionary = desk.shown_years()
 				var red: bool = desk.sim.pips_red(c)
 				if red:
 					reds += 1
-					red_ok = red_ok and txt.contains(red_tag + line + "[/color]")
 				else:
 					plains += 1
-					red_ok = red_ok and txt.contains(line) and not txt.contains(red_tag + line)
+				red_ok = red_ok and shown["line"] == line and bool(shown["red"]) == red
 				if not red_ok and detail == "":
 					detail = "seed %d day %d file %d" % [20 + sd, desk.sim.day, desk.case_index + 1]
 				var want: String = desk.sim.years_line(c, desk.sim.years_after(c, "approve"))
 				desk._stamp("approve")
 				await create_timer(desk.TICK_TIME + 0.05).timeout
-				var ghost := String(desk._ghost_text.text)
-				ghost_ok = ghost_ok and ghost.contains(want) and (not red or ghost.contains(red_tag + want))
+				var ghost: Dictionary = desk.ghost_years()  # INTENT CHANGE (slice 1): exact, red kept, via the contract
+				ghost_ok = ghost_ok and ghost["line"] == want and bool(ghost["red"]) == red
 			var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 			desk._directive_chosen(d["options"][0]["id"])
 	check(red_ok and reds > 0 and plains > 0, "pips UI: red files show their pips in citation red, others do not (%d red, %d plain) %s" % [reds, plains, detail])
@@ -4028,7 +4030,9 @@ func _test_desk_visible_years() -> void:
 			var c: Dictionary = desk.sim.cases[desk.case_index]
 			var line: String = desk.sim.years_line(c)
 			var txt := String(desk._file_text.text)
-			if not txt.contains(line):
+			# INTENT CHANGE (Test contract slice 1, 2026-12-10): the years line is read through
+			# desk.shown_years() (exact equality, stricter than contains), not the glyph text.
+			if desk.shown_years()["line"] != line:
 				shown = false
 				detail = "day %d file %d lacks '%s'" % [desk.sim.day, desk.case_index + 1, line]
 			var note: String = desk.sim.request_note(c)
@@ -4039,13 +4043,13 @@ func _test_desk_visible_years() -> void:
 			var want: String = desk.sim.years_line(c, desk.sim.years_after(c, verdict))
 			desk._stamp(verdict)
 			await create_timer(desk.TICK_TIME + 0.05).timeout
-			var ghost := String(desk._ghost_text.text)
+			var ghost: String = desk.ghost_years()["line"]  # INTENT CHANGE (slice 1): exact, via the contract
 			if verdict == "approve":
 				approvals += 1
-				ticked = ticked and ghost.contains(want)
+				ticked = ticked and ghost == want
 			else:
 				denials += 1
-				kept = kept and ghost.contains(line)
+				kept = kept and ghost == line
 		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 		desk._directive_chosen(d["options"][0]["id"])
 	check(shown, "years UI: every file on every shift shows its years line (%s)" % detail)
@@ -4059,7 +4063,8 @@ func _test_desk_visible_years() -> void:
 	desk._stamp("approve")
 	await create_timer(desk.TICK_TIME + 0.05).timeout
 	var g2 := String(desk._ghost_text.text)
-	check(g2.contains(desk.sim.years_line(c2, desk.sim.years_after(c2, "approve"))) and g2.contains(String(c2["name"])) and not g2.contains(String(c1["name"]) + "[/b]"), "years UI: two fast approvals end on the second file's counted-down years")
+	# INTENT CHANGE (Test contract slice 1): the counted-down years via desk.ghost_years() (exact).
+	check(desk.ghost_years()["line"] == desk.sim.years_line(c2, desk.sim.years_after(c2, "approve")) and g2.contains(String(c2["name"])) and not g2.contains(String(c1["name"]) + "[/b]"), "years UI: two fast approvals end on the second file's counted-down years")
 	check(notes, "years UI: Mira's file shows her note for the day")
 	check(ticked and approvals > 10, "years UI: an approved file's years tick down to what is left after the request (%d approvals)" % approvals)
 	check(kept and denials > 10, "years UI: a denied file keeps its years (%d denials)" % denials)
@@ -5995,7 +6000,8 @@ func _test_desk_pip_legend() -> void:
 			if want:
 				var at := txt.find("Price: ")
 				var nl := txt.find("\n", at)
-				ok_here = ok_here and at > txt.find(desk._bb_escape(line)) and txt.find(legend) > at and (nl < 0 or txt.find(legend) < nl)
+				# Test contract slice 1: the years row is found by its separator, not its glyphs (intent kept).
+				ok_here = ok_here and desk.shown_years()["line"] == line and at > txt.find("\nWellness ") and txt.find(legend) > at and (nl < 0 or txt.find(legend) < nl)
 			if not ok_here and detail == "":
 				detail = "day %d file %d" % [desk.sim.day, desk.case_index + 1]
 			ok = ok and ok_here
@@ -6005,4 +6011,49 @@ func _test_desk_pip_legend() -> void:
 	check(ok and with_legend > 0 and without > 0, "pip legend: shown on the Price line of every file with a hollow pip, never once the years are a number (%d with, %d without) %s" % [with_legend, without, detail])
 	desk._stop_shake()
 	desk.queue_free()
+	await process_frame
+
+
+## Test contract, slice 1 (docs/TEST_CONTRACT.md): (1) every desk member the tests name (desk.<name>) exists,
+## so a rename fails here, once, by name; (2) desk.shown_years()/ghost_years() read the DISPLAYED text, not
+## the sim (planted text changes the answer), find red, undo escapes, and match the sim on a real file.
+func _test_desk_contract() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	var src := FileAccess.get_file_as_string("res://tests/run_tests.gd")
+	var re := RegEx.create_from_string("(?<![/\\w])desk\\.(?!gd\\b)([A-Za-z_][A-Za-z0-9_]*)")
+	var consts: Dictionary = desk.get_script().get_script_constant_map()
+	var names := {}
+	for m: RegExMatch in re.search_all(src):
+		names[m.get_string(1)] = true
+	var missing: Array[String] = []
+	for n: String in names:
+		if not (n in desk or desk.has_method(n) or consts.has(n) or desk.has_signal(n)):
+			missing.append(n)
+	check(names.size() > 50 and missing.is_empty(), "test contract: every desk member the tests use exists (%d names; missing %s)" % [names.size(), missing])
+	desk.sim = ShiftSim.new(content, 3)
+	desk._show_intro()
+	desk._begin_cases()
+	var c: Dictionary = desk.sim.cases[0]
+	var real: Dictionary = desk.shown_years()
+	check(real["line"] == desk.sim.years_line(c) and bool(real["red"]) == desk.sim.pips_red(c), "test contract: shown_years() matches the first file's years line and colour")
+	var keep := String(desk._file_text.text)
+	var red := "[color=#%s]" % desk.C_CITATION.to_html(false)
+	desk._file_text.text = "[b]FILE 1 / 5[/b]\n\nX\nAge 30   -   District 2\nWellness 50   -   %sVitality [lb]zq[/color]\nRequests: y" % red
+	var planted: Dictionary = desk.shown_years()
+	check(planted["line"] == "Vitality [zq" and bool(planted["red"]), "test contract: shown_years() reads the displayed text (red found, escapes undone): %s" % planted)
+	desk._file_text.text = "[b]FILE 1 / 5[/b]\n\nX\nAge 30   -   District 2\nWellness 50\nRequests: y"
+	check(desk.shown_years()["line"] == "" and not bool(desk.shown_years()["red"]), "test contract: no years segment -> empty line, not red")
+	desk._file_text.text = keep
+	desk._ghost_text.text = keep
+	check(desk.ghost_years()["line"] == real["line"], "test contract: ghost_years() reads the ghost file the same way")
+	desk._stop_shake()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
 	await process_frame
