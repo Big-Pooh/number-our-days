@@ -45,6 +45,12 @@ const SHAKE_DEAD := GameSkin.SHAKE_DEAD  ## a stamp that spends a citizen's last
 const GHOST_TIME := GameSkin.GHOST_TIME
 const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves
 const SLIDE_TIME := GameSkin.SLIDE_TIME
+## Hover tilt: the file card leans TILT_DEG about its centre while the mouse is over it, and stands up when
+## it leaves, a stamp lands or the run starts over. Fixed angle, no randomness. Only the card turns: the stamp
+## buttons sit outside the file area, so their click areas never move.
+const TILT_DEG := GameSkin.TILT_DEG
+const TILT_TIME := GameSkin.TILT_TIME
+const LEGEND_FONT := GameSkin.LEGEND_FONT
 const CONCLUDE_HOLD := GameSkin.CONCLUDE_HOLD  ## a pre-stamped file (her years already spent) rests on the desk this long, then moves on
 const TICK_TIME := SLAM_TIME + GHOST_HOLD + GHOST_TIME * 0.5  ## the years count down while the stamped file is still readable
 const YEARS_SEP := "   -   "  ## between Wellness and the years line on a file
@@ -117,6 +123,7 @@ var _slam_from := SLAM_SCALE  ## test hook: the scale the last stamp mark slamme
 var _squash_to := SQUASH  ## test hook: the squashed scale the last stamp mark landed at
 var _shake: Control  ## holds the file card and ghost; only this moves in the screen shake (test hook)
 var _shake_tween: Tween  ## test hook
+var _tilt_tween: Tween  ## test hook
 var _approve: Button
 var _deny: Button
 var _rules_text: RichTextLabel
@@ -404,6 +411,8 @@ func _build_file_slot() -> void:
 	_file_portrait = _portrait(PORTRAIT_SIZE)
 	_file_card = _panel(_card_row(_file_text, _file_portrait))
 	_file_card.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_file_card.mouse_entered.connect(_tilt_card.bind(true))
+	_file_card.mouse_exited.connect(_untilt_if_left)
 	_shake.add_child(_file_card)
 	_ghost_text = _rich(20)
 	_ghost_text.scroll_active = false
@@ -458,6 +467,7 @@ func _portrait(sz: Vector2) -> CitizenPortrait:
 ## Instant in the sim. old_wear < 0 means the file had no portrait. dead: the approval spent the last of
 ## the citizen's years, so the file is inked with stamp_mark("dead") in grey and the face greys out.
 func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := false) -> void:
+	_stop_tilt()  # the ghost is drawn upright, so the card under it stands up too (also for "concluded")
 	if _ghost_tween:
 		_ghost_tween.kill()
 	var col := C_DEAD if dead else (C_GOOD if verdict == "approve" else C_DENY)
@@ -507,6 +517,30 @@ func _shake_desk(delay: float, strength: float) -> void:
 		_shake_tween.tween_property(_shake, "position", o * strength, SHAKE_STEP)
 
 
+## Leans the file card TILT_DEG about its centre (on) or stands it back up (off), over TILT_TIME.
+func _tilt_card(on: bool) -> void:
+	if _tilt_tween:
+		_tilt_tween.kill()
+	_file_card.pivot_offset = _file_card.size / 2.0
+	_tilt_tween = create_tween()
+	_tilt_tween.tween_property(_file_card, "rotation_degrees", TILT_DEG if on else 0.0, TILT_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+## The tilt turns the card's hit area too, so a mouse near the edge can "leave" the turned card while it is
+## still inside the upright one: only a mouse outside the upright rect stands it up (no edge flicker).
+func _untilt_if_left() -> void:
+	if not _file_card.get_global_rect().has_point(_file_card.get_global_mouse_position()):
+		_tilt_card(false)
+
+
+## Stands the file card up at once (a stamp, Start over).
+func _stop_tilt() -> void:
+	if _tilt_tween:
+		_tilt_tween.kill()
+		_tilt_tween = null
+	_file_card.rotation_degrees = 0.0
+
+
 func _stop_shake() -> void:
 	if _shake_tween:
 		_shake_tween.kill()
@@ -545,16 +579,31 @@ func _years_bb(c: Dictionary) -> String:
 	return line
 
 
+## After the price, in small muted type (the years line has no room at 1280x720): what a hollow pip means (data/calibration.json pip_legend), on
+## every file that shows one. Empty once the years are a number or when the file shows no hollow pip.
+func _pip_legend(c: Dictionary) -> String:
+	if sim.years_as_number() or not sim.years_line(c).contains(ShiftSim.PIP_STAKE):
+		return ""
+	var legend := String(sim.content["calibration"].get("pip_legend", ""))
+	if legend == "":
+		return ""
+	return "   [font_size=%d][color=#%s]%s[/color][/font_size]" % [LEGEND_FONT, C_RECAP.to_html(false), _bb_escape(legend)]
+
+
 ## The next file slides in from the right (under the ghost, if one is leaving).
 func _slide_in_card(delay: float) -> void:
 	if _card_tween:
 		_card_tween.kill()
+	_stop_tilt()
 	_file_card.position = Vector2(maxf(_file_slot.size.x, 200.0) * 0.5, 0.0)
 	_file_card.modulate.a = 0.0
 	_card_tween = create_tween()
 	_card_tween.tween_interval(delay)
 	_card_tween.tween_property(_file_card, "position", Vector2.ZERO, SLIDE_TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	_card_tween.parallel().tween_property(_file_card, "modulate:a", 1.0, SLIDE_TIME * 0.8)
+	_card_tween.tween_callback(func() -> void:  # the new file leans at once if the mouse already rests on it
+		if _file_card.get_global_rect().has_point(_file_card.get_global_mouse_position()):
+			_tilt_card(true))
 
 
 ## A short squash on the pressed stamp button, so a key press feels like a mouse press.
@@ -827,6 +876,7 @@ func _show_intro() -> void:
 	_stamp_sound.stop()
 	_stop_conclude()
 	_stop_shake()
+	_stop_tilt()
 	var shift := sim.start_shift()
 	case_index = 0
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
@@ -884,7 +934,7 @@ func _show_case() -> void:
 	var note := sim.request_note(c)
 	# A file with the citizen's own words drops the spacer line above the request, so the note costs no height.
 	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _years_bb(c), "" if note != "" else "\n"]
-	txt += "Requests: [b]%s[/b]\nPrice: %s" % [_bb_escape(String(req["label"])), price]
+	txt += "Requests: [b]%s[/b]\nPrice: %s%s" % [_bb_escape(String(req["label"])), price, _pip_legend(c)]
 	if note != "":
 		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)
 	var hint := sim.hint_for(case_index)

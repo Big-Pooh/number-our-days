@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The file card leans a little when your mouse rests on it, and a small note after the price says what a hollow pip means: "o = what approving takes".
 - Ending card: shorter Dead Air and Rubber Stamp texts; when no stranger died at your desk the list says so ("No stranger died at your desk.") instead of an empty title; Empty Tray adds "The tray was empty. You had approved N files." to your record.
 - Under the hood: the game's look is now applied as one theme over the whole desk, so the art pass can restyle panels in one place (nothing looks different).
 - Under the hood: the desk's text sizes and every animation timing (stamp slam, squash, shake, card slides, the ending's pacing) now live in the same skin file, so the art pass tunes the feel in one place (nothing looks or moves differently).

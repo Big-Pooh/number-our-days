@@ -1,11 +1,12 @@
 {
-  "_doc": "Calibration levels strip friendly labels. Each level replaces the labels of all previous levels too. Keys are UI label ids. years_label: the word before the number of years on every file (a neutral word until level years, so no number is labelled lifespan early); kept outside labels so it is not crossed out on the intro card: the file itself shows the rename. glass_peek: what the Glass shows when the clerk peeks at this level.",
+  "_doc": "Calibration levels strip friendly labels. Each level replaces the labels of all previous levels too. Keys are UI label ids. years_label: the word before the number of years on every file (a neutral word until level years, so no number is labelled lifespan early); kept outside labels so it is not crossed out on the intro card: the file itself shows the rename. glass_peek: what the Glass shows when the clerk peeks at this level. pip_legend: the one-line legend after a file's Vitality pips (before level years) that says what a hollow pip means; must start with ShiftSim.PIP_STAKE.",
   "levels": [
     {"id": "none", "years_label": "Vitality", "labels": {"currency": "Comfort Credits", "retired": "Retired", "glass": "City View"}, "glass_peek": "Pastel towers. Fountains. Everyone is smiling."},
     {"id": "retired", "years_label": "Vitality", "labels": {"currency": "Comfort Credits", "retired": "Concluded", "glass": "City View"}, "glass_peek": "A queue outside the Retirement Garden. Everyone waves goodbye. Nobody waves back."},
     {"id": "years", "years_label": "Years left", "labels": {"currency": "Years", "retired": "Concluded", "glass": "The Glass"}, "glass_peek": "Above every head, a faint number counting down."},
     {"id": "truth", "years_label": "Years of Life left", "labels": {"currency": "Years of Life", "retired": "Dead", "glass": "The Glass"}, "glass_peek": "Beyond the dome: grey sky, grey rivers. Something small is still moving."}
   ],
+  "pip_legend": "o = what approving takes",
   "heartbeat": {
     "_doc": "Inspecting a file's price (hover or click) plays a synthesised heartbeat from calibration level from_level onward. BPM = bpm_base + bpm_per_year * the request's years_cost, capped at bpm_max: dearer requests race. beats = lub-dubs per play. flatline_hz / flatline_s / flatline_gain: the held tone played (from_level onward) when an approval spends the last of a citizen's years.",
     "from_level": "years",
