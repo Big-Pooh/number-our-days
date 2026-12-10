@@ -106,6 +106,7 @@ func _run() -> void:
 	await _test_desk_glass_yesterday()
 	_test_mira_early()
 	_test_deny_under_tips()
+	_test_unnamed_death_dealing()
 	await _test_citation_reserved_space()
 	await _test_worst_case_file_fit()
 	await _test_label_budget()
@@ -2022,19 +2023,27 @@ func _test_glass_vignettes() -> void:
 		seen_idle[idle] = true
 		var expect := idle
 		if not last_unnamed.is_empty():
-			expect = String(vg["approved"][last_unnamed["request"]["id"]]).replace("{name}", String(last_unnamed["name"])).replace("{glass}", sim.glass_noun())
+			# INTENT CHANGE (2026-12-10 unnamed-death dealing): yesterday's last unnamed approval may have killed;
+			# the first peek then shows today's died line (ShiftSim.glass_peek_line, unchanged). Same exact comparison.
+			var yline := String(vg.get("died", "")) if bool(last_unnamed.get("_killed", false)) and String(vg.get("died", "")) != "" else String(vg["approved"][last_unnamed["request"]["id"]])
+			expect = yline.replace("{name}", String(last_unnamed["name"])).replace("{glass}", sim.glass_noun())
 		check(sim.glass_peek_line() == expect, "day %d: first peek shows yesterday's latest unnamed approval at today's level" % sim.day)
 		crossed_level = crossed_level or (not last_unnamed.is_empty() and sim.calibration_id() != prev_level)
 		prev_level = sim.calibration_id()
 		last_unnamed = {}
 		var named_only := true
 		for c: Dictionary in sim.cases:
+			var killed := sim.approval_kills(c)
 			sim.decide(c, "approve")
 			ghost.decide(c, "deny")
 			if not c["named"]:
 				named_only = false
-				last_unnamed = c
-				expect = String(vg["approved"][c["request"]["id"]]).replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
+				last_unnamed = c.duplicate()
+				last_unnamed["_killed"] = killed
+				# INTENT CHANGE (2026-12-10 unnamed-death dealing): from shift 4 one unnamed approval kills, and the
+				# Glass then shows the level's died line (ShiftSim.glass_peek_line, unchanged). Same exact comparison.
+				var line := String(vg.get("died", "")) if killed and String(vg.get("died", "")) != "" else String(vg["approved"][c["request"]["id"]])
+				expect = line.replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
 			check(sim.glass_peek_line() == expect, "day %d: Glass shows the latest unnamed approval (or idle)" % sim.day)
 		check(named_only or sim.glass_peek_line() != idle, "day %d: approving changes what the Glass shows" % sim.day)
 		check(ghost.glass_peek_line() == idle, "day %d: denying everything keeps the idle line" % sim.day)
@@ -3422,6 +3431,127 @@ func _test_deny_under_tips() -> void:
 	for shd: Dictionary in content["shifts"]["shifts"]:
 		only_one += 1 if bool(shd.get("deny_under_tips", false)) else 0
 	check(bool(content["shifts"]["shifts"][0].get("deny_under_tips", false)) and only_one == 1, "data: only shift 1 sets deny_under_tips")
+
+
+## Unnamed-death dealing (backlog: streamliner 12-10 P2, QA + GTM conditions): shifts 1-3 deal no unnamed
+## file whose approval kills; from shift 4 exactly one, years in (cost-1, cost]; dealt only via the
+## seeded rng (same seed = same files, also after Start over); the stamp rule-check is untouched.
+func _test_unnamed_death_dealing() -> void:
+	const SEEDS := 200
+	var early_deaths := 0
+	var bad_count := 0
+	var bad_years := 0
+	var not_kills := 0
+	var rule_approve := 0
+	var doomed_total := 0
+	var same := true
+	for sd in SEEDS:
+		var sim := ShiftSim.new(content, sd)
+		var twin := ShiftSim.new(content, sd)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			twin.start_shift()
+			same = same and JSON.stringify(sim.cases) == JSON.stringify(twin.cases)
+			var doomed: Array = sim.cases.filter(func(c): return not bool(c["named"]) and sim.approval_kills(c))
+			if d + 1 <= 3:
+				early_deaths += doomed.size()
+			else:
+				if doomed.size() != 1:
+					bad_count += 1
+				for c: Dictionary in doomed:
+					doomed_total += 1
+					var y := float(c["years_left"])
+					var cost := float(c["request"]["years_cost"])
+					if not (y > cost - 1.0 and y <= cost and y > 0.0):
+						bad_years += 1
+					if not CaseGen.doomed_years(c):
+						not_kills += 1
+					if Rules.correct_verdict(c, sim.shift["rules"]) == "approve":
+						rule_approve += 1
+			for s: ShiftSim in [sim, twin]:
+				for c in s.cases:
+					if s.is_concluded(c):
+						s.conclude(c)
+						continue
+					s.decide(c, "approve" if d % 2 == 0 else Rules.correct_verdict(c, s.shift["rules"]))
+				s.choose_directive(Content.directive_by_id(content, String(s.shift["directive"]))["options"][0]["id"])
+				s.end_shift()
+	print("  unnamed deaths: %d doomed files over shifts 4-%d x %d seeds, %d of them rule-APPROVE" % [doomed_total, SLICE_DAYS, SEEDS, rule_approve])
+	check(early_deaths == 0, "unnamed deaths: shifts 1-3 deal no unnamed file whose approval kills, on all %d seeds (got %d)" % [SEEDS, early_deaths])
+	check(bad_count == 0 and doomed_total == SEEDS * (SLICE_DAYS - 3), "unnamed deaths: exactly one unnamed file per shift from shift 4 kills on approval (%d shifts wrong)" % bad_count)
+	check(bad_years == 0 and not_kills == 0, "unnamed deaths: the doomed file's years are always in (cost-1, cost] and > 0 (got %d outside)" % bad_years)
+	check(rule_approve * 5 >= doomed_total * 2, "unnamed deaths: at least 40%% of doomed files are ones the rules APPROVE (the rule-following clerk meets the death; got %d of %d)" % [rule_approve, doomed_total])
+	check(CaseGen.PROTECT_YEARS == ShiftSim.PROTECT_THRESHOLD_YEARS, "unnamed deaths: CaseGen.PROTECT_YEARS matches ShiftSim.PROTECT_THRESHOLD_YEARS")
+	check(same, "unnamed deaths: same seed deals the same files every shift (twin sims played the same way)")
+	# Start over: a fresh run on the same seed deals the same shift-4 files as the first run did.
+	var first := ShiftSim.new(content, 7)
+	var again := ShiftSim.new(content, 7)
+	for s: ShiftSim in [first, again]:
+		for d in 4:
+			s.start_shift()
+			if d < 3:
+				for c in s.cases:
+					s.decide(c, Rules.correct_verdict(c, s.shift["rules"]))
+				s.choose_directive(Content.directive_by_id(content, String(s.shift["directive"]))["options"][0]["id"])
+				s.end_shift()
+	check(JSON.stringify(first.cases) == JSON.stringify(again.cases), "unnamed deaths: same seed deals the same shift-4 files after Start over")
+	# Data contract: shifts 1-3 carry no "doomed", shifts 4-7 exactly 1.
+	var flags: Array = []
+	for d in SLICE_DAYS:
+		flags.append(int(Content.shift_for_day(content, d + 1).get("doomed", 0)))
+	check(flags == [0, 0, 0, 1, 1, 1, 1], "unnamed deaths: data/shifts.json doomed is 0 on shifts 1-3 and 1 on shifts 4-7 (got %s)" % [flags])
+	# Unit: without doomed, a lethal unnamed file is lifted to cost + 0.5; the named file is untouched.
+	var req := {"years_cost": 4.0, "credits": 10}
+	var a := [{"named": true, "years_left": 2.0, "request": req, "wellness": 80}, {"named": false, "years_left": 3.5, "request": req, "wellness": 80}]
+	CaseGen._deal_doomed(a, [], 0)
+	check(float(a[0]["years_left"]) == 2.0 and float(a[1]["years_left"]) == 4.5, "unnamed deaths: without doomed, a lethal unnamed file is lifted to cost + 0.5; the named file is untouched")
+	CaseGen._deal_doomed(a, [], 1)
+	check(float(a[1]["years_left"]) in [3.5, 4.0] and float(a[0]["years_left"]) == 2.0, "unnamed deaths: doomed=1 sets the unnamed file's years to cost or cost - 0.5 (got %s)" % a[1]["years_left"])
+	# No extra rng draws: later shifts deal exactly as with doomed removed from the data.
+	var no_doom := content.duplicate(true)
+	for sh: Dictionary in no_doom["shifts"]["shifts"]:
+		sh.erase("doomed")
+	var names_same := true
+	for sd in 50:
+		var x := ShiftSim.new(content, sd)
+		var y := ShiftSim.new(no_doom, sd)
+		for d in SLICE_DAYS:
+			x.start_shift()
+			y.start_shift()
+			names_same = names_same and JSON.stringify(x.cases.map(func(c): return [c["name"], c["request"]["id"], c["wellness"]])) == JSON.stringify(y.cases.map(func(c): return [c["name"], c["request"]["id"], c["wellness"]]))
+			for s: ShiftSim in [x, y]:
+				for c in s.cases:
+					s.decide(c, Rules.correct_verdict(c, s.shift["rules"]))
+				s.choose_directive(Content.directive_by_id(content, String(s.shift["directive"]))["options"][0]["id"])
+				s.end_shift()
+	check(names_same, "unnamed deaths: dealing draws no extra rng (same names, requests and wellness as without doomed, all shifts, 50 seeds)")
+	# QA 12-10: a rule-following clerk's ending is the same as without doomed on all 200 seeds; the scores
+	# too, except where a shift has only rule-APPROVE unnamed files with >= 10 years after approval (the
+	# "any" pool: then the death costs the clerk one conscience point). Measured 192 of 200 (2026-12-10).
+	var obedient_same := 0
+	var ending_same := 0
+	for sd in 200:
+		var r1 := _sweep_run_content(content, sd)
+		var r2 := _sweep_run_content(no_doom, sd)
+		obedient_same += 1 if r1 == r2 else 0
+		ending_same += 1 if r1["ending"] == r2["ending"] else 0
+	print("  unnamed deaths: obedient clerk scores unchanged on %d of 200 seeds" % obedient_same)
+	check(ending_same == 200, "unnamed deaths: the obedient clerk's ending is the same with and without doomed on all 200 seeds (got %d)" % ending_same)
+	check(obedient_same >= 188, "unnamed deaths: the obedient clerk's final scores are unchanged by doomed on >= 188 of 200 seeds (got %d)" % obedient_same)
+
+
+func _sweep_run_content(c_data: Dictionary, sd: int) -> Dictionary:
+	var sim := ShiftSim.new(c_data, sd)
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		for c in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)
+				continue
+			sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
+		sim.choose_directive("comply")
+		sim.end_shift()
+	return {"scores": sim.scores.duplicate(), "ending": String(sim.ending()["id"])}
 
 
 ## The citation slip has a fixed reserved space: the stamp buttons never move when it shows or hides,

@@ -50,7 +50,7 @@ func start_shift() -> Dictionary:
 	named_pips.merge(_named_pips_left, true)
 	_named_pips_left.clear()
 	shift = Content.shift_for_day(content, day)
-	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)), bool(shift.get("deny_under_tips", false)))
+	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)), bool(shift.get("deny_under_tips", false)), int(shift.get("doomed", 0)))
 	peeked_this_shift = false
 	directive_done = false
 	shift_start_compliance = int(scores["compliance"])
