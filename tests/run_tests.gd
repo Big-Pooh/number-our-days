@@ -96,6 +96,7 @@ func _run() -> void:
 	await _test_skin_slice2b()
 	await _test_skin_slice2b_ii()
 	await _test_desk_contract()
+	await _test_desk_crt()
 	_test_shift_summary()
 	_test_words_pass()
 	await _test_desk_shift_summary()
@@ -6157,4 +6158,62 @@ func _test_desk_contract() -> void:
 	desk._heartbeat.stop()
 	await process_frame
 	frame.queue_free()
+	await process_frame
+
+
+## 2D art pass slice 3: the full-screen CRT/dither pass. Headless runs do not render, so this pins the wiring and
+## the rules (on top, never takes the mouse, static, faint); the look itself is checked by the web smoke screenshots.
+func _test_desk_crt() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var crt: CrtOverlay = desk.crt
+	if not GameSkin.CRT_ON:  # the off switch: no overlay at all
+		check(crt == null, "crt: GameSkin.CRT_ON false builds no overlay")
+		desk.queue_free()
+		await process_frame
+		return
+	check(crt != null and crt.get_parent() == desk, "crt: the desk builds the CRT overlay as its own child")
+	if crt == null:
+		desk.queue_free()
+		await process_frame
+		return
+	var top := true
+	for n: Node in desk.find_children("*", "CanvasLayer", true, false):
+		if n != crt and (n as CanvasLayer).layer >= crt.layer:
+			top = false
+	check(crt.layer == GameSkin.CRT_LAYER and top and crt.visible, "crt: its CanvasLayer is above every other layer the desk draws, and visible")
+	var rects := crt.get_children()
+	var r: ColorRect = crt.rect
+	check(rects.size() == 1 and rects[0] == r and r.mouse_filter == Control.MOUSE_FILTER_IGNORE and r.focus_mode == Control.FOCUS_NONE,
+		"crt: one full-screen rect that never takes the mouse or focus (stamp buttons keep their click areas)")
+	check(r.anchor_left == 0.0 and r.anchor_top == 0.0 and r.anchor_right == 1.0 and r.anchor_bottom == 1.0
+		and r.size == desk.get_viewport_rect().size, "crt: the rect covers the whole screen (%s)" % r.size)
+	var mat := r.material as ShaderMaterial
+	check(mat != null and mat.shader != null and mat.shader.resource_path == "res://scripts/ui/crt.gdshader", "crt: the rect draws crt.gdshader")
+	if mat == null or mat.shader == null:
+		desk.queue_free()
+		await process_frame
+		return
+	var code := mat.shader.code
+	check(code.contains("shader_type canvas_item;") and code.contains("hint_screen_texture") and code.contains("mix(c,"),
+		"crt: a canvas_item shader over the screen texture that mixes back to the untouched screen by strength")
+	var moving := RegEx.create_from_string("\\b(TIME|rand\\w*|noise\\w*|hash\\w*)\\b")
+	var no_comments := RegEx.create_from_string("//[^\\n]*").sub(code, "", true)
+	check(moving.search(no_comments) == null, "crt: static and deterministic (no TIME, no noise or random in the shader)")
+	var want := {"strength": GameSkin.CRT_STRENGTH, "levels": GameSkin.CRT_LEVELS, "scan_dark": GameSkin.CRT_SCAN_DARK,
+		"scan_px": GameSkin.CRT_SCAN_PX, "vignette": GameSkin.CRT_VIGNETTE, "dither_px": GameSkin.CRT_DITHER_PX}
+	var bad := []
+	for k: String in want:
+		if not is_equal_approx(float(crt.param(k)), float(want[k])) or not code.contains("uniform float " + k):
+			bad.append(k)
+	check(bad.is_empty(), "crt: every shader uniform is declared and set from GameSkin.CRT_* (bad: %s)" % [bad])
+	# Faint enough to keep the 14 px roll call and the legend readable (art pass rule; retune here, never past these).
+	check(GameSkin.CRT_SCAN_DARK <= 0.1 and GameSkin.CRT_VIGNETTE <= 0.25 and GameSkin.CRT_LEVELS >= 16.0
+		and GameSkin.CRT_DITHER_PX <= 2.0 and GameSkin.CRT_STRENGTH <= 1.0, "crt: the look stays faint (scanlines, vignette, colour steps, cell size)")
+	# The title screen and the ending card sit under it too: the layer is a child of the desk root, not of a panel.
+	check(not (desk._overlay as Node).is_ancestor_of(crt) and not (desk._title_screen == null or (desk._title_screen as Node).is_ancestor_of(crt)),
+		"crt: not inside the overlay card or the title screen")
+	desk.queue_free()
 	await process_frame
