@@ -2215,7 +2215,7 @@ func _test_desk_consequence() -> void:
 			ok = _check_soft(desk.shown_consequence() == "" and desk._glass_text.text == want, "Mira approved: her line in the Glass, not repeated in the status bar") and ok
 			continue
 		# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_consequence() (the consequence line's displayed text; same string, same comparison).
-		ok = _check_soft(want != "" and desk.shown_consequence() == want, "stamp %d (%s %s): consequence shown '%s'" % [stamped, v, c["name"], String(desk.shown_consequence()).left(40)]) and ok
+		ok = _check_soft(want != "" and desk.shown_consequence() == want, "stamp %d (%s %s): consequence shown '%s'" % [stamped, v, c["name"], desk.shown_consequence().left(40)]) and ok
 	check(ok and stamped == 4, "each stamp puts its own consequence line on the desk")
 	await process_frame
 	check(is_equal_approx(desk._status.get_global_rect().position.y, status_y), "the consequence line does not move the status bar")
