@@ -5769,9 +5769,10 @@ func _test_playtest2_copy() -> void:
 		pre_years_ok = pre_years_ok and legend.contains(String(lv["years_label"]))
 	check(pre_years_ok, "copy: the legend uses the file's own years word at every level it is shown (before years)")
 	var tray := String(content["endings"]["recap"]["ending_lines"]["empty_tray"])
-	for n in [0, 1, 2, 7]:
+	for n: int in [0, 1, 2, 7]:
 		var line := tray.replace("{approved}", str(n))
-		check(not line.contains("{") and not line.contains(" files") and not line.contains(" 1 "), "copy: Empty Tray line reads cleanly for %d: %s" % [n, line])
+		check(not line.contains("{") and not line.contains(" files"), "copy: Empty Tray line reads cleanly for %d: %s" % [n, line])
+	check(tray.replace("{approved}", "0") == "Stamps on record: 0. Plus one." and tray.replace("{approved}", "1") == "Stamps on record: 1. Plus one.", "copy: Empty Tray line for 0 and 1 approvals, exact")
 	var mira: Dictionary = content["citizens"]["named"][0]
 	var notes: Array = mira["requests_by_day"]
 	check(String(mira["id"]) == "mira" and String(notes[1]["note"]) == "Same desk as last time. Good. I keep dreaming of the old river. Something kinder, please." and String(notes[1]["request"]) == "dream_sleep", "copy: Mira's day-2 note verbatim, still on the dream request")
