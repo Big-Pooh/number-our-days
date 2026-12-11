@@ -700,10 +700,12 @@ func _test_desk_citation() -> void:
 	var last: Dictionary = desk.sim.cases[desk.case_index]
 	desk._stamp("deny" if Rules.correct_verdict(last, desk.sim.shift["rules"]) == "approve" else "approve")
 	var title := String(content["shifts"]["citation_slip"]["title"])
-	check(String(desk._overlay_text.text).contains(title), "last file's citation is repeated on the directive card")
+	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+	check(desk.shown_card().contains(title), "last file's citation is repeated on the directive card")
 	var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 	desk._directive_chosen(d["options"][0]["id"])
-	check(String(desk._overlay_text.text).contains("%s: 2" % content["shifts"]["citation_slip"]["summary_label"]), "shift summary counts citations")
+	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+	check(desk.shown_card().contains("%s: 2" % content["shifts"]["citation_slip"]["summary_label"]), "shift summary counts citations")
 	check(not desk._citation.visible, "citation slip hidden on the summary")
 	desk._show_intro()
 	check(not desk._citation.visible, "citation slip hidden on the next shift's intro")
@@ -757,7 +759,8 @@ func _test_desk_tutorial() -> void:
 	await process_frame
 	var s1 := Content.shift_for_day(content, 1)
 	var welcome_first := String(s1["welcome"]).split("\n")[0]
-	check(String(desk._overlay_text.text).contains(welcome_first), "shift 1 intro card shows the Board welcome")
+	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+	check(desk.shown_card().contains(welcome_first), "shift 1 intro card shows the Board welcome")
 	await process_frame
 	check(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "shift 1 intro card fits without scrolling")
 	desk._begin_cases()
@@ -828,7 +831,8 @@ func _test_desk_keys() -> void:
 	check(desk.sim.is_finished(), "keyboard run reaches the end of the slice")
 	_test_key_events(desk)
 	check(desk.handle_key(KEY_ENTER), "Enter clocks out")
-	check(String(desk._overlay_text.text).contains(String(desk.sim.ending()["title"])), "Enter shows the ending")
+	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+	check(desk.shown_card().contains(String(desk.sim.ending()["title"])), "Enter shows the ending")
 	_skip_reveal(desk)  # Ending polish (a): the first Enter on the ending card skips its reveal
 	check(desk.handle_key(KEY_ENTER) and int(desk.sim.day) == 1 and desk.sim.history.is_empty(), "Enter starts over on the ending card")
 	desk.queue_free()
@@ -1012,7 +1016,8 @@ func _test_title_screen() -> void:
 	check(ts.mouse_filter == Control.MOUSE_FILTER_STOP, "start screen blocks clicks to the desk")
 	check(ts.art.get_child_count() == TitleScreen.dome_shapes(Vector2.ONE).size(), "one Polygon2D per dome shape")
 	check(ts.title_label.get_combined_minimum_size().x <= ts.size.x, "title fits the screen width")
-	check(not desk._overlay_text.text.is_empty() and desk._overlay.visible and int(desk.sim.day) == 1, "shift 1 intro card waits under the start screen")
+	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card(); non-empty displayed text implies non-empty raw text (stricter).
+	check(not desk.shown_card().is_empty() and desk._overlay.visible and int(desk.sim.day) == 1, "shift 1 intro card waits under the start screen")
 	check(not desk.handle_key(KEY_A) and not desk.handle_key(KEY_D) and not desk.handle_key(KEY_G) and not desk.handle_key(KEY_1), "desk keys do nothing on the start screen")
 	check(desk.sim.history.is_empty() and not desk.sim.peeked_this_shift, "no stamp or peek behind the start screen")
 	check(desk.handle_key(KEY_ENTER) and not ts.is_open, "Enter presses Begin")
@@ -1767,7 +1772,8 @@ func _test_desk_ending_recap() -> void:
 			desk.sim = sim
 			desk._show_ending()
 			await process_frame
-			var txt := String(desk._overlay_text.text)
+			# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+			var txt: String = desk.shown_card()
 			shows = shows and _check_soft(sim.ending()["id"] == e["id"] and txt.contains(String(e["title"])) and txt.contains(String(rc["title"])), "ending %s shows its title and the recap title" % e["id"])
 			for line: String in sim.recap():
 				shows = shows and _check_soft(txt.contains(line), "ending %s shows recap line: %s" % [e["id"], line])
@@ -1898,7 +1904,8 @@ func _test_desk_story_flags() -> void:
 			desk.sim = s2
 			desk._show_ending()
 			await process_frame
-			var txt := String(desk._overlay_text.text)
+			# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+			var txt: String = desk.shown_card()
 			shows = shows and _check_soft(s2.ending()["id"] == e["id"] and txt.contains(String(fl[f])), "ending %s shows the %s line" % [e["id"], f])
 			fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "ending %s with Mira gone and %s fits without scrolling" % [e["id"], f])
 	check(shows, "every ending card shows the story-flag recap line")
@@ -2627,11 +2634,13 @@ func _test_playtest_pass_1() -> void:
 		desk._show_intro()
 		await process_frame
 		for line: String in desk.sim.rule_change_lines():
-			shown = shown and _check_soft(String(desk._overlay_text.text).contains(line), "day %d card shows '%s'" % [desk.sim.day, line])
+			# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+			shown = shown and _check_soft(desk.shown_card().contains(line), "day %d card shows '%s'" % [desk.sim.day, line])
 		shown = shown and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: intro text with rule changes fits" % desk.sim.day)
 		var shared := String(content["shifts"]["intro_line"])
 		var recal_day: bool = not desk.sim.calibration_changes().is_empty() and not desk.sim.rule_change_lines().is_empty()
-		shown = shown and _check_soft(String(desk._overlay_text.text).contains(shared) != recal_day or desk.sim.day == 1,
+		# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+		shown = shown and _check_soft(desk.shown_card().contains(shared) != recal_day or desk.sim.day == 1,
 			"day %d: shared intro line shown unless it is a recalibration day with rule changes" % desk.sim.day)
 		shown = shown and _check_soft(desk._overlay.get_combined_minimum_size().y <= desk.OVERLAY_SIZE.y, "day %d: intro card keeps its size with rule changes" % desk.sim.day)
 	check(shown, "desk intro cards show rule changes and fit")
@@ -3024,12 +3033,14 @@ func _test_desk_shift_summary() -> void:
 			_play_shift(sim, "approve", worn, "refuse" if worn else "comply")
 			desk._show_summary()
 			await process_frame
-			var txt := String(desk._overlay_text.text)
+			# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+			var txt: String = desk.shown_card()
 			shows = shows and _check_soft(txt.contains(sim.summary_title()), "day %d: summary title shows" % sim.day)
 			for line: String in sim.shift_summary():
 				shows = shows and _check_soft(txt.contains(line), "day %d: summary shows '%s'" % [sim.day, line])
 			var named := sim.named_summary_lines()
-			shows = shows and _check_soft(named.size() == 1 and txt.contains("[i]%s[/i]" % named[0]), "day %d: Mira's line shows, in italics" % sim.day)
+			# Stays RAW on purpose (Test contract slice 4): this half checks the italics markup itself.
+			shows = shows and _check_soft(named.size() == 1 and String(desk._overlay_text.text).contains("[i]%s[/i]" % named[0]), "day %d: Mira's line shows, in italics" % sim.day)
 			fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d (worn=%s): summary fits without scrolling" % [sim.day, worn])
 	check(shows, "every shift summary shows its title, counts, citations, the Board's mood and Mira's line")
 	check(fits, "every shift summary, including Mira's most worn line, fits the card (1280x720)")
@@ -3042,7 +3053,8 @@ func _test_desk_shift_summary() -> void:
 	check(fresh != null and fresh.day == 1 and fresh.shift_start_compliance == 0, "Start over: a fresh run, compliance baseline 0")
 	_play_shift(fresh, "", false, "comply")
 	desk._show_summary()
-	var ft := String(desk._overlay_text.text)
+	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+	var ft: String = desk.shown_card()
 	check(ft.contains(fresh.summary_title()) and ft.contains(fresh.shift_summary()[0]) and fresh.shift_summary()[0].contains(" of %d " % fresh.cases.size()) and fresh.shift_summary()[2] == String(content["shifts"]["summary"]["board_mood"][0]["text"]), "after Start over, shift 1's summary shows day-1 counts and a pleased Board")
 	desk.queue_free()
 	await process_frame
@@ -3314,6 +3326,7 @@ func _test_intro_wording() -> void:
 	desk._show_intro()
 	check(desk.sim.cases.size() == 1, "desk intro: test data deals exactly one file")
 	check(String(desk._overlay_text.text).contains("[lb]1] file waits."), "desk intro: one file shows the singular line, brackets escaped: %s" % desk._overlay_text.text)
+	check(desk.shown_card().contains("[1] file waits."), "desk intro: the player reads the bracketed singular line literally: %s" % desk.shown_card())
 	# Kept on purpose (do not delete as 'brittle'): guards against the old hard-coded words coming back.
 	var src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
 	check(not src.contains("files are waiting") and not src.contains("[b]Shift %d"), "desk.gd has no hard-coded intro wording")
@@ -4687,7 +4700,8 @@ func _test_desk_concluded() -> void:
 	dsim.conclude(mira_c)
 	desk.case_index = dsim.cases.size()
 	desk._show_directive()
-	check(not cited_slip.is_empty() and String(desk._overlay_text.text).find(String(cited_slip["title"])) >= 0 and String(desk._overlay_text.text).find(String(cited_slip["name"])) >= 0, "concluded UI: a concluded file last in the shift does not hide the last stamp's citation on the directive card")
+	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+	check(not cited_slip.is_empty() and desk.shown_card().find(String(cited_slip["title"])) >= 0 and desk.shown_card().find(String(cited_slip["name"])) >= 0, "concluded UI: a concluded file last in the shift does not hide the last stamp's citation on the directive card")
 	# Start over while her pre-stamped file waits: the timer must not fire into the new run.
 	var sim2 := ShiftSim.new(content, 3)
 	_approve_all_to(sim2, 6)
@@ -6372,6 +6386,14 @@ func _test_desk_contract() -> void:
 	check(desk.shown_glass_denied() == "planted denied", "test contract: shown_glass_denied() reads the visible denied line")
 	desk._glass_denied.visible = false
 	check(desk.shown_glass_denied() == "", "test contract: a hidden denied line reads as empty")
+	# Slice 4 (2026-12-11): the overlay card (intro, directive, summary, ending).
+	var keep_card := String(desk._overlay_text.text)
+	desk._overlay_text.text = "[center][b]Planted [lb]card[/b]\n\n[color=#ff0000]Ink[/color][/center]"
+	check(desk.shown_card() == "Planted [card\n\nInk", "test contract: shown_card() is the displayed card text (tags stripped, escapes undone): %s" % desk.shown_card())
+	desk._overlay_text.text = keep_card
+	desk._show_summary()
+	check(desk.shown_card().contains(desk.sim.summary_title()) and not desk.shown_card().contains("[b]") and not desk.shown_card().contains("[center]"),
+		"test contract: shown_card() shows the real summary card's title, no BBCode")
 	desk._stop_shake()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()

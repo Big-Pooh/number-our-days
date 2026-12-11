@@ -23,6 +23,7 @@ edit the checks.
 | `shown_consequence()` | the consequence line right of the status bar ("" when none). |
 | `shown_glass()` | the Glass label's text (peek line or quiet line), also before any peek. |
 | `shown_glass_denied()` | the denied line under the Glass peek line; "" when it is hidden. |
+| `shown_card()` | the overlay card's text (intro, directive, summary or ending card): `get_parsed_text()` (tags stripped, escapes undone), whether or not the overlay is up (like the raw reads it replaced). The roll call and Mira's ending line are separate widgets. |
 
 ## Migrated checks (slice 1, 2026-12-10)
 All in tests/run_tests.gd; intent kept, each now exact equality (was `contains`):
@@ -52,9 +53,22 @@ Each carries an `INTENT CHANGE (Test contract slice 3 ...)` comment; same needle
 34. years UI named-file note -> `shown_file().contains(note)` (was the raw text against the note escaped to `[lb]`; same text as the player reads it, and a note inside a tag no longer passes). The escape that the old needle implied is now pinned on its own in `_test_bb_escape_everywhere` (a BB_MARK in every request note).
 Why not weaker: the Glass widgets are Labels, so the contract returns the same string; `shown_glass_denied()` adds "" when hidden (stricter). Layout checks on `_glass_text` (rects, offsets, fit) stay on the widget: they are about geometry, not text.
 
+## Contract slice 4: migrated checks (2026-12-11 06:16Z)
+Each carries an `INTENT CHANGE (Test contract slice 4 ...)` comment; same needle, same comparison, now through `shown_card()`:
+35-36. directive card: "last file's citation is repeated on the directive card", summary: "shift summary counts citations".
+37. "shift 1 intro card shows the Board welcome".
+38. "Enter shows the ending".
+39. "shift 1 intro card waits under the start screen" (non-empty: displayed text non-empty implies raw non-empty, stricter).
+40-41. "every ending card shows its text and the 'your choices' recap" (title, recap title, recap lines) and "every ending card shows the story-flag recap line".
+42-43. intro cards: "day N card shows '<rule change>'" and "shared intro line shown unless it is a recalibration day with rule changes" (the negative half is stricter: a needle hidden in a tag no longer counts as shown).
+44. "every shift summary shows its title, counts, citations, the Board's mood..." (title + count lines; the Mira-in-italics half stays RAW).
+45. "after Start over, shift 1's summary shows day-1 counts and a pleased Board".
+46. "concluded UI: a concluded file last in the shift does not hide the last stamp's citation on the directive card".
+Why not weaker: every needle is data text that the desk wraps in markup but never splits (all data passes through `_bb_escape` whole), so a raw match is a displayed match. KEEP RAW on purpose: the three "a held / Ctrl Enter does not press" equality checks (raw equality is stricter than displayed equality for "nothing changed"), the desk-intro checks around ~3309-3328 (they check `[b]` and the `[lb]` escape; a displayed-text check "[1] file waits." was ADDED next to the escape one), and the summary's `[i]` italics half. Geometry checks on `_overlay_text` (content height, rects, modulate) stay on the widget.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
-- Later: move the remaining private-field checks onto contract functions, a few per run. Biggest left: `_overlay_text.text` (20 uses), `_roll_text.visible` (14), `_ending_button.text` (13). (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.
+- Later: move the remaining private-field checks onto contract functions, a few per run. Biggest left: `_roll_text.visible` (14), `_ending_button.text` (13). (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.
 
 Note for slice 2b (code review): the shape widget must expose its kept / stake / gone counts and red, so
 `shown_years()` can rebuild the same glyph string `sim.years_line()` returns.
