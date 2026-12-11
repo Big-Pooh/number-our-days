@@ -1488,8 +1488,8 @@ func shown_glass_denied() -> String:
 	return _glass_denied.text if _glass_denied.visible else ""
 
 
-## The overlay card's text (intro, directive, summary or ending card) as the player reads it: BBCode
-## stripped, escapes undone. The roll call and Mira's line on the ending card are separate widgets.
+## The overlay card's text (intro, directive, summary or ending card), whether or not the overlay is up and
+## also mid-reveal: BBCode stripped, escapes undone. The roll call and Mira's ending line are separate widgets.
 func shown_card() -> String:
 	return _overlay_text.get_parsed_text()
 

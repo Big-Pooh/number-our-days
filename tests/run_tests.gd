@@ -1016,7 +1016,7 @@ func _test_title_screen() -> void:
 	check(ts.mouse_filter == Control.MOUSE_FILTER_STOP, "start screen blocks clicks to the desk")
 	check(ts.art.get_child_count() == TitleScreen.dome_shapes(Vector2.ONE).size(), "one Polygon2D per dome shape")
 	check(ts.title_label.get_combined_minimum_size().x <= ts.size.x, "title fits the screen width")
-	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card(); non-empty displayed text implies non-empty raw text (stricter).
 	check(not desk.shown_card().is_empty() and desk._overlay.visible and int(desk.sim.day) == 1, "shift 1 intro card waits under the start screen")
 	check(not desk.handle_key(KEY_A) and not desk.handle_key(KEY_D) and not desk.handle_key(KEY_G) and not desk.handle_key(KEY_1), "desk keys do nothing on the start screen")
 	check(desk.sim.history.is_empty() and not desk.sim.peeked_this_shift, "no stamp or peek behind the start screen")
@@ -3326,6 +3326,7 @@ func _test_intro_wording() -> void:
 	desk._show_intro()
 	check(desk.sim.cases.size() == 1, "desk intro: test data deals exactly one file")
 	check(String(desk._overlay_text.text).contains("[lb]1] file waits."), "desk intro: one file shows the singular line, brackets escaped: %s" % desk._overlay_text.text)
+	check(desk.shown_card().contains("[1] file waits."), "desk intro: the player reads the bracketed singular line literally: %s" % desk.shown_card())
 	# Kept on purpose (do not delete as 'brittle'): guards against the old hard-coded words coming back.
 	var src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
 	check(not src.contains("files are waiting") and not src.contains("[b]Shift %d"), "desk.gd has no hard-coded intro wording")

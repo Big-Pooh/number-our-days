@@ -23,7 +23,7 @@ edit the checks.
 | `shown_consequence()` | the consequence line right of the status bar ("" when none). |
 | `shown_glass()` | the Glass label's text (peek line or quiet line), also before any peek. |
 | `shown_glass_denied()` | the denied line under the Glass peek line; "" when it is hidden. |
-| `shown_card()` | the overlay card's text (intro, directive, summary or ending card): `get_parsed_text()` (tags stripped, escapes undone). The roll call and Mira's ending line are separate widgets. |
+| `shown_card()` | the overlay card's text (intro, directive, summary or ending card): `get_parsed_text()` (tags stripped, escapes undone), whether or not the overlay is up (like the raw reads it replaced). The roll call and Mira's ending line are separate widgets. |
 
 ## Migrated checks (slice 1, 2026-12-10)
 All in tests/run_tests.gd; intent kept, each now exact equality (was `contains`):
@@ -64,7 +64,7 @@ Each carries an `INTENT CHANGE (Test contract slice 4 ...)` comment; same needle
 44. "every shift summary shows its title, counts, citations, the Board's mood..." (title + count lines; the Mira-in-italics half stays RAW).
 45. "after Start over, shift 1's summary shows day-1 counts and a pleased Board".
 46. "concluded UI: a concluded file last in the shift does not hide the last stamp's citation on the directive card".
-Why not weaker: every needle is data text that the desk wraps in markup but never splits (all data passes through `_bb_escape` whole), so a raw match is a displayed match. KEEP RAW on purpose: the three "a held / Ctrl Enter does not press" equality checks (raw equality is stricter than displayed equality for "nothing changed"), the desk-intro checks around ~3309-3327 (they check `[b]` and the `[lb]` escape), and the summary's `[i]` italics half. Geometry checks on `_overlay_text` (content height, rects, modulate) stay on the widget.
+Why not weaker: every needle is data text that the desk wraps in markup but never splits (all data passes through `_bb_escape` whole), so a raw match is a displayed match. KEEP RAW on purpose: the three "a held / Ctrl Enter does not press" equality checks (raw equality is stricter than displayed equality for "nothing changed"), the desk-intro checks around ~3309-3328 (they check `[b]` and the `[lb]` escape; a displayed-text check "[1] file waits." was ADDED next to the escape one), and the summary's `[i]` italics half. Geometry checks on `_overlay_text` (content height, rects, modulate) stay on the widget.
 
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
