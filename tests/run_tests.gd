@@ -143,11 +143,13 @@ func _run() -> void:
 	await _test_roll_call_no_wrap()
 	await _test_suite_watchdog()
 	_test_shutdown_settle()
+	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
+	# The settle runs BEFORE the result lines so "N passed, M failed" stays the last line (QA 2026-12-11).
+	var objects_before := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	await create_timer(ToneVoice.EXIT_SETTLE_S).timeout
+	await _settle_objects(objects_before)
 	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
 	print("%d passed, %d failed" % [passed, failed])
-	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
-	await create_timer(ToneVoice.EXIT_SETTLE_S).timeout
-	await _settle_objects()
 	quit(1 if failed > 0 else 0)
 
 
@@ -162,7 +164,7 @@ const SETTLE_STABLE_CHECKS := 5
 const SETTLE_MAX_MS := 10000
 
 
-func _settle_objects() -> void:
+func _settle_objects(objects_before: int) -> void:
 	var start := Time.get_ticks_msec()
 	var last := int(Performance.get_monitor(Performance.OBJECT_COUNT))
 	var stable := 0
@@ -172,7 +174,8 @@ func _settle_objects() -> void:
 		var now := int(Performance.get_monitor(Performance.OBJECT_COUNT))
 		stable = stable + 1 if now == last else 0
 		last = now
-	printerr("test suite: objects settled at %d after %d ms" % [last, Time.get_ticks_msec() - start])
+	# stdout, before the result lines: a next hang then shows whether the count was still moving.
+	print("test suite: objects %d before the settle, %d after %d ms" % [objects_before, last, Time.get_ticks_msec() - start])
 
 
 func check(cond: bool, name: String) -> void:
@@ -4899,9 +4902,10 @@ func _test_desk_concluded() -> void:
 
 func _test_shutdown_settle() -> void:
 	var src := FileAccess.get_file_as_string("res://tests/run_tests.gd")
-	var settle := src.find("await _settle_objects()\n\tquit(")
-	check(settle != -1 and src.find("await create_timer(ToneVoice.EXIT_SETTLE_S).timeout\n\tawait _settle_objects()") != -1,
-		"shutdown: the suite waits for the object count to settle right before quit()")
+	# Regex, not a whitespace-exact match (code reviewer 2026-12-11): settle, then the result line, then quit().
+	var re := RegEx.create_from_string("await create_timer\\(ToneVoice\\.EXIT_SETTLE_S\\)\\.timeout\\s+await _settle_objects\\(objects_before\\)[\\s\\S]*?print\\(\"%d passed, %d failed\" % \\[passed, failed\\]\\)\\s+quit\\(")
+	check(re.search(src) != null,
+		"shutdown: the suite waits for the object count to settle, then prints the result line, then quits")
 	check(SETTLE_STABLE_CHECKS >= 3 and SETTLE_STEP_MS >= 50 and SETTLE_MAX_MS <= 30000 and SETTLE_MAX_MS / 1000.0 < SUITE_WATCHDOG_S,
 		"shutdown: settle needs >= 3 quiet checks and stays well inside the watchdog")
 
