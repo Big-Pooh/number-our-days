@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Under the hood: the ending card's roll call and Mira's line are now checked through what the desk shows via the test contract; this closes the test-contract work (nothing looks different).
 - Under the hood: the ending card's Skip / Start over button is now checked through what the desk shows via the test contract (nothing looks different).
 - Under the hood: the shift cards (intro, directive, summary, ending) are now checked through what the desk shows via the test contract (nothing looks different).
 - Under the hood: the City View checks (its line and the denied line) now read what the desk shows through the test contract, and a request note's brackets are proven to show literally (nothing looks different).
