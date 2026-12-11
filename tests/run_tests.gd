@@ -918,7 +918,8 @@ func _test_desk_polish() -> void:
 	check(not is_zero_approx(desk._stamp_mark.rotation), "stamp mark keeps its tilt after layout")
 	var mark_centre: Vector2 = desk._stamp_mark.get_global_rect().get_center()
 	check(desk._file_ghost.get_global_rect().has_point(mark_centre), "stamp mark sits on the stamped file")
-	check(String(desk._file_text.text).contains(String(desk.sim.cases[1]["name"])), "next file is ready at once (sim is not delayed)")
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_file() (displayed file text; the name holds no "[" so raw and displayed agree, a name hidden in a tag no longer passes); same comparison.
+	check(not String(desk.sim.cases[1]["name"]).contains("[") and desk.shown_file().contains(String(desk.sim.cases[1]["name"])), "next file is ready at once (sim is not delayed)")
 	check(desk._file_card.position.x > 0.0, "next file slides in after a stamp")
 	await _settle()
 	check(not desk._file_ghost.visible, "ghost is gone after the stamp animation")
@@ -1163,7 +1164,8 @@ func _test_desk_mira() -> void:
 			desk._stamp("approve")
 			check(desk._ghost_portrait.visible and is_equal_approx(desk._ghost_portrait.wear, before), "stamped Mira file keeps her (pre-stamp) face as it slides away")
 			check(desk._glass_portrait.visible and is_equal_approx(desk._glass_portrait.wear, desk.sim.named_wear("mira")) and desk.sim.named_wear("mira") > before, "after approval the Glass shows her, more worn")
-			check(desk._glass_text.text == desk.sim.named_glass_line("mira"), "Glass text after approving her comes from data")
+			# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+			check(desk.shown_glass() == desk.sim.named_glass_line("mira"), "Glass text after approving her comes from data")
 			await process_frame
 			check(not desk._glass_portrait.get_global_rect().intersects(desk._glass_text.get_global_rect()), "Glass words sit clear of her portrait")
 		else:
@@ -1172,7 +1174,8 @@ func _test_desk_mira() -> void:
 	check(seen and ok_files, "only Mira's file shows a portrait")
 	desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
 	desk._show_intro()
-	check(not desk._glass_portrait.visible and not desk._glass_text.text.contains("Mira"), "next shift: the Glass is quiet again")
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+	check(not desk._glass_portrait.visible and not desk.shown_glass().contains("Mira"), "next shift: the Glass is quiet again")
 	desk._glass_btn.pressed.emit()
 	check(not desk._glass_portrait.visible, "peeking shows the city, not her portrait")
 	desk.queue_free()
@@ -1241,7 +1244,8 @@ func _test_desk_recalibration() -> void:
 		ok = ok and _check_soft(box.visible == not changes.is_empty(), "day %d: recalibration block shows only on a level change" % desk.sim.day)
 		ok = ok and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: intro text fits without scrolling" % desk.sim.day)
 		ok = ok and _check_soft(desk._overlay.get_combined_minimum_size().y <= desk.OVERLAY_SIZE.y, "day %d: intro card keeps its size" % desk.sim.day)
-		ok = ok and _check_soft(not String(desk._glass_btn.text).contains("the The") and not String(desk._glass_text.text).contains("the The"), "day %d: Glass button and quiet text read naturally" % desk.sim.day)
+		# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+		ok = ok and _check_soft(not String(desk._glass_btn.text).contains("the The") and not desk.shown_glass().contains("the The"), "day %d: Glass button and quiet text read naturally" % desk.sim.day)
 		if not changes.is_empty():
 			shown += 1
 			ok = ok and _check_soft(box.get_child_count() == changes.size() + 1, "day %d: notice + one row per change" % desk.sim.day)
@@ -1548,7 +1552,8 @@ func _test_desk_friction() -> void:
 			ok = ok and _check_soft(not desk.shown_file().contains(label + ":"), "day %d: file 2 has no tip" % day)
 		desk._peek()
 		# The line from data, exactly; on a carried-over line with its "Yesterday: " cue in front (Glass carry-over clarity, 2026-12-04).
-		ok = ok and _check_soft(String(desk._glass_text.text) == desk.sim.glass_yesterday_cue("approved") + desk.sim.glass_peek_line(), "day %d: peeking shows the level's Glass line" % day)
+		# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+		ok = ok and _check_soft(desk.shown_glass() == desk.sim.glass_yesterday_cue("approved") + desk.sim.glass_peek_line(), "day %d: peeking shows the level's Glass line" % day)
 		while desk.case_index < desk.sim.cases.size():
 			desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
 		desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
@@ -2222,7 +2227,8 @@ func _test_desk_consequence() -> void:
 		var want: String = desk.sim.consequence_line(desk.sim.history.back())
 		if v == "approve" and c["named"]:
 			# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_consequence() (the consequence line's displayed text; same string, same comparison).
-			ok = _check_soft(desk.shown_consequence() == "" and desk._glass_text.text == want, "Mira approved: her line in the Glass, not repeated in the status bar") and ok
+			# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass() (Glass half; the consequence half moved in slice 2); same comparison.
+			ok = _check_soft(desk.shown_consequence() == "" and desk.shown_glass() == want, "Mira approved: her line in the Glass, not repeated in the status bar") and ok
 			continue
 		# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_consequence() (the consequence line's displayed text; same string, same comparison).
 		ok = _check_soft(want != "" and desk.shown_consequence() == want, "stamp %d (%s %s): consequence shown '%s'" % [stamped, v, c["name"], desk.shown_consequence().left(40)]) and ok
@@ -2409,8 +2415,10 @@ func _test_desk_glass_denial() -> void:
 	await process_frame
 	var denied := String(content["glass"]["levels"][desk.sim.calibration_id()]["denied"]).replace("{name}", String(c["name"])).replace("{glass}", desk.sim.glass_noun())
 	check(denied == desk.sim.glass_denied_line(), "desk glass denial: the desk and the sim agree")
-	check(String(desk._glass_text.text) == desk.sim.glass_peek_line(), "desk glass denial: the peek line is unchanged")
-	check(desk._glass_denied.visible and String(desk._glass_denied.text) == denied, "desk glass denial: G after denying %s shows their denied line" % c["name"])
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+	check(desk.shown_glass() == desk.sim.glass_peek_line(), "desk glass denial: the peek line is unchanged")
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass_denied() ("" when hidden, so also stricter; the visible check stays); same comparison.
+	check(desk._glass_denied.visible and desk.shown_glass_denied() == denied, "desk glass denial: G after denying %s shows their denied line" % c["name"])
 	var t_rect: Rect2 = desk._glass_text.get_rect()
 	var d_rect: Rect2 = desk._glass_denied.get_rect()
 	check(t_rect.end.y <= d_rect.position.y + 0.5, "desk glass denial: peek text area ends above the denied line")
@@ -2479,7 +2487,8 @@ func _test_desk_glass_vignette() -> void:
 	desk.handle_key(KEY_G)
 	await process_frame
 	var want := String(content["glass"]["levels"][desk.sim.calibration_id()]["approved"][c["request"]["id"]]).replace("{name}", String(c["name"]))
-	check(String(desk._glass_text.text) == want, "desk glass: G after approving %s shows their outcome" % c["name"])
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+	check(desk.shown_glass() == want, "desk glass: G after approving %s shows their outcome" % c["name"])
 	# Fit: longest line per level, longest name seen over many deals.
 	var longest_name := ""
 	for s in 30:
@@ -3181,7 +3190,8 @@ func _test_desk_glass_yesterday() -> void:
 	check(desk.sim.day == 2, "desk glass: on shift 2")
 	desk.handle_key(KEY_G)
 	await process_frame
-	var txt := String(desk._glass_text.text)
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+	var txt: String = desk.shown_glass()
 	check(txt == cue + desk.sim.glass_peek_line(), "desk glass: shift 2's first peek reads '%s' + yesterday's outcome: %s" % [cue, txt])
 	check(not desk._glass_denied.visible, "desk glass: no denied line after an all-approve shift")
 	# Today's own approval: no cue (the peek is spent, so read what the desk would show).
@@ -3205,8 +3215,10 @@ func _test_desk_glass_yesterday() -> void:
 	desk._begin_cases()
 	desk.handle_key(KEY_G)
 	await process_frame
-	check(desk._glass_denied.visible and String(desk._glass_denied.text) == cue + desk.sim.glass_denied_line(), "desk glass: shift 2's first G shows the cued denied line: %s" % desk._glass_denied.text)
-	check(not String(desk._glass_text.text).begins_with(cue), "desk glass: the idle peek line above it has no cue")
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass_denied() ("" when hidden; the visible check stays); same comparison.
+	check(desk._glass_denied.visible and desk.shown_glass_denied() == cue + desk.sim.glass_denied_line(), "desk glass: shift 2's first G shows the cued denied line: %s" % desk._glass_denied.text)
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+	check(not desk.shown_glass().begins_with(cue), "desk glass: the idle peek line above it has no cue")
 	# Start over (a fresh sim, then the intro): the status bar counts shift 1's files again.
 	desk.sim = ShiftSim.new(Content.load_all(), 5)
 	desk._show_intro()
@@ -4260,7 +4272,6 @@ func _test_desk_visible_years() -> void:
 		while desk.case_index < desk.sim.cases.size():
 			var c: Dictionary = desk.sim.cases[desk.case_index]
 			var line: String = desk.sim.years_line(c)
-			var txt := String(desk._file_text.text)
 			# INTENT CHANGE (Test contract slice 1, 2026-12-10): the years line is read through
 			# desk.shown_years() (exact equality, stricter than contains), not the glyph text.
 			if desk.shown_years()["line"] != line:
@@ -4268,7 +4279,8 @@ func _test_desk_visible_years() -> void:
 				detail = "day %d file %d lacks '%s'" % [desk.sim.day, desk.case_index + 1, line]
 			var note: String = desk.sim.request_note(c)
 			if bool(c["named"]):
-				notes = notes and note != "" and txt.contains(note.replace("[", "[lb]"))
+				# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_file() (the displayed text has the escapes undone, so the note is matched as the player reads it instead of in its escaped [lb] form); same comparison.
+				notes = notes and note != "" and desk.shown_file().contains(note)
 			# Alternate: approve odd files, deny even ones, so both paths run every shift.
 			var verdict := "approve" if desk.case_index % 2 == 0 else "deny"
 			var want: String = desk.sim.years_line(c, desk.sim.years_after(c, verdict))
@@ -6336,6 +6348,14 @@ func _test_desk_contract() -> void:
 	check(desk.shown_status() == "planted status" and desk.shown_consequence() == "planted consequence", "test contract: shown_status()/shown_consequence() read the displayed labels")
 	desk._consequence.text = ""
 	check(desk.shown_consequence() == "", "test contract: no consequence line -> empty")
+	# Slice 3 (2026-12-11): the Glass panel's line and its denied line.
+	desk._glass_text.text = "planted glass"
+	check(desk.shown_glass() == "planted glass", "test contract: shown_glass() reads the Glass label")
+	desk._glass_denied.text = "planted denied"
+	desk._glass_denied.visible = true
+	check(desk.shown_glass_denied() == "planted denied", "test contract: shown_glass_denied() reads the visible denied line")
+	desk._glass_denied.visible = false
+	check(desk.shown_glass_denied() == "", "test contract: a hidden denied line reads as empty")
 	desk._stop_shake()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()

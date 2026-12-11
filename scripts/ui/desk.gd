@@ -1477,6 +1477,17 @@ func shown_consequence() -> String:
 	return _consequence.text
 
 
+## The Glass panel's main line (the peek line, or the quiet line), whether or not the panel is open, so a
+## check can also prove what it would show.
+func shown_glass() -> String:
+	return _glass_text.text
+
+
+## The denied line under the Glass peek line; "" when it is hidden.
+func shown_glass_denied() -> String:
+	return _glass_denied.text if _glass_denied.visible else ""
+
+
 ## The years segment of a file's BBCode: the "Wellness N" row, after YEARS_SEP.
 func _years_shown_in(txt: String) -> Dictionary:
 	var out := {"line": "", "red": false}

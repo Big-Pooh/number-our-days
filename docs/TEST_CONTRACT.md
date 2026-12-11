@@ -21,6 +21,8 @@ edit the checks.
 | `shown_file()` | the current file as the player reads it: `get_parsed_text()` (tags stripped, escapes undone; pip shapes are images and are not in it). |
 | `shown_status()` | the status bar's text. |
 | `shown_consequence()` | the consequence line right of the status bar ("" when none). |
+| `shown_glass()` | the Glass panel's main line (peek line or quiet line), whether or not the panel is open. |
+| `shown_glass_denied()` | the denied line under the Glass peek line; "" when it is hidden. |
 
 ## Migrated checks (slice 1, 2026-12-10)
 All in tests/run_tests.gd; intent kept, each now exact equality (was `contains`):
@@ -42,9 +44,17 @@ Each carries an `INTENT CHANGE (Test contract slice 2 ...)` comment; same needle
 18-21. status bar: "shift 1 starts with N files left", "desk clear after the last stamp", "Start over shows Shift 1 ...", "status bar shares the title" -> `shown_status()`.
 Why not weaker: the file needles hold no BBCode, so a raw-text match is also a displayed-text match; the displayed text additionally rejects a needle hidden inside a tag (e.g. `[url=...]`), so negative checks ("has no hint") got stricter. Status and consequence are Labels: the contract returns the same string.
 
+## Contract slice 3: migrated checks (2026-12-11 03:16Z)
+Each carries an `INTENT CHANGE (Test contract slice 3 ...)` comment; same needle, same comparison:
+22. "next file is ready at once (sim is not delayed)" -> `shown_file()`, plus a guard that the name holds no "[" (so the displayed match can never be looser than the raw one).
+23-31. Glass line -> `shown_glass()`: "Glass text after approving her comes from data", "next shift: the Glass is quiet again", "day N: Glass button and quiet text read naturally" (Glass half), "day N: peeking shows the level's Glass line", "Mira approved: her line in the Glass..." (Glass half), "desk glass denial: the peek line is unchanged", "desk glass: G after approving X shows their outcome", "desk glass: shift 2's first peek reads cue + yesterday's outcome", "desk glass: the idle peek line above it has no cue".
+32-33. denied line -> `shown_glass_denied()`: "desk glass denial: G after denying X shows their denied line", "desk glass: shift 2's first G shows the cued denied line" (the `visible` half stays as it was).
+34. years UI named-file note -> `shown_file().contains(note)` (was the raw text against the note escaped to `[lb]`; same text as the player reads it, and a note inside a tag no longer passes).
+Why not weaker: the Glass widgets are Labels, so the contract returns the same string; `shown_glass_denied()` adds "" when hidden (stricter). Layout checks on `_glass_text` (rects, offsets, fit) stay on the widget: they are about geometry, not text.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
-- Later: move the remaining private-field checks onto contract functions, a few per run. Biggest left: `_overlay_text.text` (20 uses), `_roll_text.visible` (14), `_ending_button.text` (13), `_glass_text.text` (9). Raw `_file_text.text` reads still to move: run_tests.gd ~919, ~2533, ~4080, ~4132, ~6096. KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1337, ~4520, ~4674. Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.
+- Later: move the remaining private-field checks onto contract functions, a few per run. Biggest left: `_overlay_text.text` (20 uses), `_roll_text.visible` (14), `_ending_button.text` (13). (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1337, ~4520, ~4674. Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.
 
 Note for slice 2b (code review): the shape widget must expose its kept / stake / gone counts and red, so
 `shown_years()` can rebuild the same glyph string `sim.years_line()` returns.
