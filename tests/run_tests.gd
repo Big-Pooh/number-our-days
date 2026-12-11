@@ -134,6 +134,7 @@ func _run() -> void:
 	await _test_sky_alone_enter()
 	_test_ending_polish_texts()
 	_test_ending_card_words()
+	_test_playtest2_copy()
 	await _test_no_stranger_card()
 	_test_ending_label_honesty()
 	_test_compliance_floor_measure()
@@ -5709,9 +5710,10 @@ func _test_ending_polish_texts() -> void:
 	for e: Dictionary in content["endings"]["endings"]:
 		if String(e["id"]) == "dead_air":
 			dead_air = e
-	# INTENT CHANGE (Ending card words (a), 2026-12-10, allowed by the item): the narrative's shorter Dead Air text,
-	# still verbatim and still ending on "the Board calls it a test" (first-time player).
-	check(String(dead_air.get("text", "")) == "Every screen shows what the Glass shows. Nobody can read it. Neither can you. The Board calls it a test.", "ending polish: Dead Air text verbatim")
+	# INTENT CHANGE (Ending card words (a), 2026-12-10, allowed by the item): the narrative's shorter Dead Air text.
+	# INTENT CHANGE (Playtest #2 copy (c), 2026-12-11, allowed by the item; QA: update text pins, never loosen): the
+	# narrative's dread beat replaces "The Board calls it a test."; still an exact verbatim comparison.
+	check(String(dead_air.get("text", "")) == "Every screen shows what the Glass shows. Nobody can read it. Neither can you. By lunch, the music is back.", "ending polish: Dead Air text verbatim")
 	check(String(content["endings"]["roll_call"]["dead"]) == "{name}  -  {spent} {currency} taken  -  {dead}", "ending polish: roll_call.dead says 'taken'")
 	var sim := play(9, "approve_all", _all("refuse"), true)
 	sim.named_years[String(content["citizens"]["named"][0]["id"])] = 0.0
@@ -5726,11 +5728,15 @@ func _test_ending_card_words() -> void:
 	var by_id := {}
 	for e: Dictionary in content["endings"]["endings"]:
 		by_id[String(e["id"])] = e
-	check(String(by_id["dead_air"]["text"]).ends_with("The Board calls it a test."), "card words: Dead Air still ends 'The Board calls it a test.'")
+	# INTENT CHANGE (Playtest #2 copy (c), 2026-12-11, allowed by the item): Dead Air now ends on the dread beat
+	# "By lunch, the music is back." (narrative 12-10) instead of the Board line; same ends_with comparison.
+	check(String(by_id["dead_air"]["text"]).ends_with("By lunch, the music is back."), "card words: Dead Air ends 'By lunch, the music is back.'")
 	check(String(by_id["rubber_stamp"]["text"]) == "The Board sends you a new stamp with your name on it. It has only one word. You barely notice.", "card words: Rubber Stamp text verbatim (keeps 'It has only one word.')")
 	var rc: Dictionary = content["endings"]["recap"]
 	var tray := String(rc.get("ending_lines", {}).get("empty_tray", ""))
-	check(tray == "The tray was empty. You had approved {approved} files.", "card words: Empty Tray recap line verbatim")
+	# INTENT CHANGE (Playtest #2 copy (b), 2026-12-11, allowed by the item): the narrative's line, which never reads
+	# "1 files"; still an exact verbatim comparison.
+	check(tray == "Stamps on record: {approved}. Plus one.", "card words: Empty Tray recap line verbatim")
 	check(not tray.to_lower().contains("planet") and not tray.to_lower().contains("plant") and not tray.to_lower().contains("dead"), "card words: Empty Tray recap line makes no planet claim")
 	# A run that ends Empty Tray gets the line, filled in, right after the directives line; any other ending does not.
 	var vents_late := ["comply", "comply", "comply", "comply", "comply", "comply", "fudge"]
@@ -5748,6 +5754,28 @@ func _test_ending_card_words() -> void:
 	(bare["endings"]["recap"] as Dictionary).erase("ending_lines")
 	var b := ShiftSim.new(bare, 3)
 	check(b.recap().size() == 2, "card words: no ending_lines in data -> no extra recap line")
+
+
+## Playtest #2 copy, 2026-12-11 (streamliner 12-10 P3): the pip legend names whom the hollow pip costs, in the
+## same word the file uses before level years; the Empty Tray line never pluralises; Mira's day-2 note
+## remembers the desk (day 2 is her second visit, so "last time" is always true).
+func _test_playtest2_copy() -> void:
+	var legend := String(content["calibration"].get("pip_legend", ""))
+	check(legend == "o = Vitality this costs them", "copy: pip legend verbatim")
+	var pre_years_ok := true
+	for lv: Dictionary in content["calibration"]["levels"]:
+		if String(lv["id"]) == "years":
+			break
+		pre_years_ok = pre_years_ok and legend.contains(String(lv["years_label"]))
+	check(pre_years_ok, "copy: the legend uses the file's own years word at every level it is shown (before years)")
+	var tray := String(content["endings"]["recap"]["ending_lines"]["empty_tray"])
+	for n in [0, 1, 2, 7]:
+		var line := tray.replace("{approved}", str(n))
+		check(not line.contains("{") and not line.contains(" files") and not line.contains(" 1 "), "copy: Empty Tray line reads cleanly for %d: %s" % [n, line])
+	var mira: Dictionary = content["citizens"]["named"][0]
+	var notes: Array = mira["requests_by_day"]
+	check(String(mira["id"]) == "mira" and String(notes[1]["note"]) == "Same desk as last time. Good. I keep dreaming of the old river. Something kinder, please." and String(notes[1]["request"]) == "dream_sleep", "copy: Mira's day-2 note verbatim, still on the dream request")
+	check(not String(notes[0]["note"]).contains("last time"), "copy: Mira's day-1 note does not claim an earlier visit")
 
 
 ## Ending card words (c), 2026-12-10: when no approved unnamed citizen died, the roll call is titled
