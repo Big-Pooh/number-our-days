@@ -100,6 +100,8 @@ func _run() -> void:
 	_test_shift_summary()
 	_test_words_pass()
 	await _test_desk_shift_summary()
+	_test_cited_summary_line()
+	await _test_desk_cited_and_peeks_left()
 	_test_glass_yesterday_cue()
 	_test_status_line()
 	await _test_intro_wording()
@@ -3056,6 +3058,150 @@ func _test_desk_shift_summary() -> void:
 	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
 	var ft: String = desk.shown_card()
 	check(ft.contains(fresh.summary_title()) and ft.contains(fresh.shift_summary()[0]) and fresh.shift_summary()[0].contains(" of %d " % fresh.cases.size()) and fresh.shift_summary()[2] == String(content["shifts"]["summary"]["board_mood"][0]["text"]), "after Start over, shift 1's summary shows day-1 counts and a pleased Board")
+	desk.queue_free()
+	await process_frame
+
+
+## Playtest pass day 3, candidates (2) and (4): the shift summary names the latest cited stranger
+## (summary.cited_file), and the Glass button says how many looks are left (glass.json peeks_left).
+func _test_cited_summary_line() -> void:
+	var tpl := String(content["shifts"].get("summary", {}).get("cited_file", ""))
+	check(tpl == "On your record: {name}.", "summary.cited_file is the exact line with {name} (%s)" % tpl)
+	check(String(content["glass"].get("peeks_left", "")) == "({n} left)", "glass.json peeks_left is the exact '({n} left)'")
+	# A clean shift names nobody; before any decision too.
+	var clean := ShiftSim.new(Content.load_all(), 77)
+	clean.start_shift()
+	check(clean.cited_summary_line() == "", "no decisions yet: no cited line")
+	for c: Dictionary in clean.cases:
+		clean.decide(c, Rules.correct_verdict(c, clean.shift["rules"]))
+	check(clean.citations_on_day(1) == 0 and clean.cited_summary_line() == "", "a clean shift: no cited line")
+	# Every shift: wrong verdicts on unnamed files name the LATEST one; Mira alone names nobody.
+	var latest_ok := true
+	var mira_ok := true
+	var fresh_ok := true
+	var seen := 0
+	var sim := ShiftSim.new(Content.load_all(), 77)
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		fresh_ok = fresh_ok and _check_soft(sim.cited_summary_line() == "", "day %d: a new shift starts with no cited line" % sim.day)
+		var last_wrong := ""
+		var mira_wrong := false
+		for c: Dictionary in sim.cases:
+			var correct := Rules.correct_verdict(c, sim.shift["rules"])
+			var wrong := "deny" if correct == "approve" else "approve"
+			if bool(c["named"]):
+				sim.decide(c, wrong)  # Mira's wrong stamp is cited but never named here
+				mira_wrong = true
+			elif d % 2 == 0:
+				sim.decide(c, wrong)
+				last_wrong = String(c["name"])
+			else:
+				sim.decide(c, correct)
+		if last_wrong != "":
+			seen += 1
+			latest_ok = latest_ok and _check_soft(sim.cited_summary_line() == tpl.replace("{name}", last_wrong), "day %d: names the latest cited stranger (%s)" % [sim.day, sim.cited_summary_line()])
+		elif mira_wrong:
+			mira_ok = mira_ok and _check_soft(sim.cited_summary_line() == "", "day %d: only Mira cited -> no cited line" % sim.day)
+		sim.choose_directive("comply")
+		sim.end_shift()
+	check(fresh_ok, "the cited line is per shift (empty at every shift start)")
+	check(latest_ok and seen >= 3, "shifts with wrong stranger stamps name the latest one (%d shifts)" % seen)
+	check(mira_ok, "a shift where only Mira's file was cited has no cited line (she has her own)")
+	# Pure: calling it changes nothing, twice gives the same line.
+	var a := ShiftSim.new(Content.load_all(), 5)
+	a.start_shift()
+	var c0: Dictionary = a.cases[a.cases.size() - 1]
+	a.decide(c0, "deny" if Rules.correct_verdict(c0, a.shift["rules"]) == "approve" else "approve")
+	var before := JSON.stringify(a.scores) + str(a.history.size())
+	var l1 := a.cited_summary_line()
+	check(l1 == a.cited_summary_line() and before == JSON.stringify(a.scores) + str(a.history.size()), "cited_summary_line is pure")
+	# Missing data: no line, no count.
+	var bare_content: Dictionary = Content.load_all().duplicate(true)  # load_all may share its dict: never mutate it
+	(bare_content["shifts"]["summary"] as Dictionary).erase("cited_file")
+	(bare_content["glass"] as Dictionary).erase("peeks_left")
+	var bare := ShiftSim.new(bare_content, 77)
+	bare.start_shift()
+	for c: Dictionary in bare.cases:
+		bare.decide(c, "deny" if Rules.correct_verdict(c, bare.shift["rules"]) == "approve" else "approve")
+	check(bare.cited_summary_line() == "" and bare.glass_peeks_left_label() == "", "missing cited_file / peeks_left: no line, no count")
+	# Peeks left: 1, then 0 after the one peek, back to 1 next shift.
+	var p := ShiftSim.new(Content.load_all(), 77)
+	p.start_shift()
+	var one := p.glass_peeks_left_label()
+	p.peek_glass()
+	var zero := p.glass_peeks_left_label()
+	for c: Dictionary in p.cases:
+		p.decide(c, Rules.correct_verdict(c, p.shift["rules"]))
+	p.choose_directive("comply")
+	p.end_shift()
+	p.start_shift()
+	check(one == "(1 left)" and zero == "(0 left)" and p.glass_peeks_left_label() == "(1 left)", "peeks left: (1 left) -> (0 left) after the peek -> (1 left) next shift")
+
+
+func _test_desk_cited_and_peeks_left() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	# QA: the placeholder label set at build time is replaced before the desk shows.
+	check(String(desk._glass_btn.text).ends_with("(1 left)  (G)"), "after Begin the Glass button already shows the count (%s)" % desk._glass_btn.text)
+	var btn_ok := true
+	var fits := true
+	var card_ok := true
+	var sim := ShiftSim.new(Content.load_all(), 77)
+	desk.sim = sim
+	for d in SLICE_DAYS:
+		desk._show_intro()
+		await process_frame
+		var col: Control = desk._glass_btn.get_parent()
+		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s (1 left)  (G)" % sim.glass_noun(), "day %d: Glass button '%s'" % [sim.day, desk._glass_btn.text])
+		desk._peek()
+		await process_frame
+		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s (0 left)  (G)" % sim.glass_noun() and desk._glass_btn.disabled, "day %d: after the peek the button says (0 left) and is off" % sim.day)
+		fits = fits and _check_soft(desk._glass_btn.get_combined_minimum_size().x <= col.size.x, "day %d: Glass button text fits its column" % sim.day)
+		# Wrong verdicts on every file: the summary names the latest cited stranger, before Mira's line.
+		for c: Dictionary in sim.cases:
+			var correct := Rules.correct_verdict(c, sim.shift["rules"])
+			sim.decide(c, "deny" if correct == "approve" else "approve")
+		sim.choose_directive("refuse")
+		sim.end_shift()
+		desk._show_summary()
+		await process_frame
+		var cited := sim.cited_summary_line()
+		var txt: String = desk.shown_card()
+		var named := sim.named_summary_lines()
+		card_ok = card_ok and _check_soft(cited != "" and txt.contains(cited) and (named.is_empty() or txt.find(cited) < txt.find(named[0])), "day %d: summary shows '%s' before Mira's line" % [sim.day, cited])
+		fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: summary with the cited line fits without scrolling" % sim.day)
+	check(btn_ok, "Glass button reads (1 left) at every shift start and (0 left) after the peek")
+	check(card_ok, "every shift summary names the latest cited stranger, before Mira's line")
+	check(fits, "Glass button and the summary with a cited line fit at every shift (1280x720)")
+	# Worst case: the longest generated-name length plus 3 letters as the cited name, with Mira's most worn line.
+	var w := ShiftSim.new(Content.load_all(), 77)
+	desk.sim = w
+	w.start_shift()
+	w.named_years["mira"] = 0.01
+	_play_shift(w, "approve", true, "refuse")
+	var longest := 0
+	for h: Dictionary in w.history:
+		longest = maxi(longest, String(h["name"]).length())
+	for f: String in content["citizens"]["first_names"]:
+		for l: String in content["citizens"]["last_names"]:
+			longest = maxi(longest, f.length() + 1 + l.length())
+	for i in range(w.history.size() - 1, -1, -1):
+		if bool(w.history[i]["cited"]) and not bool(w.history[i]["named"]):
+			w.history[i]["name"] = "W".repeat(longest + 3)
+			break
+	desk._show_summary()
+	await process_frame
+	check(w.cited_summary_line().contains("WWW") and desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "summary fits with a cited name 3 letters longer than any generated name and Mira's most worn line")
+	# Start over resets the count on the button.
+	desk._show_ending()
+	_skip_reveal(desk)
+	desk.handle_key(KEY_ENTER)
+	await process_frame
+	check(String(desk._glass_btn.text).contains("(1 left)"), "Start over: the Glass button says (1 left) again")
 	desk.queue_free()
 	await process_frame
 
