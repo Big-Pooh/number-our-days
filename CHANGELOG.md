@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Under the hood: the ending card's Skip / Start over button is now checked through what the desk shows via the test contract (nothing looks different).
 - Under the hood: the shift cards (intro, directive, summary, ending) are now checked through what the desk shows via the test contract (nothing looks different).
 - Under the hood: the City View checks (its line and the denied line) now read what the desk shows through the test contract, and a request note's brackets are proven to show literally (nothing looks different).
 - Clearer words: the price note now reads "(ring) = Vitality this costs them"; the Empty Tray recap says "Stamps on record: N. Plus one."; Dead Air ends "By lunch, the music is back."; on day 2 Mira says "Same desk as last time. Good."

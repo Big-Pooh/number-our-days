@@ -24,6 +24,7 @@ edit the checks.
 | `shown_glass()` | the Glass label's text (peek line or quiet line), also before any peek. |
 | `shown_glass_denied()` | the denied line under the Glass peek line; "" when it is hidden. |
 | `shown_card()` | the overlay card's text (intro, directive, summary or ending card): `get_parsed_text()` (tags stripped, escapes undone), whether or not the overlay is up (like the raw reads it replaced). The roll call and Mira's ending line are separate widgets. |
+| `shown_ending_button()` | the ending card's button label (`SKIP_TEXT` during the names reveal, else `START_OVER_TEXT`); "" when there is no ending button, it was taken off the button row (a later card cleared it, same frame included), or it or its row is hidden. Ignores `_overlay.visible`, like `shown_card()`. |
 
 ## Migrated checks (slice 1, 2026-12-10)
 All in tests/run_tests.gd; intent kept, each now exact equality (was `contains`):
@@ -66,9 +67,18 @@ Each carries an `INTENT CHANGE (Test contract slice 4 ...)` comment; same needle
 46. "concluded UI: a concluded file last in the shift does not hide the last stamp's citation on the directive card".
 Why not weaker: every needle is data text that the desk wraps in markup but never splits (all data passes through `_bb_escape` whole), so a raw match is a displayed match. KEEP RAW on purpose: the three "a held / Ctrl Enter does not press" equality checks (raw equality is stricter than displayed equality for "nothing changed"), the desk-intro checks around ~3309-3328 (they check `[b]` and the `[lb]` escape; a displayed-text check "[1] file waits." was ADDED next to the escape one), and the summary's `[i]` italics half. Geometry checks on `_overlay_text` (content height, rects, modulate) stay on the widget.
 
+## Contract slice 5: migrated checks (2026-12-11 09:16Z)
+Each carries an `INTENT CHANGE (Test contract slice 5 ...)` comment; same comparison, now through `shown_ending_button()`:
+47-50. reveal (`_test_desk_ending_reveal` area, run_tests.gd ~5496-5534): "while the sky is alone the button already says Skip", "skippable once the sky has settled, and the button says Skip", "after the skip the roll-up is still pending, the button says Start over", "done at N s, the button says Start over".
+51-55. sky alone (~5712-5753): "the button is shown and says Skip from the first frame", "an Enter right as the card opens is ignored", "after the skip the button ... says Start over", "a click skips too ...", "after the full reveal the button ... says Start over".
+56-57. card words (~5876-5881): the 0-dead card shows Start over after the full reveal / after a skip.
+58-59. ending card (~5958-5963): the first press skips the reveal (before: Skip, after: Start over).
+Why not weaker: same `==` against the same constants; the helper additionally needs the button to be on the row and visible (stricter for the six sites that did not already assert `_ending_button.visible`). 6 contract pins in `_test_desk_contract` (no button, Skip, hidden button, hidden row, Start over, cleared by a later card in the same frame).
+KEEP RAW on purpose: the `_roll_text.visible_characters` reads (reveal timing/mechanics, not displayed text) and the roll call `visible` checks for now (a `shown_roll_call()` is a possible next slice).
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
-- Later: move the remaining private-field checks onto contract functions, a few per run. Biggest left: `_roll_text.visible` (14), `_ending_button.text` (13). (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.
+- Later: move the remaining private-field checks onto contract functions, a few per run. Biggest left: `_roll_text.visible` (14; most are `visible_characters` reveal mechanics that stay raw, ~3 are roll-call visibility). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.
 
 Note for slice 2b (code review): the shape widget must expose its kept / stake / gone counts and red, so
 `shown_years()` can rebuild the same glyph string `sim.years_line()` returns.

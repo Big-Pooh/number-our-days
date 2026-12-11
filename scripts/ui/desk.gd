@@ -1494,6 +1494,17 @@ func shown_card() -> String:
 	return _overlay_text.get_parsed_text()
 
 
+## The ending card's button label ("Skip" during the names reveal, else "Start over"); "" when there is no
+## ending button, it was taken off the row (a later card cleared the buttons), or it or its row is hidden.
+## Like shown_card(), it ignores whether the overlay itself is up.
+func shown_ending_button() -> String:
+	if not is_instance_valid(_ending_button) or _ending_button.get_parent() != _overlay_buttons:
+		return ""
+	if not _ending_button.visible or not _overlay_buttons.visible:
+		return ""
+	return _ending_button.text
+
+
 ## The years segment of a file's BBCode: the "Wellness N" row, after YEARS_SEP.
 func _years_shown_in(txt: String) -> Dictionary:
 	var out := {"line": "", "red": false}
