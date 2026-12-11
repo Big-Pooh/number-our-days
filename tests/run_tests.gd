@@ -62,6 +62,7 @@ func _run() -> void:
 	await _test_desk_recalibration()
 	_test_heartbeat_sim()
 	await _test_desk_heartbeat()
+	_test_reveal_swap()
 	_test_web_export_config()
 	_test_smoke_trace()
 	_test_smoke_trace_stamp()
@@ -1390,6 +1391,39 @@ func _test_desk_heartbeat() -> void:
 	check(heard_days > 0, "the heartbeat was heard on at least one shift")
 	desk.queue_free()
 	await process_frame
+
+
+## Reveal swap in place, slice 1 (2026-12-11, pillar 5; sim only): ShiftSim.reveal_from_level() names the
+## level file 1 would wait at on a day whose labels change from heartbeat.from_level on (day 5 years, day 7
+## truth), and the display functions take an explicit level without changing today's words. The desk swap
+## itself is BLOCKED on 3 protected checks (see docs/BACKLOG.md).
+func _test_reveal_swap() -> void:
+	var content := Content.load_all()
+	var sim := ShiftSim.new(content, 7)
+	var froms := {}
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		froms[sim.day] = sim.reveal_from_level()
+		for c: Dictionary in sim.cases:
+			sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
+		sim.choose_directive(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"])
+		sim.end_shift()
+	check(froms.get(5, "?") == "retired" and froms.get(7, "?") == "years", "reveal: day 5 waits at 'retired', day 7 at 'years' (got %s)" % str(froms))
+	var others_empty := true
+	for d: int in froms:
+		if d != 5 and d != 7:
+			others_empty = others_empty and String(froms[d]) == ""
+	check(others_empty, "reveal: no other day waits at an old level")
+	# Pure: an explicit level changes only the words, never today's.
+	var s2 := ShiftSim.new(content, 7)
+	while s2.day < 5:
+		s2.start_shift()
+		if s2.day < 5:
+			s2.end_shift()
+	var c5: Dictionary = s2.cases[0]
+	check(s2.years_line(c5, -1.0, "retired").begins_with("Vitality ") and not s2.years_as_number("retired"), "reveal: years_line at 'retired' is pips under Vitality")
+	check(s2.price_text(c5["request"], "retired") == "%d Comfort Credits" % int(c5["request"]["credits"]), "reveal: price_text at 'retired' is credits only")
+	check(s2.years_line(c5).begins_with("Years left ") and s2.price_text(c5["request"]).contains(" Years ("), "reveal: today's words unchanged by the level argument")
 
 
 ## Web export check (2026-12-03): the preset the daily export uses, and the export staying out of

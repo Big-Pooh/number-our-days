@@ -61,8 +61,18 @@ func calibration_id() -> String:
 	return String(shift.get("calibration", "none"))
 
 
-func labels() -> Dictionary:
-	return Content.labels_for(content, calibration_id())
+func labels(level := "") -> Dictionary:
+	return Content.labels_for(content, level if level != "" else calibration_id())
+
+
+## The calibration level the file shows until the clerk first touches its price on a day the labels
+## change from level heartbeat.from_level on (years, truth): the previous shift's level, so the reveal is
+## something the player does (pillar 5; "Reveal swap in place"). "" on any other day (the file shows
+## today's level from the start). Pure: display only, the rules and scores never read it.
+func reveal_from_level() -> String:
+	if not heartbeat_active() or calibration_changes().is_empty():
+		return ""
+	return String(Content.shift_for_day(content, day - 1).get("calibration", "none"))
 
 
 ## Labels that changed since the previous shift, in data/calibration.json key order:
@@ -341,10 +351,10 @@ func heartbeat_active() -> bool:
 ## The price line on a file. Before calibration renames the currency: "30 Comfort Credits". After: the
 ## new unit first, the friendly credits kept in brackets so credit rules stay checkable:
 ## "1.5 Years (30 Comfort Credits)". The friendly name is the first calibration level's currency.
-func price_text(req: Dictionary) -> String:
+func price_text(req: Dictionary, level := "") -> String:
 	var levels: Array = content["calibration"]["levels"]
 	var friendly := String(levels[0]["labels"].get("currency", "")) if not levels.is_empty() else ""
-	var cur := String(labels().get("currency", friendly))
+	var cur := String(labels(level).get("currency", friendly))
 	var credits := "%d %s" % [int(req.get("credits", 0)), friendly]
 	if cur == friendly:
 		return credits
@@ -500,26 +510,28 @@ func years_left(case: Dictionary) -> float:
 ## sees a share of a life, not a lifespan. value < 0 = the file as dealt: before the number, the pips this
 ## approval would remove are hollow (PIP_STAKE). value >= 0 = that many years (the desk's countdown): kept
 ## pips and gone pips only.
-func years_line(case: Dictionary, value := -1.0) -> String:
+func years_line(case: Dictionary, value := -1.0, level := "") -> String:
 	var v := years_left(case) if value < 0.0 else value
-	if years_as_number():
-		return "%s %.1f" % [years_label(), v]
+	if years_as_number(level):
+		return "%s %.1f" % [years_label(level), v]
 	var kept := vitality_pips(case, v)
 	var stake := 0
 	if value < 0.0:
 		kept = vitality_pips(case, years_after(case, "approve"))
 		stake = vitality_pips(case, v) - kept
-	return "%s %s%s%s" % [years_label(), PIP_KEPT.repeat(kept), PIP_STAKE.repeat(stake), PIP_GONE.repeat(PIPS - kept - stake)]
+	return "%s %s%s%s" % [years_label(level), PIP_KEPT.repeat(kept), PIP_STAKE.repeat(stake), PIP_GONE.repeat(PIPS - kept - stake)]
 
 
 ## True from calibration level NUMBER_FROM_LEVEL ("years") on: the file shows its years as a number.
-func years_as_number() -> bool:
+## level = "" means today's level (as in labels(), years_line(), years_label(), pips_red()).
+func years_as_number(level := "") -> bool:
+	var lvl_id := level if level != "" else calibration_id()
 	var levels: Array = content["calibration"]["levels"]
 	var from_i := levels.size()
 	for i in levels.size():
 		if String(levels[i]["id"]) == NUMBER_FROM_LEVEL:
 			from_i = i
-		if String(levels[i]["id"]) == calibration_id():
+		if String(levels[i]["id"]) == lvl_id:
 			return i >= from_i
 	return false
 
@@ -557,16 +569,17 @@ func _raw_pips(case: Dictionary, years: float) -> int:
 
 ## True when the pips show red: before the number comes back, exactly when approving this file would
 ## leave it under PROTECT_THRESHOLD_YEARS (the same test as decide()'s conscience check). Pure.
-func pips_red(case: Dictionary) -> bool:
-	if years_as_number():
+func pips_red(case: Dictionary, level := "") -> bool:
+	if years_as_number(level):
 		return false
 	return float(case.get("years_left", 0.0)) - float(case.get("request", {}).get("years_cost", 0.0)) < PROTECT_THRESHOLD_YEARS
 
 
 ## The word before a file's years (data/calibration.json levels[].years_label for today's level).
-func years_label() -> String:
+func years_label(level := "") -> String:
+	var lvl_id := level if level != "" else calibration_id()
 	for lvl: Dictionary in content["calibration"]["levels"]:
-		if String(lvl["id"]) == calibration_id():
+		if String(lvl["id"]) == lvl_id:
 			return String(lvl.get("years_label", ""))
 	return String(content["calibration"]["levels"][0].get("years_label", ""))
 
