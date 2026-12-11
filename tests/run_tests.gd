@@ -5010,7 +5010,7 @@ func _test_desk_roll_call() -> void:
 	# INTENT CHANGE (Test contract slice 6, 2026-12-11, allowed by the item): was _roll_text/_roll_named.visible; now the
 	# displayed text through the contract (visible AND non-empty: stricter), and the list read below is the displayed one.
 	check(desk.shown_roll_call() != "" and desk.shown_roll_named() != "", "ending: roll call shown")
-	var parsed := String(desk.shown_roll_call())
+	var parsed: String = desk.shown_roll_call()
 	# INTENT CHANGE (Ending polish (b), 2026-12-09, allowed by the item): was "the roll call shows its title and
 	# every approved name"; now every DEAD name in full, no living name, and the living as one count line.
 	var all_in := parsed.contains(String(r["title"]))
@@ -5027,8 +5027,8 @@ func _test_desk_roll_call() -> void:
 	check(all_in and parsed.contains(others_line) and desk._reveal_living == n_living, "ending: the roll call shows its title, every dead name in full, no living name, and '%s'" % others_line)
 	check(parsed.contains(BB_MARK), "ending: roll call names shown literally (escaped)")
 	# INTENT CHANGE (Test contract slice 6, 2026-12-11, allowed by the item): was _roll_named.get_parsed_text(); same text, "" if hidden.
-	var named := String(desk.shown_roll_named())
-	check(named.contains(String(r["named"][-1])) and not parsed.contains(String(r["named"][-1])), "ending: Mira's line on its own, after the list: %s" % named)
+	var named: String = desk.shown_roll_named()
+	check(parsed != "" and named.contains(String(r["named"][-1])) and not parsed.contains(String(r["named"][-1])), "ending: Mira's line on its own, after the list: %s" % named)
 	check(desk._roll_text.position.y < desk._roll_named.position.y and desk._roll_named.position.y < desk._overlay_text.position.y, "ending: roll call, then Mira, then the ending text")
 	check(desk._roll_named.get_content_height() <= desk._roll_named.size.y + 1.0, "ending: Mira's line is never cut")
 	check(String(desk._overlay_text.get_parsed_text()).contains(String(sim.ending()["title"])), "ending: the ending text still shows under the roll call")
@@ -5875,7 +5875,7 @@ func _test_no_stranger_card() -> void:
 	desk._show_ending()
 	await process_frame
 	# INTENT CHANGE (Test contract slice 6, 2026-12-11, allowed by the item): was _roll_text.get_parsed_text(); same text, "" if hidden (stricter).
-	var parsed := String(desk.shown_roll_call())
+	var parsed: String = desk.shown_roll_call()
 	check(parsed.contains(String(rcd["title_none"])) and not parsed.contains(String(rcd["title"])), "card words: the 0-dead card shows the no-stranger title: %s" % parsed)
 	desk._sky_tween.custom_step(desk._reveal_total() + 0.1)
 	await process_frame
@@ -6433,10 +6433,14 @@ func _test_desk_contract() -> void:
 	desk._show_ending()
 	var rc: Dictionary = desk.sim.roll_call()
 	desk._roll_text.visible_characters = 1  # as if mid-reveal (this run may have no dead name to reveal)
-	check(desk.shown_roll_call() == String(desk._roll_text.get_parsed_text()) and desk.shown_roll_call().contains(String(rc["title"])),
+	check(desk.shown_roll_call().length() > desk._roll_text.visible_characters and desk.shown_roll_call().contains(String(rc["title"])),
 		"test contract: shown_roll_call() is the whole list mid-reveal, not the revealed part")
 	desk._roll_text.visible_characters = -1
-	check(desk.shown_roll_named().contains(String(rc["named"][-1])) and not desk.shown_roll_named().contains("[b]"), "test contract: shown_roll_named() shows the named line, no BBCode")
+	check(desk.shown_roll_named().contains(String(rc["named"][-1])), "test contract: shown_roll_named() shows the named line")
+	var keep_named := String(desk._roll_named.text)
+	desk._roll_named.text = "[center][b]Planted [lb]named[/b][/center]"
+	check(desk.shown_roll_named() == "Planted [named", "test contract: shown_roll_named() is the displayed line (tags stripped, escapes undone): %s" % desk.shown_roll_named())
+	desk._roll_named.text = keep_named
 	var keep_roll := String(desk._roll_text.text)
 	desk._roll_text.text = "[center][b]Planted [lb]roll[/b][/center]"
 	check(desk.shown_roll_call() == "Planted [roll", "test contract: shown_roll_call() is the displayed list (tags stripped, escapes undone): %s" % desk.shown_roll_call())

@@ -85,9 +85,9 @@ Each carries an `INTENT CHANGE (Test contract slice 6 ...)` comment; same needle
 62. "all-dead roll call lists: <line>" (+ its summary check) -> `shown_roll_call()`.
 63. "ending: nobody approved -> no table, Mira keeps her years": Mira half -> `shown_roll_named()`; the `[table` half stays RAW (markup).
 64. "card words: the 0-dead card shows the no-stranger title" -> `shown_roll_call()`.
-Why not weaker: same parsed text as before whenever the widget is visible, "" when hidden, so every positive check got stricter; the only negative checks on the list ("does not name the living", Mira not in the list) run after check 60 has proven the list is shown.
-KEEP RAW on purpose: "Start over: no roll call on the intro card" and "a summary after an ending card ... no roll call" (they assert hidden AND/OR empty; `shown_roll_call() == ""` means hidden OR empty, which would be weaker); the reveal test's `parsed` (~5474: it is compared with `visible_characters` / `get_total_character_count()`, reveal mechanics); every `visible_characters`, geometry, scroll and `[table` markup check; "ending polish: nobody dead" (calls `_show_roll_call` directly and checks `[table`).
-6 contract pins in `_test_desk_contract` (no ending card, whole list mid-reveal, named line without BBCode, planted text with an escape, hidden widgets with text, a later card in the same frame).
+Why not weaker: same parsed text as before whenever the widget is visible, "" when hidden, so every positive check got stricter; the negative checks on the list ("does not name the living", Mira not in the list) are each AND-ed with a positive needle (or `parsed != ""`) in the same check, so none can pass on an empty string.
+KEEP RAW on purpose: "Start over: no roll call on the intro card" and "a summary after an ending card ... no roll call" (they assert hidden AND/OR empty; `shown_roll_call() == ""` means hidden OR empty, which would be weaker); the reveal test's `parsed` (~5480, compared at ~5498: it is compared with `visible_characters` / `get_total_character_count()`, reveal mechanics); every `visible_characters`, geometry, scroll and `[table` markup check; "ending polish: nobody dead" (calls `_show_roll_call` directly and checks `[table`).
+7 contract pins in `_test_desk_contract` (no ending card, whole list mid-reveal, named line, planted named line with an escape, planted text with an escape, hidden widgets with text, a later card in the same frame).
 With this slice the movable private-field reads are done; the Test contract item closes.
 
 ## Next slices
