@@ -1505,6 +1505,19 @@ func shown_ending_button() -> String:
 	return _ending_button.text
 
 
+## The roll call list on the ending card (title, the dead names, the living count line) as the player reads
+## it once revealed: BBCode stripped, escapes undone, the whole list also mid-reveal (visible_characters is
+## reveal timing, not content); "" when the list is hidden. Like shown_card(), it ignores whether the overlay
+## itself is up.
+func shown_roll_call() -> String:
+	return _roll_text.get_parsed_text() if _roll_text.visible else ""
+
+
+## The named citizen's line under the roll call (Mira, and her fate), parsed the same way; "" when hidden.
+func shown_roll_named() -> String:
+	return _roll_named.get_parsed_text() if _roll_named.visible else ""
+
+
 ## The years segment of a file's BBCode: the "Wellness N" row, after YEARS_SEP.
 func _years_shown_in(txt: String) -> Dictionary:
 	var out := {"line": "", "red": false}
