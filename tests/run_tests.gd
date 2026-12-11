@@ -5492,7 +5492,8 @@ func _test_desk_roll_reveal() -> void:
 	check(desk._roll_text.get_total_character_count() == parsed.length(), "reveal: visible_characters counts the parsed text (table cells add no separator) %d vs %d" % [desk._roll_text.get_total_character_count(), parsed.length()])
 	# INTENT CHANGE (Ending polish (a), 2026-12-09, allowed by the item): was "while the sky is alone the button
 	# still starts over"; now the sky alone is part of the reveal, so the button reads Skip from the first frame.
-	check(desk._ending_button.text == desk.SKIP_TEXT and desk._reveal_skippable(), "reveal: while the sky is alone the button already says Skip")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk.shown_ending_button() == desk.SKIP_TEXT and desk._reveal_skippable(), "reveal: while the sky is alone the button already says Skip")
 	check(is_zero_approx(desk._roll_named.self_modulate.a) and is_zero_approx(desk._overlay_text.self_modulate.a) and is_zero_approx(desk._roll_payoff.self_modulate.a), "reveal: Mira, the payoffs and the ending title wait their turn")
 	check(desk._reveal_total() <= desk.REVEAL_MAX, "reveal: %.1f s <= %.0f s" % [desk._reveal_total(), desk.REVEAL_MAX])
 	# Step past the sky alone to the names (Enter while the sky is alone is checked in _test_sky_alone_enter).
@@ -5501,14 +5502,16 @@ func _test_desk_roll_reveal() -> void:
 	check(desk._roll_text.visible_characters == marks[0] and desk._heartbeat.plays == plays0 + 1, "reveal: the first dead name appears with one beat")
 	tw.custom_step(desk._reveal_dead_step() * 1.0)
 	check(desk._roll_text.visible_characters == marks[1], "reveal: then the next dead name")
-	check(desk._reveal_skippable() and desk._ending_button.text == desk.SKIP_TEXT, "reveal: skippable once the sky has settled, and the button says Skip")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk._reveal_skippable() and desk.shown_ending_button() == desk.SKIP_TEXT, "reveal: skippable once the sky has settled, and the button says Skip")
 	# Enter mid-sequence: everything shows at once, still on the ending card; the roll-up follows.
 	check(desk.handle_key(KEY_ENTER), "reveal: Enter skips the reveal")
 	var all_in: bool = not tw.is_valid() and desk._roll_text.visible_characters == -1 and desk._overlay.anchor_left == 0.0 and is_zero_approx(desk._ending_sky.strength)
 	for t: Control in desk._ending_words():
 		all_in = all_in and is_equal_approx(t.modulate.a, 1.0) and is_equal_approx(t.self_modulate.a, 1.0)
 	check(all_in and String(desk._overlay_text.get_parsed_text()).contains(String(sim.ending()["title"])), "reveal: after the skip the whole ending card shows")
-	check(desk._roll_tween != null and desk._roll_tween.is_valid() and desk._ending_button.text == desk.START_OVER_TEXT, "reveal: after the skip the roll-up is still pending, the button says Start over")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk._roll_tween != null and desk._roll_tween.is_valid() and desk.shown_ending_button() == desk.START_OVER_TEXT, "reveal: after the skip the roll-up is still pending, the button says Start over")
 	check(not desk._reveal_skippable() and desk.handle_key(KEY_ENTER) and desk._overlay.anchor_left == 0.5, "reveal: the next Enter starts over")
 	await process_frame
 	# Full sequence, stepped: Mira (dead: flatline) before the silence, the title last, total <= REVEAL_MAX.
@@ -5527,7 +5530,8 @@ func _test_desk_roll_reveal() -> void:
 	tw.custom_step(desk.REVEAL_SILENCE)
 	check(desk._overlay_text.self_modulate.a > 0.0 and desk._overlay_text.self_modulate.a < 1.0, "reveal: the ending title fades in after the silence")
 	tw.custom_step(desk.REVEAL_FADE)
-	check(is_equal_approx(desk._overlay_text.self_modulate.a, 1.0) and not tw.is_running() and desk._ending_button.text == desk.START_OVER_TEXT, "reveal: done at %.1f s, the button says Start over" % total)
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(is_equal_approx(desk._overlay_text.self_modulate.a, 1.0) and not tw.is_running() and desk.shown_ending_button() == desk.START_OVER_TEXT, "reveal: done at %.1f s, the button says Start over" % total)
 	# Worst case: every approved name dead stays within REVEAL_MAX.
 	var s3 := play(9, "approve_all", _all("comply"), true)
 	for h: Dictionary in s3.history:
@@ -5704,9 +5708,11 @@ func _test_sky_alone_enter() -> void:
 	await process_frame
 	var tw: Tween = desk._sky_tween
 	check(tw.is_running() and tw.get_total_elapsed_time() < desk.SKY_FADE_IN + desk.SKY_HOLD, "sky alone: the test starts while the sky is alone (%.2f s)" % tw.get_total_elapsed_time())
-	check(desk._ending_button.visible and desk._overlay_buttons.visible and desk._ending_button.text == desk.SKIP_TEXT, "sky alone: the button is shown and says Skip from the first frame")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk._ending_button.visible and desk._overlay_buttons.visible and desk.shown_ending_button() == desk.SKIP_TEXT, "sky alone: the button is shown and says Skip from the first frame")
 	# A double Enter/click on Clock out: a press in the first SKIP_ARM seconds does nothing at all.
-	check(desk.handle_key(KEY_ENTER) and desk.sim == sim and tw.is_valid() and tw.is_running() and desk._ending_button.text == desk.SKIP_TEXT, "sky alone: an Enter right as the card opens is ignored (double-press guard)")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk.handle_key(KEY_ENTER) and desk.sim == sim and tw.is_valid() and tw.is_running() and desk.shown_ending_button() == desk.SKIP_TEXT, "sky alone: an Enter right as the card opens is ignored (double-press guard)")
 	tw.custom_step(desk.SKIP_ARM)
 	check(tw.get_total_elapsed_time() < desk.SKY_FADE_IN + desk.SKY_HOLD, "sky alone: still alone after the guard")
 	check(desk.handle_key(KEY_ENTER), "sky alone: Enter is handled")
@@ -5715,7 +5721,8 @@ func _test_sky_alone_enter() -> void:
 	for t: Control in desk._ending_words():
 		all_in = all_in and is_equal_approx(t.modulate.a, 1.0) and is_equal_approx(t.self_modulate.a, 1.0)
 	check(all_in, "sky alone: Enter skips to the whole ending card")
-	check(desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT, "sky alone: after the skip the button is shown and says Start over")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk._ending_button.visible and desk.shown_ending_button() == desk.START_OVER_TEXT, "sky alone: after the skip the button is shown and says Start over")
 	check(desk.handle_key(KEY_ENTER) and desk.sim != sim and int(desk.sim.day) == 1 and desk._overlay.anchor_left == 0.5, "sky alone: the next Enter starts over")
 	await process_frame
 	check(desk._overlay_buttons.get_child_count() == 1 and (desk._overlay_buttons.get_child(0) as Button).visible, "sky alone: after Start over the intro card's button is shown")
@@ -5725,7 +5732,8 @@ func _test_sky_alone_enter() -> void:
 	await process_frame
 	desk._sky_tween.custom_step(desk.SKIP_ARM)
 	desk._overlay_buttons.get_child(0).pressed.emit()
-	check(desk.sim == sim and not desk._sky_tween.is_valid() and desk._roll_text.visible_characters == -1 and desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT, "sky alone: a click skips too, no new run, the button says Start over")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk.sim == sim and not desk._sky_tween.is_valid() and desk._roll_text.visible_characters == -1 and desk._ending_button.visible and desk.shown_ending_button() == desk.START_OVER_TEXT, "sky alone: a click skips too, no new run, the button says Start over")
 	# A skip while the sky is alone still lets a dead Mira flatline, once (QA 12-09: "nobody is seen dying").
 	for n: Dictionary in content["citizens"]["named"]:
 		sim.named_years[String(n["id"])] = 0.0
@@ -5741,7 +5749,8 @@ func _test_sky_alone_enter() -> void:
 	desk._show_ending()
 	await process_frame
 	desk._sky_tween.custom_step(desk._reveal_total() + 0.1)
-	check(not desk._sky_tween.is_running() and desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT and not desk._reveal_skippable(), "sky alone: after the full reveal the button is shown and says Start over")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(not desk._sky_tween.is_running() and desk._ending_button.visible and desk.shown_ending_button() == desk.START_OVER_TEXT and not desk._reveal_skippable(), "sky alone: after the full reveal the button is shown and says Start over")
 	frame.queue_free()
 	await process_frame
 
@@ -5863,11 +5872,13 @@ func _test_no_stranger_card() -> void:
 	check(parsed.contains(String(rcd["title_none"])) and not parsed.contains(String(rcd["title"])), "card words: the 0-dead card shows the no-stranger title: %s" % parsed)
 	desk._sky_tween.custom_step(desk._reveal_total() + 0.1)
 	await process_frame
-	check(desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT and not desk._reveal_skippable(), "card words: after the full reveal the 0-dead card shows Start over")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk._ending_button.visible and desk.shown_ending_button() == desk.START_OVER_TEXT and not desk._reveal_skippable(), "card words: after the full reveal the 0-dead card shows Start over")
 	desk._show_ending()
 	await process_frame
 	_skip_reveal(desk)
-	check(desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT, "card words: after a skip the 0-dead card shows Start over")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk._ending_button.visible and desk.shown_ending_button() == desk.START_OVER_TEXT, "card words: after a skip the 0-dead card shows Start over")
 	frame.queue_free()
 	await process_frame
 
@@ -5944,11 +5955,13 @@ func _test_compliance_floor_measure() -> void:
 ## deletion in this frame, and Enter only presses a lone button.
 func _skip_reveal(desk: Control) -> void:
 	var before: ShiftSim = desk.sim
-	var ok: bool = desk._reveal_skippable() and desk._ending_button.text == desk.SKIP_TEXT
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	var ok: bool = desk._reveal_skippable() and desk.shown_ending_button() == desk.SKIP_TEXT
 	if desk._sky_tween.get_total_elapsed_time() < desk.SKIP_ARM:
 		desk._sky_tween.custom_step(desk.SKIP_ARM)  # past the double-press guard
 	desk._ending_button.pressed.emit()
-	check(ok and desk.sim == before and not desk._reveal_skippable() and desk._ending_button.text == desk.START_OVER_TEXT, "ending card: the first press skips the reveal (no new run)")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(ok and desk.sim == before and not desk._reveal_skippable() and desk.shown_ending_button() == desk.START_OVER_TEXT, "ending card: the first press skips the reveal (no new run)")
 
 
 
@@ -6394,6 +6407,20 @@ func _test_desk_contract() -> void:
 	desk._show_summary()
 	check(desk.shown_card().contains(desk.sim.summary_title()) and not desk.shown_card().contains("[b]") and not desk.shown_card().contains("[center]"),
 		"test contract: shown_card() shows the real summary card's title, no BBCode")
+	# Slice 5 (2026-12-11): the ending card's button label.
+	check(desk.shown_ending_button() == "", "test contract: no ending card yet -> shown_ending_button() is empty")
+	desk._show_ending()
+	check(desk.shown_ending_button() == desk.SKIP_TEXT, "test contract: the ending card's button reads Skip during the reveal")
+	desk._ending_button.visible = false
+	check(desk.shown_ending_button() == "", "test contract: a hidden ending button reads as empty")
+	desk._ending_button.visible = true
+	desk._overlay_buttons.visible = false
+	check(desk.shown_ending_button() == "", "test contract: a hidden button row reads as empty")
+	desk._overlay_buttons.visible = true
+	desk._finish_reveal()
+	check(desk.shown_ending_button() == desk.START_OVER_TEXT, "test contract: after the reveal the button reads Start over")
+	desk._show_intro()
+	check(desk.shown_ending_button() == "", "test contract: once a later card clears the buttons (same frame), the old ending button reads as empty")
 	desk._stop_shake()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
