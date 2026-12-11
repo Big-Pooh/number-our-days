@@ -919,7 +919,8 @@ func _test_desk_polish() -> void:
 	var mark_centre: Vector2 = desk._stamp_mark.get_global_rect().get_center()
 	check(desk._file_ghost.get_global_rect().has_point(mark_centre), "stamp mark sits on the stamped file")
 	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_file() (displayed file text; the name holds no "[" so raw and displayed agree, a name hidden in a tag no longer passes); same comparison.
-	check(not String(desk.sim.cases[1]["name"]).contains("[") and desk.shown_file().contains(String(desk.sim.cases[1]["name"])), "next file is ready at once (sim is not delayed)")
+	check(not String(desk.sim.cases[1]["name"]).contains("["), "test data: case name holds no '[' (so the displayed-text match below is never looser than the raw one)")
+	check(desk.shown_file().contains(String(desk.sim.cases[1]["name"])), "next file is ready at once (sim is not delayed)")
 	check(desk._file_card.position.x > 0.0, "next file slides in after a stamp")
 	await _settle()
 	check(not desk._file_ghost.visible, "ghost is gone after the stamp animation")
@@ -3216,7 +3217,7 @@ func _test_desk_glass_yesterday() -> void:
 	desk.handle_key(KEY_G)
 	await process_frame
 	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass_denied() ("" when hidden; the visible check stays); same comparison.
-	check(desk._glass_denied.visible and desk.shown_glass_denied() == cue + desk.sim.glass_denied_line(), "desk glass: shift 2's first G shows the cued denied line: %s" % desk._glass_denied.text)
+	check(desk._glass_denied.visible and desk.shown_glass_denied() == cue + desk.sim.glass_denied_line(), "desk glass: shift 2's first G shows the cued denied line: %s" % desk.shown_glass_denied())
 	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
 	check(not desk.shown_glass().begins_with(cue), "desk glass: the idle peek line above it has no cue")
 	# Start over (a fresh sim, then the intro): the status bar counts shift 1's files again.
@@ -4760,6 +4761,10 @@ func _test_bb_escape_everywhere() -> void:
 	for e: Dictionary in en["endings"]:
 		e["title"] = String(e["title"]) + " " + BB_MARK
 		e["text"] = String(e["text"]) + " " + BB_MARK
+	for nc: Dictionary in alt["citizens"]["named"]:  # Test contract slice 3: the named file's request note
+		for rq: Dictionary in nc["requests_by_day"]:
+			if rq.has("note"):
+				rq["note"] = String(rq["note"]) + " Note " + BB_MARK
 	en["recap"]["title"] = "Recap " + BB_MARK
 	en["recap"]["files"] = String(en["recap"]["files"]) + " " + BB_MARK
 	en["recap"]["directives"] = String(en["recap"]["directives"]) + " " + BB_MARK
@@ -4793,6 +4798,17 @@ func _test_bb_escape_everywhere() -> void:
 		await process_frame
 		var nm := String(desk.sim.cases[unnamed]["name"])
 		check(String(desk._file_text.get_parsed_text()).contains(nm), "bb escape: citizen name shown literally (%s)" % nm)
+	var named_i := -1
+	for i in desk.sim.cases.size():
+		if bool(desk.sim.cases[i]["named"]) and desk.sim.request_note(desk.sim.cases[i]) != "":
+			named_i = i
+			break
+	check(named_i >= 0, "bb escape: shift 1 deals a named file with a request note")
+	if named_i >= 0:
+		desk.case_index = named_i
+		desk._show_case()
+		await process_frame
+		check(desk.shown_file().contains(" Note " + BB_MARK), "bb escape: the named file's request note shown literally: %s" % desk.shown_file())
 	# The citation slip: data title/footer/file label and the sim's name/lines.
 	var slip := {"title": "Cite " + BB_MARK, "name": "Name " + BB_MARK, "lines": ["Line " + BB_MARK], "footer": "Foot " + BB_MARK}
 	desk._show_citation(slip, 1)

@@ -1477,8 +1477,8 @@ func shown_consequence() -> String:
 	return _consequence.text
 
 
-## The Glass panel's main line (the peek line, or the quiet line), whether or not the panel is open, so a
-## check can also prove what it would show.
+## The Glass label's text (the peek line, or the quiet line), also before any peek, so a check can prove
+## what the Glass would show.
 func shown_glass() -> String:
 	return _glass_text.text
 
