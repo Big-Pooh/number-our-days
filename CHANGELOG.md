@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The end-of-shift card names the latest stranger you were cited for ("On your record: {name}."); the Glass button shows how many looks are left this shift ("(1 left)", then "(0 left)").
 - Under the hood: the ending card's roll call and Mira's line are now checked through what the desk shows via the test contract; this closes the test-contract work (nothing looks different).
 - Under the hood: the ending card's Skip / Start over button is now checked through what the desk shows via the test contract (nothing looks different).
 - Under the hood: the shift cards (intro, directive, summary, ending) are now checked through what the desk shows via the test contract (nothing looks different).

@@ -3062,9 +3062,6 @@ func _test_desk_shift_summary() -> void:
 	await process_frame
 
 
-## Glass carry-over clarity (sim): the "Yesterday: " cue (data/glass.json yesterday_cue) is given exactly
-## when the line shown is about a citizen stamped on the PREVIOUS shift: never on day 1, never for today's
-## stamps, never for idle lines, and for the denied line only when that line shows. No rng.
 ## Playtest pass day 3, candidates (2) and (4): the shift summary names the latest cited stranger
 ## (summary.cited_file), and the Glass button says how many looks are left (glass.json peeks_left).
 func _test_cited_summary_line() -> void:
@@ -3148,6 +3145,8 @@ func _test_desk_cited_and_peeks_left() -> void:
 	await process_frame
 	desk._title_screen.begin_button.pressed.emit()
 	await process_frame
+	# QA: the placeholder label set at build time is replaced before the desk shows.
+	check(String(desk._glass_btn.text).ends_with("(1 left)  (G)"), "after Begin the Glass button already shows the count (%s)" % desk._glass_btn.text)
 	var btn_ok := true
 	var fits := true
 	var card_ok := true
@@ -3207,6 +3206,9 @@ func _test_desk_cited_and_peeks_left() -> void:
 	await process_frame
 
 
+## Glass carry-over clarity (sim): the "Yesterday: " cue (data/glass.json yesterday_cue) is given exactly
+## when the line shown is about a citizen stamped on the PREVIOUS shift: never on day 1, never for today's
+## stamps, never for idle lines, and for the denied line only when that line shows. No rng.
 func _test_glass_yesterday_cue() -> void:
 	var cue := String(content["glass"].get("yesterday_cue", ""))
 	check(cue.strip_edges() != "" and not cue.contains("{"), "glass.json has a plain yesterday_cue")
