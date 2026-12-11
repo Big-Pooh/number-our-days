@@ -1488,6 +1488,12 @@ func shown_glass_denied() -> String:
 	return _glass_denied.text if _glass_denied.visible else ""
 
 
+## The overlay card's text (intro, directive, summary or ending card) as the player reads it: BBCode
+## stripped, escapes undone. The roll call and Mira's line on the ending card are separate widgets.
+func shown_card() -> String:
+	return _overlay_text.get_parsed_text()
+
+
 ## The years segment of a file's BBCode: the "Wellness N" row, after YEARS_SEP.
 func _years_shown_in(txt: String) -> Dictionary:
 	var out := {"line": "", "red": false}
