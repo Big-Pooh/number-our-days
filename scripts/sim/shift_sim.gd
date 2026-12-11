@@ -250,6 +250,20 @@ func shift_summary() -> Array[String]:
 	return out
 
 
+## The end-of-shift card's cited-file line (data/shifts.json summary.cited_file, {name}): the latest UNNAMED
+## file cited this shift, so a wrong stamp has a face (Playtest pass day 3, candidate 2). "" when none was
+## cited, only a named citizen's was (she has her own line), or the key is missing/empty. Pure, no rng.
+func cited_summary_line() -> String:
+	var tpl := String(content["shifts"].get("summary", {}).get("cited_file", ""))
+	if tpl == "":
+		return ""
+	for i in range(history.size() - 1, -1, -1):
+		var h: Dictionary = history[i]
+		if int(h["day"]) == day and bool(h.get("cited", false)) and not bool(h.get("named", false)):
+			return tpl.replace("{name}", String(h["name"]))
+	return ""
+
+
 ## The end-of-shift card's named-citizen lines: one per named citizen whose file came to the desk this shift.
 func named_summary_lines() -> Array[String]:
 	var out: Array[String] = []
@@ -667,6 +681,18 @@ func citations_on_day(p_day: int) -> int:
 		if int(h["day"]) == p_day and bool(h.get("cited", false)):
 			n += 1
 	return n
+
+
+## Looks into the Glass left this shift: 1 until the one peek, then 0.
+func glass_peeks_left() -> int:
+	return 0 if peeked_this_shift else 1
+
+
+## The Glass button's count (data/glass.json peeks_left, {n} = glass_peeks_left()), e.g. "(1 left)";
+## "" when the key is missing or empty. Pure, no rng.
+func glass_peeks_left_label() -> String:
+	var tpl := String(content.get("glass", {}).get("peeks_left", ""))
+	return tpl.replace("{n}", str(glass_peeks_left())) if tpl != "" else ""
 
 
 func peek_glass() -> bool:
