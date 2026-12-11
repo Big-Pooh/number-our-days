@@ -142,11 +142,37 @@ func _run() -> void:
 	_test_compliance_floor_measure()
 	await _test_roll_call_no_wrap()
 	await _test_suite_watchdog()
+	_test_shutdown_settle()
 	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
 	print("%d passed, %d failed" % [passed, failed])
 	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
 	await create_timer(ToneVoice.EXIT_SETTLE_S).timeout
+	await _settle_objects()
 	quit(1 if failed > 0 else 0)
+
+
+## Shutdown hang, part 3 (2026-12-11): on a loaded machine (3 suites on 2 CPUs) 1 run in 3 printed its
+## result and then never exited: the main thread sat in engine teardown joining an engine thread that
+## spun at 55% CPU (gdb, release build). The fixed 0.25 s settle assumes the audio mix thread frees the
+## stopped generator playbacks within ~50 ms; under load it may not have run yet when the engine frees
+## them. So after the fixed settle, wait until the live object count holds still for SETTLE_STABLE_CHECKS
+## checks SETTLE_STEP_MS apart (capped at SETTLE_MAX_MS; the watchdog still covers this wait).
+const SETTLE_STEP_MS := 100
+const SETTLE_STABLE_CHECKS := 5
+const SETTLE_MAX_MS := 10000
+
+
+func _settle_objects() -> void:
+	var start := Time.get_ticks_msec()
+	var last := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var stable := 0
+	while stable < SETTLE_STABLE_CHECKS and Time.get_ticks_msec() - start < SETTLE_MAX_MS:
+		OS.delay_msec(SETTLE_STEP_MS)  # blocks only the main thread; the mix thread keeps running
+		await process_frame
+		var now := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+		stable = stable + 1 if now == last else 0
+		last = now
+	printerr("test suite: objects settled at %d after %d ms" % [last, Time.get_ticks_msec() - start])
 
 
 func check(cond: bool, name: String) -> void:
@@ -4867,6 +4893,17 @@ func _test_desk_concluded() -> void:
 	await process_frame
 	frame.queue_free()
 	await process_frame
+
+
+# ---------- shutdown settle (Shutdown hang, part 3, 2026-12-11) ----------
+
+func _test_shutdown_settle() -> void:
+	var src := FileAccess.get_file_as_string("res://tests/run_tests.gd")
+	var settle := src.find("await _settle_objects()\n\tquit(")
+	check(settle != -1 and src.find("await create_timer(ToneVoice.EXIT_SETTLE_S).timeout\n\tawait _settle_objects()") != -1,
+		"shutdown: the suite waits for the object count to settle right before quit()")
+	check(SETTLE_STABLE_CHECKS >= 3 and SETTLE_STEP_MS >= 50 and SETTLE_MAX_MS <= 30000 and SETTLE_MAX_MS / 1000.0 < SUITE_WATCHDOG_S,
+		"shutdown: settle needs >= 3 quiet checks and stays well inside the watchdog")
 
 
 # ---------- suite watchdog (Suite hang, 2026-12-07) ----------
