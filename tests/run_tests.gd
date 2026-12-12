@@ -143,6 +143,8 @@ func _run() -> void:
 	await _test_roll_call_no_wrap()
 	await _test_suite_watchdog()
 	_test_shutdown_settle()
+	await _test_generator_retire()
+	await _probe_audio_mixer()
 	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
 	# The settle runs BEFORE the result lines so "N passed, M failed" stays the last line (QA 2026-12-11).
 	var objects_before := int(Performance.get_monitor(Performance.OBJECT_COUNT))
@@ -176,6 +178,70 @@ func _settle_objects(objects_before: int) -> void:
 		last = now
 	# stdout, before the result lines: a next hang then shows whether the count was still moving.
 	print("test suite: objects %d before the settle, %d after %d ms" % [objects_before, last, Time.get_ticks_msec() - start])
+
+
+## Shutdown hang, part 6 (2026-12-12): the root cause was a played AudioStreamGenerator freed while the mix
+## thread still mixed its stopped playback (raw pointer, use-after-free; see ToneVoice.RETIRE_MS).
+func _test_generator_retire() -> void:
+	var src := FileAccess.get_file_as_string("res://scripts/ui/tone_voice.gd")
+	var exit_re := RegEx.create_from_string("func _exit_tree\\(\\) -> void:\\s+stop\\(\\)\\s+_player\\.stop\\(\\)\\s+_player\\.stream = null\\s+retire\\(_gen\\)")
+	check(exit_re.search(src) != null, "generator retire: a voice leaving the tree hands its generator to retire()")
+	check(ToneVoice.RETIRE_MS >= 500 and ToneVoice.RETIRE_MS < int(SUITE_WATCHDOG_S * 1000.0),
+		"generator retire: generators are held >= 0.5 s (many mix periods)")
+	var voice := ToneVoice.new()
+	root.add_child(voice)
+	var gen_ref: WeakRef = weakref(voice._gen)
+	var tone := PackedFloat32Array()
+	tone.resize(2205)
+	ToneVoice.add_tone(tone, ToneVoice.MIX_RATE, 0, 440.0, 0.5, 0.02)
+	check(voice.play_mono(tone) and voice._player.playing, "generator retire: the probe voice plays")
+	voice.queue_free()
+	await process_frame
+	await process_frame
+	check(not is_instance_valid(voice) and gen_ref.get_ref() != null,
+		"generator retire: the generator outlives its freed voice (the mix thread may still read it)")
+	# Really wait (never fake the age: releasing early is the bug); the next retire() lets it go.
+	await create_timer(ToneVoice.RETIRE_MS / 1000.0 + 0.05).timeout
+	ToneVoice.retire(null)
+	check(gen_ref.get_ref() == null and ToneVoice.retired_count() == 0,
+		"generator retire: after RETIRE_MS the generator is released")
+
+
+## Shutdown hang, part 6 (2026-12-12): parts 4-5 named the thread a hung exit joins as the dummy audio
+## mix thread, busy from early in the run. Is it stuck inside ONE mix call (an endless loop while it holds
+## the driver lock), or mixing on but slowly? Every AudioServer call that would tell us takes that lock
+## (get_time_since_last_mix would block the suite), so probe without it: play a generator, fill it, and
+## count the frames the mixer pulls in PROBE_MS (ring-buffer reads, lock-free). A healthy dummy mixer pulls
+## ~1 period (4096 frames at 44.1 kHz) every ~93 ms. Diagnostic stdout line only, never a check: a
+## stuck mixer hangs the exit anyway, and this line (test.sh echoes the output on a timeout) says which.
+const PROBE_MS := 600
+
+
+func _probe_audio_mixer() -> void:
+	var gen := AudioStreamGenerator.new()
+	gen.mix_rate = ToneVoice.MIX_RATE
+	gen.buffer_length = 2.0  # > PROBE_MS, so a healthy mixer never runs the buffer dry during the probe
+	var player := AudioStreamPlayer.new()
+	player.stream = gen
+	player.volume_db = -80.0
+	root.add_child(player)
+	player.play()
+	var pb := player.get_stream_playback() as AudioStreamGeneratorPlayback
+	var pulled := -1
+	if pb != null:
+		var silence := PackedVector2Array()
+		silence.resize(pb.get_frames_available())
+		pb.push_buffer(silence)
+		var free_before := pb.get_frames_available()
+		var start := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - start < PROBE_MS:
+			await process_frame
+		pulled = pb.get_frames_available() - free_before
+	player.stop()
+	player.queue_free()
+	ToneVoice.retire(gen)  # never free a played generator at once (the hang's root cause, part 6)
+	# Frames are at the generator's rate (MIX_RATE); -1 = no playback (the probe itself failed).
+	print("test suite: audio mixer pulled %d frames in %d ms (stuck mixer = 0)" % [pulled, PROBE_MS])
 
 
 func check(cond: bool, name: String) -> void:
@@ -4916,6 +4982,10 @@ func _test_shutdown_settle() -> void:
 	# Pin code, not comment words (QA 12-12): the sample append and the HANG count.
 	check(repro.contains(">>\"$out_dir/run$1.threads.txt\"") and repro.contains("grep -c ' HANG '"),
 		"shutdown: tools/hang_repro.sh samples per-thread CPU during the run (when a spinner starts)")
+	# Part 6 (2026-12-12): the lock-free mixer probe runs before the settle (its stopped playback settles too).
+	var probe_re := RegEx.create_from_string("await _probe_audio_mixer\\(\\)\\s+#[^\\n]*\\n\\s+#[^\\n]*\\n\\s+var objects_before")
+	check(probe_re.search(src) != null,
+		"shutdown: the suite probes the audio mixer lock-free, right before the settle")
 	var gate := FileAccess.get_file_as_string("res://tools/test.sh")
 	check(gate.contains("tests/run_tests.gd") and not gate.contains("hang_repro"),
 		"shutdown: tools/test.sh runs the suite and does not call the diagnostic repro tool")
