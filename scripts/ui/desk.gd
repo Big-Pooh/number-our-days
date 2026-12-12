@@ -172,6 +172,20 @@ func _ready() -> void:
 	_show_intro()
 	_build_crt()  # before the title screen: the title stays the desk's last child; the CanvasLayer draws on top anyway
 	_build_title_screen()
+	# The window's close button goes through the same safe quit as the Quit button (shutdown hang follow-up).
+	get_tree().set_auto_accept_quit(false)
+
+
+## Window close (and Cmd+Q) on desktop: quit only after every played generator has aged past the mix window.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_quit_game()
+
+
+## The one way the game quits: never the SceneTree's quit directly (ToneVoice.prepare_quit says why).
+func _quit_game() -> void:
+	get_viewport().gui_disable_input = true  # no silent stamps during the ~1 s wait (QA 2026-12-12)
+	ToneVoice.quit_safely(get_tree())
 
 
 # ---------- UI construction ----------
@@ -379,7 +393,7 @@ func _build_title_screen() -> void:
 	_title_screen = TitleScreen.new()
 	_title_screen.setup(sim.content["shifts"].get("title_screen", {}), not OS.has_feature("web"))
 	_title_screen.begin_pressed.connect(_close_title)
-	_title_screen.quit_pressed.connect(func(): get_tree().quit())
+	_title_screen.quit_pressed.connect(_quit_game)
 	add_child(_title_screen)
 
 
