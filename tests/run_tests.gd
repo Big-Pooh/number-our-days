@@ -4908,6 +4908,12 @@ func _test_shutdown_settle() -> void:
 		"shutdown: the suite waits for the object count to settle, then prints the result line, then quits")
 	check(SETTLE_STABLE_CHECKS >= 3 and SETTLE_STEP_MS >= 50 and SETTLE_MAX_MS <= 30000 and SETTLE_MAX_MS / 1000.0 < SUITE_WATCHDOG_S,
 		"shutdown: settle needs >= 3 quiet checks and stays well inside the watchdog")
+	# Shutdown hang, part 4 (2026-12-12): the repro tool is diagnostic only and never part of the gate.
+	var repro := FileAccess.get_file_as_string("res://tools/hang_repro.sh")
+	check(repro.contains("tests/run_tests.gd") and repro.contains(" HANG ") and repro.contains("/proc/"),
+		"shutdown: tools/hang_repro.sh runs the suite and records hangs with per-thread CPU")
+	check(not FileAccess.get_file_as_string("res://tools/test.sh").contains("hang_repro"),
+		"shutdown: tools/test.sh does not call the diagnostic repro tool")
 
 
 # ---------- suite watchdog (Suite hang, 2026-12-07) ----------
