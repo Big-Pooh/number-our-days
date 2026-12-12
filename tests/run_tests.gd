@@ -145,6 +145,8 @@ func _run() -> void:
 	_test_shutdown_settle()
 	await _test_generator_retire()
 	await _test_game_quit_drain()
+	await _test_game_quit_behaviour()
+	await _test_generator_release_on_fact()
 	await _probe_audio_mixer()
 	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
 	# The settle runs BEFORE the result lines so "N passed, M failed" stays the last line (QA 2026-12-11).
@@ -213,22 +215,17 @@ func _test_generator_retire() -> void:
 func _test_game_quit_drain() -> void:
 	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
 	check(desk_src.find("get_tree().quit()") == -1, "game quit: the desk never calls get_tree().quit() directly")
-	check(desk_src.find("quit_pressed.connect(_quit_game)") != -1, "game quit: the Quit button goes through _quit_game")
-	var quit_re := RegEx.create_from_string("func _quit_game\\(\\) -> void:\\s+get_viewport\\(\\)\\.gui_disable_input = true[^\\n]*\\s+ToneVoice\\.quit_safely\\(get_tree\\(\\)\\)")
-	check(quit_re.search(desk_src) != null, "game quit: _quit_game blocks input, then quits through ToneVoice.quit_safely")
-	var close_re := RegEx.create_from_string("if what == NOTIFICATION_WM_CLOSE_REQUEST:\\s+_quit_game\\(\\)")
-	check(close_re.search(desk_src) != null and desk_src.find("get_tree().set_auto_accept_quit(false)") != -1,
-		"game quit: the window's close button goes through _quit_game (auto accept off)")
-	var tv_src := FileAccess.get_file_as_string("res://scripts/ui/tone_voice.gd")
-	var safe_re := RegEx.create_from_string("await prepare_quit\\(tree\\)\\s+tree\\.quit\\(\\)")
-	check(safe_re.search(tv_src) != null, "game quit: quit_safely quits only after prepare_quit")
-	# No other game script quits on its own (tone_voice.gd's quit_safely is the one quit).
+	check(desk_src.find("get_tree().set_auto_accept_quit(false)") != -1, "game quit: the desk turns auto accept quit off (the close button is ours)")
+	# Leftovers (b) 2026-12-12: the three source regexes (_quit_game body, the close-request branch, quit_safely's
+	# await-then-quit) were MIGRATED to the behaviour checks in _test_game_quit_behaviour (same intent, same names).
+	# No other game script quits on its own (tone_voice.gd's quit_safely is the one quit); recursive since (b).
 	var quitters: Array[String] = []
-	for dir in ["res://scripts/ui/", "res://scripts/sim/", "res://scripts/autoload/"]:
-		for f in DirAccess.get_files_at(dir):
-			if f.ends_with(".gd") and f != "tone_voice.gd" and FileAccess.get_file_as_string(dir + f).find(".quit(") != -1:
-				quitters.append(f)
+	for path in _gd_files_under("res://scripts/"):
+		if not path.ends_with("/tone_voice.gd") and FileAccess.get_file_as_string(path).find(".quit(") != -1:
+			quitters.append(path)
 	check(quitters.is_empty(), "game quit: no other script calls quit() %s" % [quitters])
+	check(_gd_files_under("res://scripts/").has("res://scripts/ui/desk.gd") and _gd_files_under("res://scripts/").size() >= 5,
+		"game quit: the quit() scan reaches every script folder")
 	# Behaviour: a playing voice is silenced and its generator ages past RETIRE_MS before prepare_quit returns.
 	var voice := ToneVoice.new()
 	root.add_child(voice)
@@ -264,6 +261,88 @@ func _test_game_quit_drain() -> void:
 	await process_frame
 
 
+## Every .gd file under `dir`, recursively (res:// paths).
+func _gd_files_under(dir: String) -> Array[String]:
+	var out: Array[String] = []
+	for f in DirAccess.get_files_at(dir):
+		if f.ends_with(".gd"):
+			out.append(dir.path_join(f))
+	for sub in DirAccess.get_directories_at(dir):
+		out.append_array(_gd_files_under(dir.path_join(sub)))
+	return out
+
+
+## Shutdown hang leftovers (b), 2026-12-12: the desk's quit path checked by behaviour, not by source regexes.
+## A real desk is in the tree; ToneVoice.quit_stub stands in for tree.quit() so the suite keeps running.
+func _test_game_quit_behaviour() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	for path in ["close", "button"]:
+		var desk := packed.instantiate()
+		root.add_child(desk)
+		await process_frame
+		var stamp_voice: ToneVoice = null
+		for node in get_nodes_in_group(ToneVoice.GROUP):
+			if desk.is_ancestor_of(node):
+				stamp_voice = node
+				break
+		var tone := PackedFloat32Array()
+		tone.resize(22050)  # 1 s, still sounding when the quit starts
+		ToneVoice.add_tone(tone, ToneVoice.MIX_RATE, 0, 440.0, 0.5, 0.25)
+		check(stamp_voice != null and stamp_voice.play_mono(tone), "game quit (%s): one of the desk's voices is sounding" % path)
+		var quit_at := [-1]
+		ToneVoice.quit_stub = func() -> void: quit_at[0] = Time.get_ticks_msec()
+		var start := Time.get_ticks_msec()
+		if path == "close":
+			desk.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+		else:
+			desk._title_screen.quit_button.pressed.emit()
+		check(desk.get_viewport().gui_disable_input and ToneVoice.quitting and quit_at[0] == -1,
+			"game quit (%s): _quit_game blocks input, then quits through ToneVoice.quit_safely" % path)
+		while quit_at[0] == -1 and Time.get_ticks_msec() - start < 5000:
+			await process_frame
+		check(quit_at[0] - start >= ToneVoice.RETIRE_MS and ToneVoice.retired_count() == 0 and not stamp_voice.is_sounding(),
+			"game quit (%s): quit_safely quits only after prepare_quit (%d ms)" % [path, quit_at[0] - start])
+		ToneVoice.quit_stub = Callable()
+		ToneVoice.quitting = false
+		desk.get_viewport().gui_disable_input = false
+		desk.queue_free()
+		await process_frame
+
+
+## Leftovers (a), 2026-12-12: a retired generator is let go only once RETIRE_MS has passed AND every playback
+## it fed is freed. A playback still held keeps it (no timer alone may release a generator the mixer reads).
+func _test_generator_release_on_fact() -> void:
+	var gen := AudioStreamGenerator.new()
+	gen.mix_rate = ToneVoice.MIX_RATE
+	var player := AudioStreamPlayer.new()
+	player.stream = gen
+	player.volume_db = -80.0
+	root.add_child(player)
+	player.play()
+	ToneVoice.track_playback(gen, player)
+	var held_pb: Object = player.get_stream_playback()  # a strong ref: the playback cannot be freed
+	var tracked: Array = gen.get_meta(ToneVoice.PLAYBACKS_META, [])
+	check(tracked.size() == 1 and (tracked[0] as WeakRef).get_ref() == held_pb, "release on fact: track_playback remembers the playback weakly")
+	player.stop()
+	player.stream = null
+	var gen_ref: WeakRef = weakref(gen)
+	ToneVoice.retire(gen)
+	gen = null
+	await create_timer(ToneVoice.RETIRE_MS / 1000.0 + 0.05).timeout
+	ToneVoice.retire(null)
+	check(gen_ref.get_ref() != null,
+		"release on fact: past RETIRE_MS a generator whose playback is alive stays held")
+	held_pb = null
+	var start := Time.get_ticks_msec()
+	while gen_ref.get_ref() != null and Time.get_ticks_msec() - start < 3000:
+		await process_frame
+		ToneVoice.retire(null)
+	check(gen_ref.get_ref() == null,
+		"release on fact: once the playback is freed the generator is let go (%d ms)" % (Time.get_ticks_msec() - start))
+	player.queue_free()
+	await process_frame
+
+
 ## Shutdown hang, part 6 (2026-12-12): parts 4-5 named the thread a hung exit joins as the dummy audio
 ## mix thread, busy from early in the run. Is it stuck inside ONE mix call (an endless loop while it holds
 ## the driver lock), or mixing on but slowly? Every AudioServer call that would tell us takes that lock
@@ -283,6 +362,7 @@ func _probe_audio_mixer() -> void:
 	player.volume_db = -80.0
 	root.add_child(player)
 	player.play()
+	ToneVoice.track_playback(gen, player)  # retire() then also waits for this playback to be freed (leftovers a)
 	var pb := player.get_stream_playback() as AudioStreamGeneratorPlayback
 	var pulled := -1
 	if pb != null:
@@ -294,6 +374,7 @@ func _probe_audio_mixer() -> void:
 		while Time.get_ticks_msec() - start < PROBE_MS:
 			await process_frame
 		pulled = pb.get_frames_available() - free_before
+	pb = null  # retire() waits until the audio server frees this playback (leftovers a): drop our own ref
 	player.stop()
 	player.queue_free()
 	ToneVoice.retire(gen)  # never free a played generator at once (the hang's root cause, part 6)
