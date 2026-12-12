@@ -63,6 +63,7 @@ func _run() -> void:
 	_test_heartbeat_sim()
 	await _test_desk_heartbeat()
 	_test_reveal_swap()
+	await _test_desk_reveal_swap()
 	_test_web_export_config()
 	_test_smoke_trace()
 	_test_smoke_trace_stamp()
@@ -1716,6 +1717,90 @@ func _test_reveal_swap() -> void:
 	var c1: Dictionary = s3.cases[0]
 	check(not s3.years_as_number() and s3.years_as_number("years") and s3.years_line(c1, -1.0, "years").begins_with("Years left "), "reveal: on day 1 an explicit 'years' level shows the number")
 
+
+## Reveal swap in place, desk half (2026-12-12): on the reveal days file 1 shows yesterday's words until the
+## clerk touches it (card hover, price hover, or a stamp), then swaps in place; a stamp never lands under
+## yesterday's words; later files and other days show today's; the touched flag resets every shift start.
+func _desk_to_day(desk: Control, seed: int, target: int) -> void:
+	desk.sim = ShiftSim.new(content, seed)
+	desk._show_intro()
+	while desk.sim.day < target:
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			if desk.sim.is_concluded(desk.sim.cases[desk.case_index]):
+				desk._conclude_current()
+			else:
+				desk._stamp("deny")
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+		if desk.sim.day < target:
+			desk._show_intro()
+
+
+func _test_desk_reveal_swap() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	for target: int in [5, 7]:
+		# 1) Untouched file 1 shows yesterday's words; a card hover swaps them in place to today's.
+		_desk_to_day(desk, 7, target)
+		check(desk.sim.day == target and desk.sim.reveal_from_level() != "", "reveal desk: reached reveal day %d (day %d)" % [target, desk.sim.day])
+		desk._begin_cases()
+		var c: Dictionary = desk.sim.cases[0]
+		var lvl: String = desk.sim.reveal_from_level()
+		var old_line: String = desk.sim.years_line(c, -1.0, lvl)
+		var new_line: String = desk.sim.years_line(c)
+		check(old_line != new_line, "reveal desk: day %d yesterday's and today's years lines differ" % target)
+		check(desk.shown_years()["line"] == old_line and not desk.shown_file().contains(desk.sim.price_text(c["request"])) and desk.shown_file().contains("Price: " + desk.sim.price_text(c["request"], lvl)), "reveal desk: day %d untouched file 1 shows yesterday's years and price" % target)
+		var portrait_before: bool = desk._file_portrait.visible
+		desk._file_card.mouse_entered.emit()
+		check(desk.shown_years()["line"] == new_line and desk.shown_file().contains("Price: " + desk.sim.price_text(c["request"])), "reveal desk: day %d a card hover swaps file 1 to today's years and price in place" % target)
+		check(desk.case_index == 0 and desk._file_portrait.visible == portrait_before, "reveal desk: the swap keeps the same file (no new card)")
+		desk._file_card.mouse_entered.emit()
+		check(desk.shown_years()["line"] == new_line, "reveal desk: a second hover keeps today's words")
+		desk._stamp("deny")
+		var c2: Dictionary = desk.sim.cases[1]
+		check(desk.shown_years()["line"] == desk.sim.years_line(c2), "reveal desk: day %d file 2 shows today's words untouched" % target)
+		# 2) Stamp hotkey with no hover: the stamp lands under today's words (the departing file reads today's).
+		_desk_to_day(desk, 7, target)
+		desk._begin_cases()
+		c = desk.sim.cases[0]
+		check(desk.shown_years()["line"] == old_line, "reveal desk: day %d Start over shows yesterday's words again (flag reset)" % target)
+		var ev := InputEventKey.new()
+		ev.keycode = desk.KEY_DENY
+		ev.pressed = true
+		desk._unhandled_key_input(ev)
+		check(desk.case_index == 1 and desk.ghost_years()["line"] == new_line, "reveal desk: day %d a stamp hotkey with no hover lands under today's words (ghost '%s')" % [target, desk.ghost_years()["line"]])
+		# 3) Price hover alone also swaps.
+		_desk_to_day(desk, 7, target)
+		desk._begin_cases()
+		check(desk.shown_years()["line"] == old_line, "reveal desk: day %d untouched again before the price hover" % target)
+		desk._file_text.meta_hover_started.emit("price")
+		check(desk.shown_years()["line"] == new_line, "reveal desk: day %d hovering the price swaps the words" % target)
+		desk._heartbeat.stop()
+		# 4) The next shift starts untouched (flag reset at every shift start); no hover under the intro card.
+		desk._file_touched = true
+		desk._show_intro()
+		check(not desk._file_touched, "reveal desk: every shift start resets the touched flag")
+	# A hover while a card covers the desk is not a touch.
+	_desk_to_day(desk, 7, 5)
+	desk._file_card.mouse_entered.emit()
+	check(not desk._file_touched, "reveal desk: a hover under the intro card is not a touch")
+	desk._begin_cases()
+	check(desk.shown_years()["line"] == desk.sim.years_line(desk.sim.cases[0], -1.0, "retired"), "reveal desk: after the intro the file still waits at yesterday's words")
+	# Non-reveal day: file 1 shows today's words untouched.
+	_desk_to_day(desk, 7, 6)
+	desk._begin_cases()
+	check(desk.sim.reveal_from_level() == "" and desk.shown_years()["line"] == desk.sim.years_line(desk.sim.cases[0]), "reveal desk: day 6 file 1 shows today's words untouched")
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
 
 ## Web export check (2026-12-03): the preset the daily export uses, and the export staying out of
 ## the per-run suite. The export itself runs in tools/export_web.sh (daily only, may SKIP).
@@ -4751,17 +4836,24 @@ func _test_desk_visible_years() -> void:
 	var approvals := 0
 	var denials := 0
 	var detail := ""
+	var reveals := 0
 	for day in SLICE_DAYS:
 		desk._show_intro()
 		desk._begin_cases()
 		while desk.case_index < desk.sim.cases.size():
 			var c: Dictionary = desk.sim.cases[desk.case_index]
 			var line: String = desk.sim.years_line(c)
-			# INTENT CHANGE (Test contract slice 1, 2026-12-10): the years line is read through
-			# desk.shown_years() (exact equality, stricter than contains), not the glyph text.
-			if desk.shown_years()["line"] != line:
+			# INTENT CHANGE (Reveal swap in place, desk half, 2026-12-12; the item allows migrating this check): on
+			# a reveal day (reveal_from_level() != "") file 1 shows YESTERDAY's years line until first touched, so
+			# the untouched file is compared with that level's line; every other file with today's. Same exact
+			# comparison via desk.shown_years(); stricter: both reveal days must have been seen (reveals == 2).
+			var reveal_lvl: String = desk.sim.reveal_from_level() if desk.case_index == 0 else ""
+			if reveal_lvl != "":
+				reveals += 1
+			var shown_line: String = desk.sim.years_line(c, -1.0, reveal_lvl)
+			if desk.shown_years()["line"] != shown_line:
 				shown = false
-				detail = "day %d file %d lacks '%s'" % [desk.sim.day, desk.case_index + 1, line]
+				detail = "day %d file %d lacks '%s'" % [desk.sim.day, desk.case_index + 1, shown_line]
 			var note: String = desk.sim.request_note(c)
 			if bool(c["named"]):
 				# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_file() (the displayed text has the escapes undone, so the note is matched as the player reads it instead of in its escaped [lb] form); same comparison.
@@ -4780,7 +4872,7 @@ func _test_desk_visible_years() -> void:
 				kept = kept and ghost == line
 		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 		desk._directive_chosen(d["options"][0]["id"])
-	check(shown, "years UI: every file on every shift shows its years line (%s)" % detail)
+	check(shown and reveals == 2, "years UI: every file on every shift shows its years line (%s; %d reveal files)" % [detail, reveals])
 	# Fast stamping: a second approval inside TICK_TIME shows the second file's count, not the first's.
 	desk.sim = ShiftSim.new(content, 9)
 	desk._show_intro()
@@ -6800,6 +6892,7 @@ func _test_desk_pip_legend() -> void:
 	var without := 0
 	var rings := 0
 	var ring_bad := 0
+	var reveal_legend := 0
 	var style_tags := RegEx.create_from_string("\\[/?(font_size|color)[^\\]]*\\]")
 	var ok := true
 	var detail := ""
@@ -6814,12 +6907,19 @@ func _test_desk_pip_legend() -> void:
 			# the pip shapes read back as glyphs and the size/colour tags removed. Stricter: the ring checks below.
 			var raw := String(desk._file_text.text)
 			var txt := style_tags.sub(PipShapes.to_glyphs(raw), "", true)
-			var line: String = desk.sim.years_line(c)
-			var want: bool = not desk.sim.years_as_number() and line.contains(ShiftSim.PIP_STAKE)
+			# INTENT CHANGE (Reveal swap in place, desk half, 2026-12-12; the item allows migrating this check):
+			# "never once the years are a number" now means the number the file SHOWS: an untouched file 1 on a reveal
+			# day shows yesterday's level (day 5: pips + legend under 'retired'), so want/line/tint use that level.
+			# Same comparisons; stricter: the day-5 reveal file must carry the legend (reveal_legend == 1).
+			var lvl: String = desk.sim.reveal_from_level() if desk.case_index == 0 else ""
+			var line: String = desk.sim.years_line(c, -1.0, lvl)
+			var want: bool = not desk.sim.years_as_number(lvl) and line.contains(ShiftSim.PIP_STAKE)
+			if lvl != "" and want:
+				reveal_legend += 1
 			var has := txt.contains(legend)
 			if want:
 				# The legend's ring is the same shape, size and tint as the Vitality ring, never the letter "o".
-				var ring := PipShapes.tag(ShiftSim.PIP_STAKE, desk._pip_tint(c))
+				var ring := PipShapes.tag(ShiftSim.PIP_STAKE, desk._pip_tint(c, lvl))
 				var p_at := raw.find("Price: ")
 				var r_at := raw.find(ring, p_at)
 				rings += 1
@@ -6842,7 +6942,7 @@ func _test_desk_pip_legend() -> void:
 			desk._stamp("deny")
 		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 		desk._directive_chosen(d["options"][0]["id"])
-	check(ok and with_legend > 0 and without > 0, "pip legend: shown on the Price line of every file with a hollow pip, never once the years are a number (%d with, %d without) %s" % [with_legend, without, detail])
+	check(ok and with_legend > 0 and without > 0 and reveal_legend == 1, "pip legend: shown on the Price line of every file with a hollow pip, never once the years are a number (%d with, %d without, %d on a reveal file) %s" % [with_legend, without, reveal_legend, detail])
 	check(rings == with_legend and ring_bad == 0, "pip legend: its ring is the Vitality ring's shape, size and tint, before the small muted words, never the letter (%d of %d bad)" % [ring_bad, rings])
 	desk._stop_shake()
 	desk.queue_free()
