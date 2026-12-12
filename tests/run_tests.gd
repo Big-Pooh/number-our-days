@@ -1790,7 +1790,24 @@ func _test_desk_reveal_swap() -> void:
 	desk._file_card.mouse_entered.emit()
 	check(not desk._file_touched, "reveal desk: a hover under the intro card is not a touch")
 	desk._begin_cases()
-	check(desk.shown_years()["line"] == desk.sim.years_line(desk.sim.cases[0], -1.0, "retired"), "reveal desk: after the intro the file still waits at yesterday's words")
+	check(desk.shown_years()["line"] == desk.sim.years_line(desk.sim.cases[0], -1.0, desk.sim.reveal_from_level()), "reveal desk: after the intro the file still waits at yesterday's words")
+	# Review 12-12 (code reviewer + QA): a pre-stamped (concluded) file 1 on a reveal day shows today's words,
+	# so its mark never lands under yesterday's. Forced: Mira's file moved to slot 0 with her years spent.
+	_desk_to_day(desk, 7, 5)
+	var mi := -1
+	for i in desk.sim.cases.size():
+		if bool(desk.sim.cases[i]["named"]):
+			mi = i
+	check(mi >= 0, "reveal desk: day 5 has a named file to force pre-stamped")
+	if mi >= 0:
+		var mc: Dictionary = desk.sim.cases[mi]
+		desk.sim.cases[mi] = desk.sim.cases[0]
+		desk.sim.cases[0] = mc
+		desk.sim.named_years[String(mc["citizen"])] = 0.0
+		desk._begin_cases()
+		check(desk.sim.is_concluded(mc) and desk.shown_years()["line"] == desk.sim.years_line(mc), "reveal desk: a pre-stamped file 1 shows today's words")
+		desk._conclude_current()
+		check(desk.case_index == 1 and desk.ghost_years()["line"] == desk.sim.years_line(mc), "reveal desk: a pre-stamped file 1 leaves under today's words")
 	# Non-reveal day: file 1 shows today's words untouched.
 	_desk_to_day(desk, 7, 6)
 	desk._begin_cases()

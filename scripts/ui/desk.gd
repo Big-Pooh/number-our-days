@@ -98,7 +98,8 @@ const KEY_GLASS := KEY_G
 
 var sim: ShiftSim
 var case_index := 0
-## False until the clerk first touches the shift's first file (hover, key focus on a stamp, or a stamp). On the
+## False until the clerk first touches the shift's first file (hover on the card or its price, or a stamp incl.
+## its A/D hotkey; the stamp buttons take no focus). On the
 ## years/truth days (ShiftSim.reveal_from_level() != "") file 1 shows yesterday's words until then, so the reveal
 ## is something the player does ("Reveal swap in place"). Reset at every shift start (and so on Start over).
 var _file_touched := false
@@ -1030,8 +1031,10 @@ func _file_bb(c: Dictionary, level := "") -> String:
 
 ## The words the current file shows: yesterday's level on file 1 of a reveal day until it is touched, else today's ("").
 func _file_level() -> String:
-	if _file_touched or case_index != 0:
+	if _file_touched or case_index != 0 or case_index >= sim.cases.size():
 		return ""
+	if sim.is_concluded(sim.cases[case_index]):
+		return ""  # a pre-stamped file 1 is never touched: its mark lands under today's words (review 12-12)
 	return sim.reveal_from_level()
 
 
@@ -1070,6 +1073,7 @@ func _conclude_current() -> void:
 	if _overlay.visible or case_index >= sim.cases.size() or not sim.is_concluded(sim.cases[case_index]):
 		return
 	var c: Dictionary = sim.cases[case_index]
+	_touch_file()  # belt: the departing file always reads today's words
 	var old_text := String(_file_text.text)
 	_show_consequence(sim.consequence_line(sim.conclude(c)))  # nobody stamped it: clears the line
 	_play_stamp("concluded", old_text, 1.0, true)

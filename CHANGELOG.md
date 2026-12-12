@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The reveal is now something you do: on shifts 5 and 7 the first file still shows yesterday's words (Vitality pips, Comfort Credits) until you hover it, hover its price or stamp it; then they change in place to today's. A stamp never lands under the old words.
 - Under the hood: the game rules can now give a file's words at an earlier calibration level (groundwork for the reveal swapping a label under your cursor on days 5 and 7; nothing looks different yet).
 - Tests: the check that a sound voice hands its generator to the safe-release list when it leaves the scene now tests the behaviour (play, remove, inspect) instead of matching the source text.
 - Safer sound shutdown: a sound generator is now released only once the audio server has really let go of its playback (and never sooner than 1 s), and the game's quit path is tested by actually closing the window and pressing Quit.
