@@ -144,6 +144,7 @@ func _run() -> void:
 	await _test_suite_watchdog()
 	_test_shutdown_settle()
 	await _test_generator_retire()
+	await _test_game_quit_drain()
 	await _probe_audio_mixer()
 	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
 	# The settle runs BEFORE the result lines so "N passed, M failed" stays the last line (QA 2026-12-11).
@@ -205,6 +206,51 @@ func _test_generator_retire() -> void:
 	ToneVoice.retire(null)
 	check(gen_ref.get_ref() == null and ToneVoice.retired_count() == 0,
 		"generator retire: after RETIRE_MS the generator is released")
+
+
+## Shutdown hang follow-up (code reviewer + QA 2026-12-12): the GAME's quit (Quit button, window close) must
+## not let engine teardown free a generator whose playback the mix thread may still read.
+func _test_game_quit_drain() -> void:
+	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	check(desk_src.find("get_tree().quit()") == -1, "game quit: the desk never calls get_tree().quit() directly")
+	check(desk_src.find("quit_pressed.connect(_quit_game)") != -1, "game quit: the Quit button goes through _quit_game")
+	var quit_re := RegEx.create_from_string("func _quit_game\\(\\) -> void:\\s+ToneVoice\\.quit_safely\\(get_tree\\(\\)\\)")
+	check(quit_re.search(desk_src) != null, "game quit: _quit_game quits through ToneVoice.quit_safely")
+	var close_re := RegEx.create_from_string("if what == NOTIFICATION_WM_CLOSE_REQUEST:\\s+_quit_game\\(\\)")
+	check(close_re.search(desk_src) != null and desk_src.find("get_tree().set_auto_accept_quit(false)") != -1,
+		"game quit: the window's close button goes through _quit_game (auto accept off)")
+	var tv_src := FileAccess.get_file_as_string("res://scripts/ui/tone_voice.gd")
+	var safe_re := RegEx.create_from_string("await prepare_quit\\(tree\\)\\s+tree\\.quit\\(\\)")
+	check(safe_re.search(tv_src) != null, "game quit: quit_safely quits only after prepare_quit")
+	# No other game script quits on its own (tone_voice.gd's quit_safely is the one quit).
+	var quitters: Array[String] = []
+	for dir in ["res://scripts/ui/", "res://scripts/sim/", "res://scripts/autoload/"]:
+		for f in DirAccess.get_files_at(dir):
+			if f.ends_with(".gd") and f != "tone_voice.gd" and FileAccess.get_file_as_string(dir + f).find(".quit(") != -1:
+				quitters.append(f)
+	check(quitters.is_empty(), "game quit: no other script calls quit() %s" % [quitters])
+	# Behaviour: a playing voice is silenced and its generator ages past RETIRE_MS before prepare_quit returns.
+	var voice := ToneVoice.new()
+	root.add_child(voice)
+	check(voice.is_in_group(ToneVoice.GROUP), "game quit: a voice joins the tone_voices group")
+	var gen_ref: WeakRef = weakref(voice._gen)
+	var tone := PackedFloat32Array()
+	tone.resize(22050)  # 1 s, still playing when prepare_quit starts
+	ToneVoice.add_tone(tone, ToneVoice.MIX_RATE, 0, 440.0, 0.5, 0.25)
+	check(voice.play_mono(tone) and voice._player.playing, "game quit: the probe voice plays")
+	var start := Time.get_ticks_msec()
+	await ToneVoice.prepare_quit(self)
+	var waited := Time.get_ticks_msec() - start
+	check(not voice._player.playing and not voice.is_sounding(), "game quit: prepare_quit stops every voice in the tree")
+	check(waited >= ToneVoice.RETIRE_MS and ToneVoice.retired_count() == 0,
+		"game quit: prepare_quit returns only after RETIRE_MS since the last stop (%d ms)" % waited)
+	check(gen_ref.get_ref() != null, "game quit: the voice still holds its generator (teardown frees it, safely aged)")
+	check(not voice.play_mono(tone), "game quit: no new sound starts while the game is quitting")
+	await ToneVoice.quit_safely(self)  # already quitting: must return without quitting the suite
+	check(true, "game quit: a second quit request while waiting does nothing")
+	ToneVoice.quitting = false
+	voice.queue_free()
+	await process_frame
 
 
 ## Shutdown hang, part 6 (2026-12-12): parts 4-5 named the thread a hung exit joins as the dummy audio
