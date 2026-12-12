@@ -242,6 +242,9 @@ func _probe_audio_mixer() -> void:
 	ToneVoice.retire(gen)  # never free a played generator at once (the hang's root cause, part 6)
 	# Frames are at the generator's rate (MIX_RATE); -1 = no playback (the probe itself failed).
 	print("test suite: audio mixer pulled %d frames in %d ms (stuck mixer = 0)" % [pulled, PROBE_MS])
+	# Release every retired generator before teardown frees them (code review + QA 2026-12-12).
+	await ToneVoice.drain(self)
+	check(ToneVoice.retired_count() == 0, "generator retire: every retired generator is released before quit")
 
 
 func check(cond: bool, name: String) -> void:

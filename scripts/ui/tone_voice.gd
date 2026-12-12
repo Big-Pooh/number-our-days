@@ -20,7 +20,8 @@ const EXIT_SETTLE_S := 0.25
 ## quit() hung joining it. So a voice leaving the tree hands its generator to a static holding list
 ## that keeps it for RETIRE_MS (dozens of mix periods) before letting go. Never free a generator sooner.
 const RETIRE_MS := 1000
-static var _retired: Array = []  ## [AudioStreamGenerator, Time.get_ticks_msec() when retired]
+static var _retired: Array[AudioStreamGenerator] = []
+static var _retired_at := PackedInt64Array()  ## Time.get_ticks_msec() when each was retired
 
 var _player: AudioStreamPlayer
 var _gen: AudioStreamGenerator
@@ -88,14 +89,27 @@ func _exit_tree() -> void:
 ## frees an AudioStreamGenerator that has played goes through here. Older entries drop on each call.
 static func retire(gen: AudioStreamGenerator) -> void:
 	var now := Time.get_ticks_msec()
-	_retired = _retired.filter(func(e: Array) -> bool: return now - int(e[1]) < RETIRE_MS)
+	while not _retired.is_empty() and now - _retired_at[0] >= RETIRE_MS:  # oldest first
+		_retired.pop_front()
+		_retired_at.remove_at(0)
 	if gen != null:
-		_retired.append([gen, now])
+		_retired.append(gen)
+		_retired_at.append(now)
 
 
 ## Generators still held (tests).
 static func retired_count() -> int:
 	return _retired.size()
+
+
+## Headless processes call this before quit(): waits (cap `max_s`) until every retired generator is
+## released, so none is freed by the engine's own teardown while its playback may still be mixed.
+static func drain(tree: SceneTree, max_s := 3.0) -> void:
+	var start := Time.get_ticks_msec()
+	retire(null)
+	while not _retired.is_empty() and Time.get_ticks_msec() - start < int(max_s * 1000.0):
+		await tree.process_frame
+		retire(null)
 
 
 func _process(delta: float) -> void:
