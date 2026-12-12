@@ -187,9 +187,31 @@ func _settle_objects(objects_before: int) -> void:
 ## Shutdown hang, part 6 (2026-12-12): the root cause was a played AudioStreamGenerator freed while the mix
 ## thread still mixed its stopped playback (raw pointer, use-after-free; see ToneVoice.RETIRE_MS).
 func _test_generator_retire() -> void:
-	var src := FileAccess.get_file_as_string("res://scripts/ui/tone_voice.gd")
-	var exit_re := RegEx.create_from_string("func _exit_tree\\(\\) -> void:\\s+stop\\(\\)\\s+_player\\.stop\\(\\)\\s+_player\\.stream = null\\s+retire\\(_gen\\)")
-	check(exit_re.search(src) != null, "generator retire: a voice leaving the tree hands its generator to retire()")
+	# Leftovers 2 (d), 2026-12-12: MIGRATED from a source regex on _exit_tree's body (protected check; the item
+	# allows it; same name, same intent) to behaviour: a PLAYING voice leaves the tree (removed, not freed), and
+	# its sound is cut, its player stopped and detached from the generator, and that generator is in the retire
+	# list (held), so nothing but retire() can let it go.
+	var leaver := ToneVoice.new()
+	root.add_child(leaver)
+	var probe := PackedFloat32Array()
+	probe.resize(22050)  # 1 s, still sounding when it leaves the tree
+	ToneVoice.add_tone(probe, ToneVoice.MIX_RATE, 0, 440.0, 0.5, 0.25)
+	var leaver_played := leaver.play_mono(probe) and leaver._player.playing
+	var leaver_gen: AudioStreamGenerator = leaver._gen
+	var held_before := ToneVoice._retired.has(leaver_gen)  # not held while it is in the tree
+	root.remove_child(leaver)
+	check(leaver_played and not leaver.is_sounding() and not leaver._player.playing and leaver._player.stream == null
+			and not held_before and ToneVoice._retired.has(leaver_gen),
+		"generator retire: a voice leaving the tree hands its generator to retire()")
+	# Order (stream = null before retire) is no longer pinned: not a safety property, the list holds a strong
+	# ref either way (reviewers 2026-12-12). `not playing` alone is weak (the player stops itself on exit), so
+	# `not is_sounding()` is what fails when stop() is dropped. The entry must carry the tracked playback, so a
+	# broken track_playback cannot quietly fall back to the timer-only rule (QA 2026-12-12).
+	var leaver_at := ToneVoice._retired.find(leaver_gen)
+	check(leaver_at != -1 and ToneVoice._retired_playbacks[leaver_at].size() >= 1,
+		"generator retire: the retired entry waits for the voice's tracked playback")
+	leaver_gen = null
+	leaver.free()
 	check(ToneVoice.RETIRE_MS >= 500 and ToneVoice.RETIRE_MS < int(SUITE_WATCHDOG_S * 1000.0),
 		"generator retire: generators are held >= 0.5 s (many mix periods)")
 	var voice := ToneVoice.new()
