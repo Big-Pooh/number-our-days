@@ -147,6 +147,7 @@ func _run() -> void:
 	await _test_game_quit_drain()
 	await _test_game_quit_behaviour()
 	await _test_generator_release_on_fact()
+	ToneVoice.quit_stub = Callable()  # a lambda still set at teardown aborts the process (QA 2026-12-12)
 	await _probe_audio_mixer()
 	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
 	# The settle runs BEFORE the result lines so "N passed, M failed" stays the last line (QA 2026-12-11).
@@ -215,9 +216,10 @@ func _test_generator_retire() -> void:
 func _test_game_quit_drain() -> void:
 	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
 	check(desk_src.find("get_tree().quit()") == -1, "game quit: the desk never calls get_tree().quit() directly")
-	check(desk_src.find("get_tree().set_auto_accept_quit(false)") != -1, "game quit: the desk turns auto accept quit off (the close button is ours)")
+	check(desk_src.find("quit_pressed.connect(_quit_game)") != -1, "game quit: the Quit button goes through _quit_game")
 	# Leftovers (b) 2026-12-12: the three source regexes (_quit_game body, the close-request branch, quit_safely's
-	# await-then-quit) were MIGRATED to the behaviour checks in _test_game_quit_behaviour (same intent, same names).
+	# await-then-quit) were MIGRATED to behaviour checks in _test_game_quit_behaviour (same intent, same names;
+	# the first and third run once per quit path, close and Quit button).
 	# No other game script quits on its own (tone_voice.gd's quit_safely is the one quit); recursive since (b).
 	var quitters: Array[String] = []
 	for path in _gd_files_under("res://scripts/"):
@@ -297,16 +299,21 @@ func _test_game_quit_behaviour() -> void:
 		else:
 			desk._title_screen.quit_button.pressed.emit()
 		check(desk.get_viewport().gui_disable_input and ToneVoice.quitting and quit_at[0] == -1,
-			"game quit (%s): _quit_game blocks input, then quits through ToneVoice.quit_safely" % path)
+			"game quit: _quit_game blocks input, then quits through ToneVoice.quit_safely")
+		if path == "close":
+			var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+			check(ToneVoice.quitting and desk_src.find("get_tree().set_auto_accept_quit(false)") != -1,
+				"game quit: the window's close button goes through _quit_game (auto accept off)")
 		while quit_at[0] == -1 and Time.get_ticks_msec() - start < 5000:
 			await process_frame
 		check(quit_at[0] - start >= ToneVoice.RETIRE_MS and ToneVoice.retired_count() == 0 and not stamp_voice.is_sounding(),
-			"game quit (%s): quit_safely quits only after prepare_quit (%d ms)" % [path, quit_at[0] - start])
+			"game quit: quit_safely quits only after prepare_quit")
 		ToneVoice.quit_stub = Callable()
 		ToneVoice.quitting = false
 		desk.get_viewport().gui_disable_input = false
 		desk.queue_free()
 		await process_frame
+	set_auto_accept_quit(true)  # building the desk turned it off; later tests build their own (code reviewer)
 
 
 ## Leftovers (a), 2026-12-12: a retired generator is let go only once RETIRE_MS has passed AND every playback
@@ -332,6 +339,11 @@ func _test_generator_release_on_fact() -> void:
 	ToneVoice.retire(null)
 	check(gen_ref.get_ref() != null,
 		"release on fact: past RETIRE_MS a generator whose playback is alive stays held")
+	# A playback that is never freed must not stall a quit: drain() still returns at its cap (QA 2026-12-12).
+	var drain_start := Time.get_ticks_msec()
+	await ToneVoice.drain(self, 0.3)
+	check(Time.get_ticks_msec() - drain_start < 1000 and gen_ref.get_ref() != null,
+		"release on fact: drain() returns at its cap even while a playback is never freed")
 	held_pb = null
 	var start := Time.get_ticks_msec()
 	while gen_ref.get_ref() != null and Time.get_ticks_msec() - start < 3000:

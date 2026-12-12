@@ -22,7 +22,8 @@ const EXIT_SETTLE_S := 0.25
 ## Leftovers (a), 2026-12-12: RETIRE_MS is now the MINIMUM. A generator is let go only once RETIRE_MS has
 ## passed AND every playback it fed is gone (its weakref is null: the audio server dropped it after the last
 ## mix, measured ~35 ms headless). A playback that never goes keeps its generator held (drain()'s cap still
-## bounds a quit): a held generator costs a few KB, a freed one too early crashes the mix thread.
+## bounds a quit): a held generator costs a few KB, a freed one too early crashes the mix thread. A playback
+## that was never tracked (track_playback found none) leaves the old timer-only rule: RETIRE_MS alone.
 const RETIRE_MS := 1000
 static var _retired: Array[AudioStreamGenerator] = []
 static var _retired_at := PackedInt64Array()  ## Time.get_ticks_msec() when each was retired
