@@ -98,6 +98,11 @@ const KEY_GLASS := KEY_G
 
 var sim: ShiftSim
 var case_index := 0
+## False until the clerk first touches the shift's first file (hover on the card or its price, or a stamp incl.
+## its A/D hotkey; the stamp buttons take no focus). On the
+## years/truth days (ShiftSim.reveal_from_level() != "") file 1 shows yesterday's words until then, so the reveal
+## is something the player does ("Reveal swap in place"). Reset at every shift start (and so on Start over).
+var _file_touched := false
 
 var _bg: ColorRect
 var _title: Label
@@ -435,6 +440,7 @@ func _build_file_slot() -> void:
 	_file_card = _panel(_card_row(_file_text, _file_portrait))
 	_file_card.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_file_card.mouse_entered.connect(_tilt_card.bind(true))
+	_file_card.mouse_entered.connect(_touch_file)
 	_file_card.mouse_exited.connect(_untilt_if_left)
 	_shake.add_child(_file_card)
 	_ghost_text = _rich(20)
@@ -578,7 +584,7 @@ func _tick_years(c: Dictionary, verdict: String, old_text: String) -> void:
 		_tick_tween.kill()
 	var from := sim.years_left(c)
 	var to := sim.years_after(c, verdict)
-	var seg := YEARS_SEP + _years_bb(c)
+	var seg := YEARS_SEP + _years_bb(c)  # today's words: _stamp swapped them in before this file was read
 	var at := old_text.find(seg)
 	if is_equal_approx(from, to) or at < 0:
 		return
@@ -606,22 +612,23 @@ func _tick_years(c: Dictionary, verdict: String, old_text: String) -> void:
 ## The file's years line as BBCode: escaped, and in citation red while sim.pips_red (before level "years",
 ## approving would leave the citizen under the protect threshold).
 ## Pips are drawn as shapes (PipShapes), tinted like the text around them.
-func _years_bb(c: Dictionary) -> String:
-	var line := PipShapes.to_bb(_bb_escape(sim.years_line(c)), _pip_tint(c))
-	if sim.pips_red(c):
+## level = "" means today's level (as in ShiftSim); the reveal passes only ShiftSim.reveal_from_level().
+func _years_bb(c: Dictionary, level := "") -> String:
+	var line := PipShapes.to_bb(_bb_escape(sim.years_line(c, -1.0, level)), _pip_tint(c, level))
+	if sim.pips_red(c, level):
 		return "[color=#%s]%s[/color]" % [C_CITATION.to_html(false), line]
 	return line
 
 
 ## The pip shapes' tint: citation red on a red file, else the file's ink.
-func _pip_tint(c: Dictionary) -> Color:
-	return C_CITATION if sim.pips_red(c) else C_INK
+func _pip_tint(c: Dictionary, level := "") -> Color:
+	return C_CITATION if sim.pips_red(c, level) else C_INK
 
 
 ## After the price, in small muted type (the years line has no room at 1280x720): what a hollow pip means (data/calibration.json pip_legend), on
 ## every file that shows one; its leading "o" is shown as the ring shape (PipShapes). Empty once the years are a number or when the file shows no hollow pip.
-func _pip_legend(c: Dictionary) -> String:
-	if sim.years_as_number() or not sim.years_line(c).contains(ShiftSim.PIP_STAKE):
+func _pip_legend(c: Dictionary, level := "") -> String:
+	if sim.years_as_number(level) or not sim.years_line(c, -1.0, level).contains(ShiftSim.PIP_STAKE):
 		return ""
 	var legend := String(sim.content["calibration"].get("pip_legend", ""))
 	if legend == "":
@@ -630,7 +637,7 @@ func _pip_legend(c: Dictionary) -> String:
 	# player 12-10: same shape and colour so the two match at a glance); the words stay small and muted (narrative).
 	var ring := ""
 	if legend.begins_with(ShiftSim.PIP_STAKE):
-		ring = PipShapes.tag(ShiftSim.PIP_STAKE, _pip_tint(c))
+		ring = PipShapes.tag(ShiftSim.PIP_STAKE, _pip_tint(c, level))
 		if ring == ShiftSim.PIP_STAKE:
 			ring = ""  # shape not cached (tag's fallback): keep the old small muted letter instead
 		else:
@@ -927,6 +934,7 @@ func _show_intro() -> void:
 	_stop_tilt()
 	var shift := sim.start_shift()
 	case_index = 0
+	_file_touched = false
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
 	_update_glass_button()
 	_refresh_glass("")
@@ -971,24 +979,8 @@ func _show_case() -> void:
 		_show_directive()
 		return
 	var c: Dictionary = sim.cases[case_index]
-	var req: Dictionary = c["request"]
-	var price := sim.price_text(req)
 	var concluded := sim.is_concluded(c)
-	if sim.heartbeat_active() and not concluded:  # no heartbeat to hear on a file whose years are spent
-		price = "[url=price]%s[/url]" % _bb_escape(price)
-	else:
-		price = _bb_escape(price)
-	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
-	var note := sim.request_note(c)
-	# A file with the citizen's own words drops the spacer line above the request, so the note costs no height.
-	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _years_bb(c), "" if note != "" else "\n"]
-	txt += "Requests: [b]%s[/b]\nPrice: %s%s" % [_bb_escape(String(req["label"])), price, _pip_legend(c)]
-	if note != "":
-		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)
-	var hint := sim.hint_for(case_index)
-	if hint != "":
-		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), _bb_escape(sim.hint_label()), _bb_escape(hint)]
-	_file_text.text = txt
+	_file_text.text = _file_bb(c, _file_level())
 	_file_portrait.visible = bool(c["named"])
 	_file_portrait.dead = concluded
 	if c["named"]:
@@ -1016,10 +1008,53 @@ func _show_case() -> void:
 			get_viewport_rect().size.x, get_viewport_rect().size.y])
 
 
+## The current file's text (BBCode) with its years, price and legend in `level`'s words ("" = today's).
+func _file_bb(c: Dictionary, level := "") -> String:
+	var req: Dictionary = c["request"]
+	var price := sim.price_text(req, level)
+	if sim.heartbeat_active() and not sim.is_concluded(c):  # no heartbeat to hear on a file whose years are spent
+		price = "[url=price]%s[/url]" % _bb_escape(price)
+	else:
+		price = _bb_escape(price)
+	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
+	var note := sim.request_note(c)
+	# A file with the citizen's own words drops the spacer line above the request, so the note costs no height.
+	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _years_bb(c, level), "" if note != "" else "\n"]
+	txt += "Requests: [b]%s[/b]\nPrice: %s%s" % [_bb_escape(String(req["label"])), price, _pip_legend(c, level)]
+	if note != "":
+		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)
+	var hint := sim.hint_for(case_index)
+	if hint != "":
+		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), _bb_escape(sim.hint_label()), _bb_escape(hint)]
+	return txt
+
+
+## The words the current file shows: yesterday's level on file 1 of a reveal day until it is touched, else today's ("").
+func _file_level() -> String:
+	if _file_touched or case_index != 0 or case_index >= sim.cases.size():
+		return ""
+	if sim.is_concluded(sim.cases[case_index]):
+		return ""  # a pre-stamped file 1 is never touched: its mark lands under today's words (review 12-12)
+	return sim.reveal_from_level()
+
+
+## The clerk touched the current file (hover on the card or its price, or a stamp; the stamp buttons take no
+## focus, so a stamp hotkey is the keyboard's touch and lands only after the swap): on file 1 of a reveal day its
+## words swap in place to today's. Once per shift; later files always show today's words.
+func _touch_file() -> void:
+	if _file_touched or _overlay.visible:  # a hover under a card (intro, directive) is not a touch
+		return
+	var was := _file_level()
+	_file_touched = true
+	if was != "" and case_index < sim.cases.size():
+		_file_text.text = _file_bb(sim.cases[case_index])
+
+
 ## Hover or click on the file's price (a [url=price] link from calibration "years" on).
 func _inspect_price(meta: Variant, how := "hover") -> bool:
 	if String(meta) != "price" or case_index >= sim.cases.size() or not sim.heartbeat_active():
 		return false
+	_touch_file()
 	var req: Dictionary = sim.cases[case_index]["request"]
 	var beats := int(sim.content["calibration"]["heartbeat"].get("beats", 3))
 	var started := _heartbeat.play(sim.heartbeat_bpm(float(req["years_cost"])), beats)
@@ -1038,6 +1073,7 @@ func _conclude_current() -> void:
 	if _overlay.visible or case_index >= sim.cases.size() or not sim.is_concluded(sim.cases[case_index]):
 		return
 	var c: Dictionary = sim.cases[case_index]
+	_touch_file()  # belt: the departing file always reads today's words
 	var old_text := String(_file_text.text)
 	_show_consequence(sim.consequence_line(sim.conclude(c)))  # nobody stamped it: clears the line
 	_play_stamp("concluded", old_text, 1.0, true)
@@ -1060,6 +1096,7 @@ func _stamp(verdict: String) -> void:
 	# Her years are already spent: the file came pre-stamped and nobody can stamp it again (slice 1b).
 	if sim.is_concluded(c):
 		return
+	_touch_file()  # a stamp hotkey with no hover/focus still lands under today's words
 	var old_text := String(_file_text.text)
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
 	var entry := sim.decide(c, verdict)
