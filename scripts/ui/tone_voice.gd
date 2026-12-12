@@ -23,6 +23,7 @@ const RETIRE_MS := 1000
 static var _retired: Array[AudioStreamGenerator] = []
 static var _retired_at := PackedInt64Array()  ## Time.get_ticks_msec() when each was retired
 ## Every live voice is in this group, so the game's quit path can silence them all (quit_safely).
+## prepare_quit only finds voices IN the tree: add a voice to the tree before it plays.
 const GROUP := &"tone_voices"
 ## Set by prepare_quit(): no new sound may start while the game waits out the mix window before quit.
 static var quitting := false
@@ -32,6 +33,7 @@ var _gen: AudioStreamGenerator
 var _frames := PackedVector2Array()  ## the current sound, stereo
 var _pos := 0  ## next frame of _frames to push
 var _left := 0.0  ## seconds until the current sound has finished
+var _played := false  ## true once this voice has started a playback (only then can the mix thread read _gen)
 
 
 func _init(volume_db := -4.0) -> void:
@@ -65,6 +67,7 @@ func play_mono(mono: PackedFloat32Array) -> bool:
 	# Between sounds the generator runs dry (silence); stop() ends the playback, so restart it.
 	if not _player.playing:
 		_player.play()
+		_played = true
 	set_process(true)
 	_feed()
 	return true
@@ -126,12 +129,17 @@ static func prepare_quit(tree: SceneTree, max_s := 3.0) -> void:
 	quitting = true
 	for node in tree.get_nodes_in_group(GROUP):
 		var voice := node as ToneVoice
-		if voice == null:
-			continue
-		voice.stop()
-		voice._player.stop()
-		retire(voice._gen)
+		if voice != null:
+			voice.silence_for_quit()
 	await drain(tree, max_s)
+
+
+## Stops this voice and, if it ever played, retires its generator now (it keeps holding it too), so
+## prepare_quit waits RETIRE_MS from this moment. A generator that never played has no playback to fear.
+func silence_for_quit() -> void:
+	stop()
+	if _played:
+		retire(_gen)
 
 
 ## prepare_quit(), then quit. Calling it again while it waits does nothing.

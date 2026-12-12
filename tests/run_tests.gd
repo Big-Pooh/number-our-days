@@ -214,8 +214,8 @@ func _test_game_quit_drain() -> void:
 	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
 	check(desk_src.find("get_tree().quit()") == -1, "game quit: the desk never calls get_tree().quit() directly")
 	check(desk_src.find("quit_pressed.connect(_quit_game)") != -1, "game quit: the Quit button goes through _quit_game")
-	var quit_re := RegEx.create_from_string("func _quit_game\\(\\) -> void:\\s+ToneVoice\\.quit_safely\\(get_tree\\(\\)\\)")
-	check(quit_re.search(desk_src) != null, "game quit: _quit_game quits through ToneVoice.quit_safely")
+	var quit_re := RegEx.create_from_string("func _quit_game\\(\\) -> void:\\s+get_viewport\\(\\)\\.gui_disable_input = true[^\\n]*\\s+ToneVoice\\.quit_safely\\(get_tree\\(\\)\\)")
+	check(quit_re.search(desk_src) != null, "game quit: _quit_game blocks input, then quits through ToneVoice.quit_safely")
 	var close_re := RegEx.create_from_string("if what == NOTIFICATION_WM_CLOSE_REQUEST:\\s+_quit_game\\(\\)")
 	check(close_re.search(desk_src) != null and desk_src.find("get_tree().set_auto_accept_quit(false)") != -1,
 		"game quit: the window's close button goes through _quit_game (auto accept off)")
@@ -246,8 +246,19 @@ func _test_game_quit_drain() -> void:
 		"game quit: prepare_quit returns only after RETIRE_MS since the last stop (%d ms)" % waited)
 	check(gen_ref.get_ref() != null, "game quit: the voice still holds its generator (teardown frees it, safely aged)")
 	check(not voice.play_mono(tone), "game quit: no new sound starts while the game is quitting")
-	await ToneVoice.quit_safely(self)  # already quitting: must return without quitting the suite
-	check(true, "game quit: a second quit request while waiting does nothing")
+	# Already quitting, so quit_safely must return without quitting the suite (only call it if that holds:
+	# a regression must show as a named failure, not a truncated run; code reviewer 2026-12-12).
+	check(ToneVoice.quitting, "game quit: prepare_quit leaves the quitting flag set")
+	if ToneVoice.quitting:
+		await ToneVoice.quit_safely(self)
+		check(true, "game quit: a second quit request while waiting does nothing")
+	# A voice that never played retires nothing, so a quit with no sound played is instant.
+	var silent := ToneVoice.new()
+	root.add_child(silent)
+	var held := ToneVoice.retired_count()
+	silent.silence_for_quit()
+	check(ToneVoice.retired_count() == held, "game quit: a voice that never played retires nothing")
+	silent.queue_free()
 	ToneVoice.quitting = false
 	voice.queue_free()
 	await process_frame

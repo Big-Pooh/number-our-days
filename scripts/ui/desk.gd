@@ -184,6 +184,7 @@ func _notification(what: int) -> void:
 
 ## The one way the game quits: never the SceneTree's quit directly (ToneVoice.prepare_quit says why).
 func _quit_game() -> void:
+	get_viewport().gui_disable_input = true  # no silent stamps during the ~1 s wait (QA 2026-12-12)
 	ToneVoice.quit_safely(get_tree())
 
 
