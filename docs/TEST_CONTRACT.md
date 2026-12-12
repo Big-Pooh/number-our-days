@@ -21,6 +21,12 @@ edit the checks.
 | `shown_file()` | the current file as the player reads it: `get_parsed_text()` (tags stripped, escapes undone; pip shapes are images and are not in it). |
 | `shown_status()` | the status bar's text. |
 | `shown_consequence()` | the consequence line right of the status bar ("" when none). |
+| `shown_glass()` | the Glass label's text (peek line or quiet line), also before any peek. |
+| `shown_glass_denied()` | the denied line under the Glass peek line; "" when it is hidden. |
+| `shown_card()` | the overlay card's text (intro, directive, summary or ending card): `get_parsed_text()` (tags stripped, escapes undone), whether or not the overlay is up (like the raw reads it replaced). The roll call and Mira's ending line are separate widgets. |
+| `shown_ending_button()` | the ending card's button label (`SKIP_TEXT` during the names reveal, else `START_OVER_TEXT`); "" when there is no ending button, it was taken off the button row (a later card cleared it, same frame included), or it or its row is hidden. Ignores `_overlay.visible`, like `shown_card()`. |
+| `shown_roll_call()` | the ending card's roll call list (title, dead names, the living count line): `get_parsed_text()`, the whole list also mid-reveal (`visible_characters` is timing, not content); "" when the list is hidden. Ignores `_overlay.visible`. |
+| `shown_roll_named()` | the named citizen's line (and fate) under the roll call, parsed; "" when hidden. |
 
 ## Migrated checks (slice 1, 2026-12-10)
 All in tests/run_tests.gd; intent kept, each now exact equality (was `contains`):
@@ -42,9 +48,51 @@ Each carries an `INTENT CHANGE (Test contract slice 2 ...)` comment; same needle
 18-21. status bar: "shift 1 starts with N files left", "desk clear after the last stamp", "Start over shows Shift 1 ...", "status bar shares the title" -> `shown_status()`.
 Why not weaker: the file needles hold no BBCode, so a raw-text match is also a displayed-text match; the displayed text additionally rejects a needle hidden inside a tag (e.g. `[url=...]`), so negative checks ("has no hint") got stricter. Status and consequence are Labels: the contract returns the same string.
 
+## Contract slice 3: migrated checks (2026-12-11 03:16Z)
+Each carries an `INTENT CHANGE (Test contract slice 3 ...)` comment; same needle, same comparison:
+22. "next file is ready at once (sim is not delayed)" -> `shown_file()`, plus a guard that the name holds no "[" (so the displayed match can never be looser than the raw one).
+23-31. Glass line -> `shown_glass()`: "Glass text after approving her comes from data", "next shift: the Glass is quiet again", "day N: Glass button and quiet text read naturally" (Glass half), "day N: peeking shows the level's Glass line", "Mira approved: her line in the Glass..." (Glass half), "desk glass denial: the peek line is unchanged", "desk glass: G after approving X shows their outcome", "desk glass: shift 2's first peek reads cue + yesterday's outcome", "desk glass: the idle peek line above it has no cue".
+32-33. denied line -> `shown_glass_denied()`: "desk glass denial: G after denying X shows their denied line", "desk glass: shift 2's first G shows the cued denied line" (the `visible` half stays as it was).
+34. years UI named-file note -> `shown_file().contains(note)` (was the raw text against the note escaped to `[lb]`; same text as the player reads it, and a note inside a tag no longer passes). The escape that the old needle implied is now pinned on its own in `_test_bb_escape_everywhere` (a BB_MARK in every request note).
+Why not weaker: the Glass widgets are Labels, so the contract returns the same string; `shown_glass_denied()` adds "" when hidden (stricter). Layout checks on `_glass_text` (rects, offsets, fit) stay on the widget: they are about geometry, not text.
+
+## Contract slice 4: migrated checks (2026-12-11 06:16Z)
+Each carries an `INTENT CHANGE (Test contract slice 4 ...)` comment; same needle, same comparison, now through `shown_card()`:
+35-36. directive card: "last file's citation is repeated on the directive card", summary: "shift summary counts citations".
+37. "shift 1 intro card shows the Board welcome".
+38. "Enter shows the ending".
+39. "shift 1 intro card waits under the start screen" (non-empty: displayed text non-empty implies raw non-empty, stricter).
+40-41. "every ending card shows its text and the 'your choices' recap" (title, recap title, recap lines) and "every ending card shows the story-flag recap line".
+42-43. intro cards: "day N card shows '<rule change>'" and "shared intro line shown unless it is a recalibration day with rule changes" (the negative half is stricter: a needle hidden in a tag no longer counts as shown).
+44. "every shift summary shows its title, counts, citations, the Board's mood..." (title + count lines; the Mira-in-italics half stays RAW).
+45. "after Start over, shift 1's summary shows day-1 counts and a pleased Board".
+46. "concluded UI: a concluded file last in the shift does not hide the last stamp's citation on the directive card".
+Why not weaker: every needle is data text that the desk wraps in markup but never splits (all data passes through `_bb_escape` whole), so a raw match is a displayed match. KEEP RAW on purpose: the three "a held / Ctrl Enter does not press" equality checks (raw equality is stricter than displayed equality for "nothing changed"), the desk-intro checks around ~3309-3328 (they check `[b]` and the `[lb]` escape; a displayed-text check "[1] file waits." was ADDED next to the escape one), and the summary's `[i]` italics half. Geometry checks on `_overlay_text` (content height, rects, modulate) stay on the widget.
+
+## Contract slice 5: migrated checks (2026-12-11 09:16Z)
+Each carries an `INTENT CHANGE (Test contract slice 5 ...)` comment; same comparison, now through `shown_ending_button()`:
+47-50. reveal (`_test_desk_ending_reveal` area, run_tests.gd ~5496-5534): "while the sky is alone the button already says Skip", "skippable once the sky has settled, and the button says Skip", "after the skip the roll-up is still pending, the button says Start over", "done at N s, the button says Start over".
+51-55. sky alone (~5712-5753): "the button is shown and says Skip from the first frame", "an Enter right as the card opens is ignored", "after the skip the button ... says Start over", "a click skips too ...", "after the full reveal the button ... says Start over".
+56-57. card words (~5876-5881): the 0-dead card shows Start over after the full reveal / after a skip.
+58-59. ending card (~5958-5963): the first press skips the reveal (before: Skip, after: Start over).
+Why not weaker: same `==` against the same constants; the helper additionally needs the button to be on the row and visible (stricter for the six sites that did not already assert `_ending_button.visible`). 6 contract pins in `_test_desk_contract` (no button, Skip, hidden button, hidden row, Start over, cleared by a later card in the same frame).
+KEEP RAW on purpose: the `_roll_text.visible_characters` reads (reveal timing/mechanics, not displayed text) and the roll call `visible` checks for now (a `shown_roll_call()` is a possible next slice).
+
+## Contract slice 6: migrated checks (2026-12-11 12:16Z)
+Each carries an `INTENT CHANGE (Test contract slice 6 ...)` comment; same needle, same comparison, now through `shown_roll_call()` / `shown_roll_named()`:
+60. "ending: roll call shown": was `_roll_text.visible and _roll_named.visible`, now both contract reads non-empty (visible AND holding text: stricter). The list read right under it (`parsed`) is now `shown_roll_call()`, so the checks built on it read displayed text: title + every dead name + no living name + the others line, "roll call names shown literally (escaped)", Mira not in the list.
+61. "ending: Mira's line on its own, after the list" -> `shown_roll_named()`.
+62. "all-dead roll call lists: <line>" (+ its summary check) -> `shown_roll_call()`.
+63. "ending: nobody approved -> no table, Mira keeps her years": Mira half -> `shown_roll_named()`; the `[table` half stays RAW (markup).
+64. "card words: the 0-dead card shows the no-stranger title" -> `shown_roll_call()`.
+Why not weaker: same parsed text as before whenever the widget is visible, "" when hidden, so every positive check got stricter; the negative checks on the list ("does not name the living", Mira not in the list) are each AND-ed with a positive needle (or `parsed != ""`) in the same check, so none can pass on an empty string.
+KEEP RAW on purpose: "Start over: no roll call on the intro card" and "a summary after an ending card ... no roll call" (they assert hidden AND/OR empty; `shown_roll_call() == ""` means hidden OR empty, which would be weaker); the reveal test's `parsed` (~5480, compared at ~5498: it is compared with `visible_characters` / `get_total_character_count()`, reveal mechanics); every `visible_characters`, geometry, scroll and `[table` markup check; "ending polish: nobody dead" (calls `_show_roll_call` directly and checks `[table`).
+7 contract pins in `_test_desk_contract` (no ending card, whole list mid-reveal, named line, planted named line with an escape, planted text with an escape, hidden widgets with text, a later card in the same frame).
+With this slice the movable private-field reads are done; the Test contract item closes.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
-- Later: move the remaining private-field checks onto contract functions, a few per run. Biggest left: `_overlay_text.text` (20 uses), `_roll_text.visible` (14), `_ending_button.text` (13), `_glass_text.text` (9). Raw `_file_text.text` reads still to move: run_tests.gd ~919, ~2533, ~4080, ~4132, ~6096. KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1337, ~4520, ~4674. Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.
+- Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.
 
 Note for slice 2b (code review): the shape widget must expose its kept / stake / gone counts and red, so
 `shown_years()` can rebuild the same glyph string `sim.years_line()` returns.

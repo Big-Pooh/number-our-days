@@ -62,6 +62,7 @@ func _run() -> void:
 	await _test_desk_recalibration()
 	_test_heartbeat_sim()
 	await _test_desk_heartbeat()
+	_test_reveal_swap()
 	_test_web_export_config()
 	_test_smoke_trace()
 	_test_smoke_trace_stamp()
@@ -100,12 +101,15 @@ func _run() -> void:
 	_test_shift_summary()
 	_test_words_pass()
 	await _test_desk_shift_summary()
+	_test_cited_summary_line()
+	await _test_desk_cited_and_peeks_left()
 	_test_glass_yesterday_cue()
 	_test_status_line()
 	await _test_intro_wording()
 	await _test_desk_glass_yesterday()
 	_test_mira_early()
 	_test_deny_under_tips()
+	_test_unnamed_death_dealing()
 	await _test_citation_reserved_space()
 	await _test_worst_case_file_fit()
 	await _test_label_budget()
@@ -133,16 +137,287 @@ func _run() -> void:
 	await _test_sky_alone_enter()
 	_test_ending_polish_texts()
 	_test_ending_card_words()
+	_test_playtest2_copy()
 	await _test_no_stranger_card()
 	_test_ending_label_honesty()
 	_test_compliance_floor_measure()
 	await _test_roll_call_no_wrap()
 	await _test_suite_watchdog()
+	_test_shutdown_settle()
+	await _test_generator_retire()
+	await _test_game_quit_drain()
+	await _test_game_quit_behaviour()
+	await _test_generator_release_on_fact()
+	ToneVoice.quit_stub = Callable()  # a lambda still set at teardown aborts the process (QA 2026-12-12)
+	await _probe_audio_mixer()
+	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
+	# The settle runs BEFORE the result lines so "N passed, M failed" stays the last line (QA 2026-12-11).
+	var objects_before := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	await create_timer(ToneVoice.EXIT_SETTLE_S).timeout
+	await _settle_objects(objects_before)
 	print("suite time: %d s (watchdog %d s)" % [(Time.get_ticks_msec() - _suite_start_ms) / 1000, int(SUITE_WATCHDOG_S)])
 	print("%d passed, %d failed" % [passed, failed])
-	# Let the audio server free the playbacks the tests stopped (see ToneVoice.EXIT_SETTLE_S).
-	await create_timer(ToneVoice.EXIT_SETTLE_S).timeout
 	quit(1 if failed > 0 else 0)
+
+
+## Shutdown hang, part 3 (2026-12-11): on a loaded machine (3 suites on 2 CPUs) 1 run in 3 printed its
+## result and then never exited: the main thread sat in engine teardown joining an engine thread that
+## spun at 55% CPU (gdb, release build). The fixed 0.25 s settle assumes the audio mix thread frees the
+## stopped generator playbacks within ~50 ms; under load it may not have run yet when the engine frees
+## them. So after the fixed settle, wait until the live object count holds still for SETTLE_STABLE_CHECKS
+## checks SETTLE_STEP_MS apart (capped at SETTLE_MAX_MS; the watchdog still covers this wait).
+const SETTLE_STEP_MS := 100
+const SETTLE_STABLE_CHECKS := 5
+const SETTLE_MAX_MS := 10000
+
+
+func _settle_objects(objects_before: int) -> void:
+	var start := Time.get_ticks_msec()
+	var last := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	var stable := 0
+	while stable < SETTLE_STABLE_CHECKS and Time.get_ticks_msec() - start < SETTLE_MAX_MS:
+		OS.delay_msec(SETTLE_STEP_MS)  # blocks only the main thread; the mix thread keeps running
+		await process_frame
+		var now := int(Performance.get_monitor(Performance.OBJECT_COUNT))
+		stable = stable + 1 if now == last else 0
+		last = now
+	# stdout, before the result lines: a next hang then shows whether the count was still moving.
+	print("test suite: objects %d before the settle, %d after %d ms" % [objects_before, last, Time.get_ticks_msec() - start])
+
+
+## Shutdown hang, part 6 (2026-12-12): the root cause was a played AudioStreamGenerator freed while the mix
+## thread still mixed its stopped playback (raw pointer, use-after-free; see ToneVoice.RETIRE_MS).
+func _test_generator_retire() -> void:
+	# Leftovers 2 (d), 2026-12-12: MIGRATED from a source regex on _exit_tree's body (protected check; the item
+	# allows it; same name, same intent) to behaviour: a PLAYING voice leaves the tree (removed, not freed), and
+	# its sound is cut, its player stopped and detached from the generator, and that generator is in the retire
+	# list (held), so nothing but retire() can let it go.
+	var leaver := ToneVoice.new()
+	root.add_child(leaver)
+	var probe := PackedFloat32Array()
+	probe.resize(22050)  # 1 s, still sounding when it leaves the tree
+	ToneVoice.add_tone(probe, ToneVoice.MIX_RATE, 0, 440.0, 0.5, 0.25)
+	var leaver_played := leaver.play_mono(probe) and leaver._player.playing
+	var leaver_gen: AudioStreamGenerator = leaver._gen
+	var held_before := ToneVoice._retired.has(leaver_gen)  # not held while it is in the tree
+	root.remove_child(leaver)
+	check(leaver_played and not leaver.is_sounding() and not leaver._player.playing and leaver._player.stream == null
+			and not held_before and ToneVoice._retired.has(leaver_gen),
+		"generator retire: a voice leaving the tree hands its generator to retire()")
+	# Order (stream = null before retire) is no longer pinned: not a safety property, the list holds a strong
+	# ref either way (reviewers 2026-12-12). `not playing` alone is weak (the player stops itself on exit), so
+	# `not is_sounding()` is what fails when stop() is dropped. The entry must carry the tracked playback, so a
+	# broken track_playback cannot quietly fall back to the timer-only rule (QA 2026-12-12).
+	var leaver_at := ToneVoice._retired.find(leaver_gen)
+	check(leaver_at != -1 and ToneVoice._retired_playbacks[leaver_at].size() >= 1,
+		"generator retire: the retired entry waits for the voice's tracked playback")
+	leaver_gen = null
+	leaver.free()
+	check(ToneVoice.RETIRE_MS >= 500 and ToneVoice.RETIRE_MS < int(SUITE_WATCHDOG_S * 1000.0),
+		"generator retire: generators are held >= 0.5 s (many mix periods)")
+	var voice := ToneVoice.new()
+	root.add_child(voice)
+	var gen_ref: WeakRef = weakref(voice._gen)
+	var tone := PackedFloat32Array()
+	tone.resize(2205)
+	ToneVoice.add_tone(tone, ToneVoice.MIX_RATE, 0, 440.0, 0.5, 0.02)
+	check(voice.play_mono(tone) and voice._player.playing, "generator retire: the probe voice plays")
+	voice.queue_free()
+	await process_frame
+	await process_frame
+	check(not is_instance_valid(voice) and gen_ref.get_ref() != null,
+		"generator retire: the generator outlives its freed voice (the mix thread may still read it)")
+	# Really wait (never fake the age: releasing early is the bug); the next retire() lets it go.
+	await create_timer(ToneVoice.RETIRE_MS / 1000.0 + 0.05).timeout
+	ToneVoice.retire(null)
+	check(gen_ref.get_ref() == null and ToneVoice.retired_count() == 0,
+		"generator retire: after RETIRE_MS the generator is released")
+
+
+## Shutdown hang follow-up (code reviewer + QA 2026-12-12): the GAME's quit (Quit button, window close) must
+## not let engine teardown free a generator whose playback the mix thread may still read.
+func _test_game_quit_drain() -> void:
+	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	check(desk_src.find("get_tree().quit()") == -1, "game quit: the desk never calls get_tree().quit() directly")
+	check(desk_src.find("quit_pressed.connect(_quit_game)") != -1, "game quit: the Quit button goes through _quit_game")
+	# Leftovers (b) 2026-12-12: the three source regexes (_quit_game body, the close-request branch, quit_safely's
+	# await-then-quit) were MIGRATED to behaviour checks in _test_game_quit_behaviour (same intent, same names;
+	# the first and third run once per quit path, close and Quit button).
+	# No other game script quits on its own (tone_voice.gd's quit_safely is the one quit); recursive since (b).
+	var quitters: Array[String] = []
+	for path in _gd_files_under("res://scripts/"):
+		if not path.ends_with("/tone_voice.gd") and FileAccess.get_file_as_string(path).find(".quit(") != -1:
+			quitters.append(path)
+	check(quitters.is_empty(), "game quit: no other script calls quit() %s" % [quitters])
+	check(_gd_files_under("res://scripts/").has("res://scripts/ui/desk.gd") and _gd_files_under("res://scripts/").size() >= 5,
+		"game quit: the quit() scan reaches every script folder")
+	# Behaviour: a playing voice is silenced and its generator ages past RETIRE_MS before prepare_quit returns.
+	var voice := ToneVoice.new()
+	root.add_child(voice)
+	check(voice.is_in_group(ToneVoice.GROUP), "game quit: a voice joins the tone_voices group")
+	var gen_ref: WeakRef = weakref(voice._gen)
+	var tone := PackedFloat32Array()
+	tone.resize(22050)  # 1 s, still playing when prepare_quit starts
+	ToneVoice.add_tone(tone, ToneVoice.MIX_RATE, 0, 440.0, 0.5, 0.25)
+	check(voice.play_mono(tone) and voice._player.playing, "game quit: the probe voice plays")
+	var start := Time.get_ticks_msec()
+	await ToneVoice.prepare_quit(self)
+	var waited := Time.get_ticks_msec() - start
+	check(not voice._player.playing and not voice.is_sounding(), "game quit: prepare_quit stops every voice in the tree")
+	check(waited >= ToneVoice.RETIRE_MS and ToneVoice.retired_count() == 0,
+		"game quit: prepare_quit returns only after RETIRE_MS since the last stop (%d ms)" % waited)
+	check(gen_ref.get_ref() != null, "game quit: the voice still holds its generator (teardown frees it, safely aged)")
+	check(not voice.play_mono(tone), "game quit: no new sound starts while the game is quitting")
+	# Already quitting, so quit_safely must return without quitting the suite (only call it if that holds:
+	# a regression must show as a named failure, not a truncated run; code reviewer 2026-12-12).
+	check(ToneVoice.quitting, "game quit: prepare_quit leaves the quitting flag set")
+	if ToneVoice.quitting:
+		await ToneVoice.quit_safely(self)
+		check(true, "game quit: a second quit request while waiting does nothing")
+	# A voice that never played retires nothing, so a quit with no sound played is instant.
+	var silent := ToneVoice.new()
+	root.add_child(silent)
+	var held := ToneVoice.retired_count()
+	silent.silence_for_quit()
+	check(ToneVoice.retired_count() == held, "game quit: a voice that never played retires nothing")
+	silent.queue_free()
+	ToneVoice.quitting = false
+	voice.queue_free()
+	await process_frame
+
+
+## Every .gd file under `dir`, recursively (res:// paths).
+func _gd_files_under(dir: String) -> Array[String]:
+	var out: Array[String] = []
+	for f in DirAccess.get_files_at(dir):
+		if f.ends_with(".gd"):
+			out.append(dir.path_join(f))
+	for sub in DirAccess.get_directories_at(dir):
+		out.append_array(_gd_files_under(dir.path_join(sub)))
+	return out
+
+
+## Shutdown hang leftovers (b), 2026-12-12: the desk's quit path checked by behaviour, not by source regexes.
+## A real desk is in the tree; ToneVoice.quit_stub stands in for tree.quit() so the suite keeps running.
+func _test_game_quit_behaviour() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	for path in ["close", "button"]:
+		var desk := packed.instantiate()
+		root.add_child(desk)
+		await process_frame
+		var stamp_voice: ToneVoice = null
+		for node in get_nodes_in_group(ToneVoice.GROUP):
+			if desk.is_ancestor_of(node):
+				stamp_voice = node
+				break
+		var tone := PackedFloat32Array()
+		tone.resize(22050)  # 1 s, still sounding when the quit starts
+		ToneVoice.add_tone(tone, ToneVoice.MIX_RATE, 0, 440.0, 0.5, 0.25)
+		check(stamp_voice != null and stamp_voice.play_mono(tone), "game quit (%s): one of the desk's voices is sounding" % path)
+		var quit_at := [-1]
+		ToneVoice.quit_stub = func() -> void: quit_at[0] = Time.get_ticks_msec()
+		var start := Time.get_ticks_msec()
+		if path == "close":
+			desk.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+		else:
+			desk._title_screen.quit_button.pressed.emit()
+		check(desk.get_viewport().gui_disable_input and ToneVoice.quitting and quit_at[0] == -1,
+			"game quit: _quit_game blocks input, then quits through ToneVoice.quit_safely")
+		if path == "close":
+			var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+			check(ToneVoice.quitting and desk_src.find("get_tree().set_auto_accept_quit(false)") != -1,
+				"game quit: the window's close button goes through _quit_game (auto accept off)")
+		while quit_at[0] == -1 and Time.get_ticks_msec() - start < 5000:
+			await process_frame
+		check(quit_at[0] - start >= ToneVoice.RETIRE_MS and ToneVoice.retired_count() == 0 and not stamp_voice.is_sounding(),
+			"game quit: quit_safely quits only after prepare_quit")
+		ToneVoice.quit_stub = Callable()
+		ToneVoice.quitting = false
+		desk.get_viewport().gui_disable_input = false
+		desk.queue_free()
+		await process_frame
+	set_auto_accept_quit(true)  # building the desk turned it off; later tests build their own (code reviewer)
+
+
+## Leftovers (a), 2026-12-12: a retired generator is let go only once RETIRE_MS has passed AND every playback
+## it fed is freed. A playback still held keeps it (no timer alone may release a generator the mixer reads).
+func _test_generator_release_on_fact() -> void:
+	var gen := AudioStreamGenerator.new()
+	gen.mix_rate = ToneVoice.MIX_RATE
+	var player := AudioStreamPlayer.new()
+	player.stream = gen
+	player.volume_db = -80.0
+	root.add_child(player)
+	player.play()
+	ToneVoice.track_playback(gen, player)
+	var held_pb: Object = player.get_stream_playback()  # a strong ref: the playback cannot be freed
+	var tracked: Array = gen.get_meta(ToneVoice.PLAYBACKS_META, [])
+	check(tracked.size() == 1 and (tracked[0] as WeakRef).get_ref() == held_pb, "release on fact: track_playback remembers the playback weakly")
+	player.stop()
+	player.stream = null
+	var gen_ref: WeakRef = weakref(gen)
+	ToneVoice.retire(gen)
+	gen = null
+	await create_timer(ToneVoice.RETIRE_MS / 1000.0 + 0.05).timeout
+	ToneVoice.retire(null)
+	check(gen_ref.get_ref() != null,
+		"release on fact: past RETIRE_MS a generator whose playback is alive stays held")
+	# A playback that is never freed must not stall a quit: drain() still returns at its cap (QA 2026-12-12).
+	var drain_start := Time.get_ticks_msec()
+	await ToneVoice.drain(self, 0.3)
+	check(Time.get_ticks_msec() - drain_start < 1000 and gen_ref.get_ref() != null,
+		"release on fact: drain() returns at its cap even while a playback is never freed")
+	held_pb = null
+	var start := Time.get_ticks_msec()
+	while gen_ref.get_ref() != null and Time.get_ticks_msec() - start < 3000:
+		await process_frame
+		ToneVoice.retire(null)
+	check(gen_ref.get_ref() == null,
+		"release on fact: once the playback is freed the generator is let go (%d ms)" % (Time.get_ticks_msec() - start))
+	player.queue_free()
+	await process_frame
+
+
+## Shutdown hang, part 6 (2026-12-12): parts 4-5 named the thread a hung exit joins as the dummy audio
+## mix thread, busy from early in the run. Is it stuck inside ONE mix call (an endless loop while it holds
+## the driver lock), or mixing on but slowly? Every AudioServer call that would tell us takes that lock
+## (get_time_since_last_mix would block the suite), so probe without it: play a generator, fill it, and
+## count the frames the mixer pulls in PROBE_MS (ring-buffer reads, lock-free). A healthy dummy mixer pulls
+## ~1 period (4096 frames at 44.1 kHz) every ~93 ms. Diagnostic stdout line only, never a check: a
+## stuck mixer hangs the exit anyway, and this line (test.sh echoes the output on a timeout) says which.
+const PROBE_MS := 600
+
+
+func _probe_audio_mixer() -> void:
+	var gen := AudioStreamGenerator.new()
+	gen.mix_rate = ToneVoice.MIX_RATE
+	gen.buffer_length = 2.0  # > PROBE_MS, so a healthy mixer never runs the buffer dry during the probe
+	var player := AudioStreamPlayer.new()
+	player.stream = gen
+	player.volume_db = -80.0
+	root.add_child(player)
+	player.play()
+	ToneVoice.track_playback(gen, player)  # retire() then also waits for this playback to be freed (leftovers a)
+	var pb := player.get_stream_playback() as AudioStreamGeneratorPlayback
+	var pulled := -1
+	if pb != null:
+		var silence := PackedVector2Array()
+		silence.resize(pb.get_frames_available())
+		pb.push_buffer(silence)
+		var free_before := pb.get_frames_available()
+		var start := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - start < PROBE_MS:
+			await process_frame
+		pulled = pb.get_frames_available() - free_before
+	pb = null  # retire() waits until the audio server frees this playback (leftovers a): drop our own ref
+	player.stop()
+	player.queue_free()
+	ToneVoice.retire(gen)  # never free a played generator at once (the hang's root cause, part 6)
+	# Frames are at the generator's rate (MIX_RATE); -1 = no playback (the probe itself failed).
+	print("test suite: audio mixer pulled %d frames in %d ms (stuck mixer = 0)" % [pulled, PROBE_MS])
+	# Release every retired generator before teardown frees them (code review + QA 2026-12-12).
+	await ToneVoice.drain(self)
+	check(ToneVoice.retired_count() == 0, "generator retire: every retired generator is released before quit")
 
 
 func check(cond: bool, name: String) -> void:
@@ -698,10 +973,12 @@ func _test_desk_citation() -> void:
 	var last: Dictionary = desk.sim.cases[desk.case_index]
 	desk._stamp("deny" if Rules.correct_verdict(last, desk.sim.shift["rules"]) == "approve" else "approve")
 	var title := String(content["shifts"]["citation_slip"]["title"])
-	check(String(desk._overlay_text.text).contains(title), "last file's citation is repeated on the directive card")
+	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+	check(desk.shown_card().contains(title), "last file's citation is repeated on the directive card")
 	var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 	desk._directive_chosen(d["options"][0]["id"])
-	check(String(desk._overlay_text.text).contains("%s: 2" % content["shifts"]["citation_slip"]["summary_label"]), "shift summary counts citations")
+	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+	check(desk.shown_card().contains("%s: 2" % content["shifts"]["citation_slip"]["summary_label"]), "shift summary counts citations")
 	check(not desk._citation.visible, "citation slip hidden on the summary")
 	desk._show_intro()
 	check(not desk._citation.visible, "citation slip hidden on the next shift's intro")
@@ -755,7 +1032,8 @@ func _test_desk_tutorial() -> void:
 	await process_frame
 	var s1 := Content.shift_for_day(content, 1)
 	var welcome_first := String(s1["welcome"]).split("\n")[0]
-	check(String(desk._overlay_text.text).contains(welcome_first), "shift 1 intro card shows the Board welcome")
+	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+	check(desk.shown_card().contains(welcome_first), "shift 1 intro card shows the Board welcome")
 	await process_frame
 	check(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "shift 1 intro card fits without scrolling")
 	desk._begin_cases()
@@ -826,7 +1104,8 @@ func _test_desk_keys() -> void:
 	check(desk.sim.is_finished(), "keyboard run reaches the end of the slice")
 	_test_key_events(desk)
 	check(desk.handle_key(KEY_ENTER), "Enter clocks out")
-	check(String(desk._overlay_text.text).contains(String(desk.sim.ending()["title"])), "Enter shows the ending")
+	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+	check(desk.shown_card().contains(String(desk.sim.ending()["title"])), "Enter shows the ending")
 	_skip_reveal(desk)  # Ending polish (a): the first Enter on the ending card skips its reveal
 	check(desk.handle_key(KEY_ENTER) and int(desk.sim.day) == 1 and desk.sim.history.is_empty(), "Enter starts over on the ending card")
 	desk.queue_free()
@@ -916,7 +1195,9 @@ func _test_desk_polish() -> void:
 	check(not is_zero_approx(desk._stamp_mark.rotation), "stamp mark keeps its tilt after layout")
 	var mark_centre: Vector2 = desk._stamp_mark.get_global_rect().get_center()
 	check(desk._file_ghost.get_global_rect().has_point(mark_centre), "stamp mark sits on the stamped file")
-	check(String(desk._file_text.text).contains(String(desk.sim.cases[1]["name"])), "next file is ready at once (sim is not delayed)")
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_file() (displayed file text; the name holds no "[" so raw and displayed agree, a name hidden in a tag no longer passes); same comparison.
+	check(not String(desk.sim.cases[1]["name"]).contains("["), "test data: case name holds no '[' (so the displayed-text match below is never looser than the raw one)")
+	check(desk.shown_file().contains(String(desk.sim.cases[1]["name"])), "next file is ready at once (sim is not delayed)")
 	check(desk._file_card.position.x > 0.0, "next file slides in after a stamp")
 	await _settle()
 	check(not desk._file_ghost.visible, "ghost is gone after the stamp animation")
@@ -1008,7 +1289,8 @@ func _test_title_screen() -> void:
 	check(ts.mouse_filter == Control.MOUSE_FILTER_STOP, "start screen blocks clicks to the desk")
 	check(ts.art.get_child_count() == TitleScreen.dome_shapes(Vector2.ONE).size(), "one Polygon2D per dome shape")
 	check(ts.title_label.get_combined_minimum_size().x <= ts.size.x, "title fits the screen width")
-	check(not desk._overlay_text.text.is_empty() and desk._overlay.visible and int(desk.sim.day) == 1, "shift 1 intro card waits under the start screen")
+	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card(); non-empty displayed text implies non-empty raw text (stricter).
+	check(not desk.shown_card().is_empty() and desk._overlay.visible and int(desk.sim.day) == 1, "shift 1 intro card waits under the start screen")
 	check(not desk.handle_key(KEY_A) and not desk.handle_key(KEY_D) and not desk.handle_key(KEY_G) and not desk.handle_key(KEY_1), "desk keys do nothing on the start screen")
 	check(desk.sim.history.is_empty() and not desk.sim.peeked_this_shift, "no stamp or peek behind the start screen")
 	check(desk.handle_key(KEY_ENTER) and not ts.is_open, "Enter presses Begin")
@@ -1161,7 +1443,8 @@ func _test_desk_mira() -> void:
 			desk._stamp("approve")
 			check(desk._ghost_portrait.visible and is_equal_approx(desk._ghost_portrait.wear, before), "stamped Mira file keeps her (pre-stamp) face as it slides away")
 			check(desk._glass_portrait.visible and is_equal_approx(desk._glass_portrait.wear, desk.sim.named_wear("mira")) and desk.sim.named_wear("mira") > before, "after approval the Glass shows her, more worn")
-			check(desk._glass_text.text == desk.sim.named_glass_line("mira"), "Glass text after approving her comes from data")
+			# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+			check(desk.shown_glass() == desk.sim.named_glass_line("mira"), "Glass text after approving her comes from data")
 			await process_frame
 			check(not desk._glass_portrait.get_global_rect().intersects(desk._glass_text.get_global_rect()), "Glass words sit clear of her portrait")
 		else:
@@ -1170,7 +1453,8 @@ func _test_desk_mira() -> void:
 	check(seen and ok_files, "only Mira's file shows a portrait")
 	desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
 	desk._show_intro()
-	check(not desk._glass_portrait.visible and not desk._glass_text.text.contains("Mira"), "next shift: the Glass is quiet again")
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+	check(not desk._glass_portrait.visible and not desk.shown_glass().contains("Mira"), "next shift: the Glass is quiet again")
 	desk._glass_btn.pressed.emit()
 	check(not desk._glass_portrait.visible, "peeking shows the city, not her portrait")
 	desk.queue_free()
@@ -1239,7 +1523,8 @@ func _test_desk_recalibration() -> void:
 		ok = ok and _check_soft(box.visible == not changes.is_empty(), "day %d: recalibration block shows only on a level change" % desk.sim.day)
 		ok = ok and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: intro text fits without scrolling" % desk.sim.day)
 		ok = ok and _check_soft(desk._overlay.get_combined_minimum_size().y <= desk.OVERLAY_SIZE.y, "day %d: intro card keeps its size" % desk.sim.day)
-		ok = ok and _check_soft(not String(desk._glass_btn.text).contains("the The") and not String(desk._glass_text.text).contains("the The"), "day %d: Glass button and quiet text read naturally" % desk.sim.day)
+		# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+		ok = ok and _check_soft(not String(desk._glass_btn.text).contains("the The") and not desk.shown_glass().contains("the The"), "day %d: Glass button and quiet text read naturally" % desk.sim.day)
 		if not changes.is_empty():
 			shown += 1
 			ok = ok and _check_soft(box.get_child_count() == changes.size() + 1, "day %d: notice + one row per change" % desk.sim.day)
@@ -1376,6 +1661,60 @@ func _test_desk_heartbeat() -> void:
 	check(heard_days > 0, "the heartbeat was heard on at least one shift")
 	desk.queue_free()
 	await process_frame
+
+
+## Reveal swap in place, slice 1 (2026-12-11, pillar 5; sim only): ShiftSim.reveal_from_level() names the
+## level file 1 would wait at on a day whose labels change from heartbeat.from_level on (day 5 years, day 7
+## truth), and the display functions take an explicit level without changing today's words. The desk swap
+## itself is BLOCKED on 3 protected checks (see docs/BACKLOG.md).
+func _test_reveal_swap() -> void:
+	var content := Content.load_all()
+	var sim := ShiftSim.new(content, 7)
+	var froms := {}
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		froms[sim.day] = sim.reveal_from_level()
+		for c: Dictionary in sim.cases:
+			sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
+		sim.choose_directive(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"])
+		sim.end_shift()
+	check(froms.get(5, "?") == "retired" and froms.get(7, "?") == "years", "reveal: day 5 waits at 'retired', day 7 at 'years' (got %s)" % str(froms))
+	var others_empty := true
+	for d: int in froms:
+		if d != 5 and d != 7:
+			others_empty = others_empty and String(froms[d]) == ""
+	check(others_empty, "reveal: no other day waits at an old level")
+	# Pure: an explicit level changes only the words, never today's.
+	var level_ids: Array = []
+	for lvl: Dictionary in content["calibration"]["levels"]:
+		level_ids.append(String(lvl["id"]))
+	var froms_known := true
+	for d: int in froms:
+		froms_known = froms_known and (String(froms[d]) == "" or level_ids.has(String(froms[d])))
+	check(froms_known, "reveal: reveal_from_level() is '' or a real calibration level id")
+	var s2 := ShiftSim.new(content, 7)
+	for i in 5:
+		s2.start_shift()
+		if s2.day >= 5:
+			break
+		s2.end_shift()
+	check(s2.day == 5, "reveal: reached day 5 (got %d)" % s2.day)
+	var c5: Dictionary = s2.cases[0]
+	check(s2.years_line(c5, -1.0, "retired").begins_with("Vitality ") and not s2.years_as_number("retired"), "reveal: years_line at 'retired' is pips under Vitality")
+	check(s2.price_text(c5["request"], "retired") == "%d Comfort Credits" % int(c5["request"]["credits"]), "reveal: price_text at 'retired' is credits only")
+	check(s2.years_line(c5).begins_with("Years left ") and s2.price_text(c5["request"]).contains(" Years ("), "reveal: today's words unchanged by the level argument")
+	# Review 2026-12-12: pips_red honours the level (red rule before the number, never red at 'years').
+	var red_rule_hit := false
+	for c: Dictionary in s2.cases:
+		var rule_red := float(c.get("years_left", 0.0)) - float(c["request"].get("years_cost", 0.0)) < ShiftSim.PROTECT_THRESHOLD_YEARS
+		check(s2.pips_red(c, "retired") == rule_red and not s2.pips_red(c), "reveal: pips_red(case, 'retired') follows the red rule, today's (years) never red")
+		red_rule_hit = red_rule_hit or rule_red
+	check(red_rule_hit, "reveal: day 5 of seed 7 has at least one red-rule file (pips_red check not vacuous)")
+	# Non-vacuous the other way: on a day whose own level is not 'years', the argument must switch to numbers.
+	var s3 := ShiftSim.new(content, 7)
+	s3.start_shift()
+	var c1: Dictionary = s3.cases[0]
+	check(not s3.years_as_number() and s3.years_as_number("years") and s3.years_line(c1, -1.0, "years").begins_with("Years left "), "reveal: on day 1 an explicit 'years' level shows the number")
 
 
 ## Web export check (2026-12-03): the preset the daily export uses, and the export staying out of
@@ -1546,7 +1885,8 @@ func _test_desk_friction() -> void:
 			ok = ok and _check_soft(not desk.shown_file().contains(label + ":"), "day %d: file 2 has no tip" % day)
 		desk._peek()
 		# The line from data, exactly; on a carried-over line with its "Yesterday: " cue in front (Glass carry-over clarity, 2026-12-04).
-		ok = ok and _check_soft(String(desk._glass_text.text) == desk.sim.glass_yesterday_cue("approved") + desk.sim.glass_peek_line(), "day %d: peeking shows the level's Glass line" % day)
+		# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+		ok = ok and _check_soft(desk.shown_glass() == desk.sim.glass_yesterday_cue("approved") + desk.sim.glass_peek_line(), "day %d: peeking shows the level's Glass line" % day)
 		while desk.case_index < desk.sim.cases.size():
 			desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
 		desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
@@ -1759,7 +2099,8 @@ func _test_desk_ending_recap() -> void:
 			desk.sim = sim
 			desk._show_ending()
 			await process_frame
-			var txt := String(desk._overlay_text.text)
+			# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+			var txt: String = desk.shown_card()
 			shows = shows and _check_soft(sim.ending()["id"] == e["id"] and txt.contains(String(e["title"])) and txt.contains(String(rc["title"])), "ending %s shows its title and the recap title" % e["id"])
 			for line: String in sim.recap():
 				shows = shows and _check_soft(txt.contains(line), "ending %s shows recap line: %s" % [e["id"], line])
@@ -1890,7 +2231,8 @@ func _test_desk_story_flags() -> void:
 			desk.sim = s2
 			desk._show_ending()
 			await process_frame
-			var txt := String(desk._overlay_text.text)
+			# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+			var txt: String = desk.shown_card()
 			shows = shows and _check_soft(s2.ending()["id"] == e["id"] and txt.contains(String(fl[f])), "ending %s shows the %s line" % [e["id"], f])
 			fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "ending %s with Mira gone and %s fits without scrolling" % [e["id"], f])
 	check(shows, "every ending card shows the story-flag recap line")
@@ -2022,19 +2364,27 @@ func _test_glass_vignettes() -> void:
 		seen_idle[idle] = true
 		var expect := idle
 		if not last_unnamed.is_empty():
-			expect = String(vg["approved"][last_unnamed["request"]["id"]]).replace("{name}", String(last_unnamed["name"])).replace("{glass}", sim.glass_noun())
+			# INTENT CHANGE (2026-12-10 unnamed-death dealing): yesterday's last unnamed approval may have killed;
+			# the first peek then shows today's died line (ShiftSim.glass_peek_line, unchanged). Same exact comparison.
+			var yline := String(vg.get("died", "")) if bool(last_unnamed.get("_killed", false)) and String(vg.get("died", "")) != "" else String(vg["approved"][last_unnamed["request"]["id"]])
+			expect = yline.replace("{name}", String(last_unnamed["name"])).replace("{glass}", sim.glass_noun())
 		check(sim.glass_peek_line() == expect, "day %d: first peek shows yesterday's latest unnamed approval at today's level" % sim.day)
 		crossed_level = crossed_level or (not last_unnamed.is_empty() and sim.calibration_id() != prev_level)
 		prev_level = sim.calibration_id()
 		last_unnamed = {}
 		var named_only := true
 		for c: Dictionary in sim.cases:
+			var killed := sim.approval_kills(c)
 			sim.decide(c, "approve")
 			ghost.decide(c, "deny")
 			if not c["named"]:
 				named_only = false
-				last_unnamed = c
-				expect = String(vg["approved"][c["request"]["id"]]).replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
+				last_unnamed = c.duplicate()
+				last_unnamed["_killed"] = killed
+				# INTENT CHANGE (2026-12-10 unnamed-death dealing): from shift 4 one unnamed approval kills, and the
+				# Glass then shows the level's died line (ShiftSim.glass_peek_line, unchanged). Same exact comparison.
+				var line := String(vg.get("died", "")) if killed and String(vg.get("died", "")) != "" else String(vg["approved"][c["request"]["id"]])
+				expect = line.replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
 			check(sim.glass_peek_line() == expect, "day %d: Glass shows the latest unnamed approval (or idle)" % sim.day)
 		check(named_only or sim.glass_peek_line() != idle, "day %d: approving changes what the Glass shows" % sim.day)
 		check(ghost.glass_peek_line() == idle, "day %d: denying everything keeps the idle line" % sim.day)
@@ -2212,7 +2562,8 @@ func _test_desk_consequence() -> void:
 		var want: String = desk.sim.consequence_line(desk.sim.history.back())
 		if v == "approve" and c["named"]:
 			# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_consequence() (the consequence line's displayed text; same string, same comparison).
-			ok = _check_soft(desk.shown_consequence() == "" and desk._glass_text.text == want, "Mira approved: her line in the Glass, not repeated in the status bar") and ok
+			# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass() (Glass half; the consequence half moved in slice 2); same comparison.
+			ok = _check_soft(desk.shown_consequence() == "" and desk.shown_glass() == want, "Mira approved: her line in the Glass, not repeated in the status bar") and ok
 			continue
 		# INTENT CHANGE (Test contract slice 2, 2026-12-10): read through desk.shown_consequence() (the consequence line's displayed text; same string, same comparison).
 		ok = _check_soft(want != "" and desk.shown_consequence() == want, "stamp %d (%s %s): consequence shown '%s'" % [stamped, v, c["name"], desk.shown_consequence().left(40)]) and ok
@@ -2399,8 +2750,10 @@ func _test_desk_glass_denial() -> void:
 	await process_frame
 	var denied := String(content["glass"]["levels"][desk.sim.calibration_id()]["denied"]).replace("{name}", String(c["name"])).replace("{glass}", desk.sim.glass_noun())
 	check(denied == desk.sim.glass_denied_line(), "desk glass denial: the desk and the sim agree")
-	check(String(desk._glass_text.text) == desk.sim.glass_peek_line(), "desk glass denial: the peek line is unchanged")
-	check(desk._glass_denied.visible and String(desk._glass_denied.text) == denied, "desk glass denial: G after denying %s shows their denied line" % c["name"])
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+	check(desk.shown_glass() == desk.sim.glass_peek_line(), "desk glass denial: the peek line is unchanged")
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass_denied() ("" when hidden, so also stricter; the visible check stays); same comparison.
+	check(desk._glass_denied.visible and desk.shown_glass_denied() == denied, "desk glass denial: G after denying %s shows their denied line" % c["name"])
 	var t_rect: Rect2 = desk._glass_text.get_rect()
 	var d_rect: Rect2 = desk._glass_denied.get_rect()
 	check(t_rect.end.y <= d_rect.position.y + 0.5, "desk glass denial: peek text area ends above the denied line")
@@ -2469,7 +2822,8 @@ func _test_desk_glass_vignette() -> void:
 	desk.handle_key(KEY_G)
 	await process_frame
 	var want := String(content["glass"]["levels"][desk.sim.calibration_id()]["approved"][c["request"]["id"]]).replace("{name}", String(c["name"]))
-	check(String(desk._glass_text.text) == want, "desk glass: G after approving %s shows their outcome" % c["name"])
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+	check(desk.shown_glass() == want, "desk glass: G after approving %s shows their outcome" % c["name"])
 	# Fit: longest line per level, longest name seen over many deals.
 	var longest_name := ""
 	for s in 30:
@@ -2607,11 +2961,13 @@ func _test_playtest_pass_1() -> void:
 		desk._show_intro()
 		await process_frame
 		for line: String in desk.sim.rule_change_lines():
-			shown = shown and _check_soft(String(desk._overlay_text.text).contains(line), "day %d card shows '%s'" % [desk.sim.day, line])
+			# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+			shown = shown and _check_soft(desk.shown_card().contains(line), "day %d card shows '%s'" % [desk.sim.day, line])
 		shown = shown and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: intro text with rule changes fits" % desk.sim.day)
 		var shared := String(content["shifts"]["intro_line"])
 		var recal_day: bool = not desk.sim.calibration_changes().is_empty() and not desk.sim.rule_change_lines().is_empty()
-		shown = shown and _check_soft(String(desk._overlay_text.text).contains(shared) != recal_day or desk.sim.day == 1,
+		# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+		shown = shown and _check_soft(desk.shown_card().contains(shared) != recal_day or desk.sim.day == 1,
 			"day %d: shared intro line shown unless it is a recalibration day with rule changes" % desk.sim.day)
 		shown = shown and _check_soft(desk._overlay.get_combined_minimum_size().y <= desk.OVERLAY_SIZE.y, "day %d: intro card keeps its size with rule changes" % desk.sim.day)
 	check(shown, "desk intro cards show rule changes and fit")
@@ -3004,12 +3360,14 @@ func _test_desk_shift_summary() -> void:
 			_play_shift(sim, "approve", worn, "refuse" if worn else "comply")
 			desk._show_summary()
 			await process_frame
-			var txt := String(desk._overlay_text.text)
+			# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+			var txt: String = desk.shown_card()
 			shows = shows and _check_soft(txt.contains(sim.summary_title()), "day %d: summary title shows" % sim.day)
 			for line: String in sim.shift_summary():
 				shows = shows and _check_soft(txt.contains(line), "day %d: summary shows '%s'" % [sim.day, line])
 			var named := sim.named_summary_lines()
-			shows = shows and _check_soft(named.size() == 1 and txt.contains("[i]%s[/i]" % named[0]), "day %d: Mira's line shows, in italics" % sim.day)
+			# Stays RAW on purpose (Test contract slice 4): this half checks the italics markup itself.
+			shows = shows and _check_soft(named.size() == 1 and String(desk._overlay_text.text).contains("[i]%s[/i]" % named[0]), "day %d: Mira's line shows, in italics" % sim.day)
 			fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d (worn=%s): summary fits without scrolling" % [sim.day, worn])
 	check(shows, "every shift summary shows its title, counts, citations, the Board's mood and Mira's line")
 	check(fits, "every shift summary, including Mira's most worn line, fits the card (1280x720)")
@@ -3022,8 +3380,153 @@ func _test_desk_shift_summary() -> void:
 	check(fresh != null and fresh.day == 1 and fresh.shift_start_compliance == 0, "Start over: a fresh run, compliance baseline 0")
 	_play_shift(fresh, "", false, "comply")
 	desk._show_summary()
-	var ft := String(desk._overlay_text.text)
+	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+	var ft: String = desk.shown_card()
 	check(ft.contains(fresh.summary_title()) and ft.contains(fresh.shift_summary()[0]) and fresh.shift_summary()[0].contains(" of %d " % fresh.cases.size()) and fresh.shift_summary()[2] == String(content["shifts"]["summary"]["board_mood"][0]["text"]), "after Start over, shift 1's summary shows day-1 counts and a pleased Board")
+	desk.queue_free()
+	await process_frame
+
+
+## Playtest pass day 3, candidates (2) and (4): the shift summary names the latest cited stranger
+## (summary.cited_file), and the Glass button says how many looks are left (glass.json peeks_left).
+func _test_cited_summary_line() -> void:
+	var tpl := String(content["shifts"].get("summary", {}).get("cited_file", ""))
+	check(tpl == "On your record: {name}.", "summary.cited_file is the exact line with {name} (%s)" % tpl)
+	check(String(content["glass"].get("peeks_left", "")) == "({n} left)", "glass.json peeks_left is the exact '({n} left)'")
+	# A clean shift names nobody; before any decision too.
+	var clean := ShiftSim.new(Content.load_all(), 77)
+	clean.start_shift()
+	check(clean.cited_summary_line() == "", "no decisions yet: no cited line")
+	for c: Dictionary in clean.cases:
+		clean.decide(c, Rules.correct_verdict(c, clean.shift["rules"]))
+	check(clean.citations_on_day(1) == 0 and clean.cited_summary_line() == "", "a clean shift: no cited line")
+	# Every shift: wrong verdicts on unnamed files name the LATEST one; Mira alone names nobody.
+	var latest_ok := true
+	var mira_ok := true
+	var fresh_ok := true
+	var seen := 0
+	var sim := ShiftSim.new(Content.load_all(), 77)
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		fresh_ok = fresh_ok and _check_soft(sim.cited_summary_line() == "", "day %d: a new shift starts with no cited line" % sim.day)
+		var last_wrong := ""
+		var mira_wrong := false
+		for c: Dictionary in sim.cases:
+			var correct := Rules.correct_verdict(c, sim.shift["rules"])
+			var wrong := "deny" if correct == "approve" else "approve"
+			if bool(c["named"]):
+				sim.decide(c, wrong)  # Mira's wrong stamp is cited but never named here
+				mira_wrong = true
+			elif d % 2 == 0:
+				sim.decide(c, wrong)
+				last_wrong = String(c["name"])
+			else:
+				sim.decide(c, correct)
+		if last_wrong != "":
+			seen += 1
+			latest_ok = latest_ok and _check_soft(sim.cited_summary_line() == tpl.replace("{name}", last_wrong), "day %d: names the latest cited stranger (%s)" % [sim.day, sim.cited_summary_line()])
+		elif mira_wrong:
+			mira_ok = mira_ok and _check_soft(sim.cited_summary_line() == "", "day %d: only Mira cited -> no cited line" % sim.day)
+		sim.choose_directive("comply")
+		sim.end_shift()
+	check(fresh_ok, "the cited line is per shift (empty at every shift start)")
+	check(latest_ok and seen >= 3, "shifts with wrong stranger stamps name the latest one (%d shifts)" % seen)
+	check(mira_ok, "a shift where only Mira's file was cited has no cited line (she has her own)")
+	# Pure: calling it changes nothing, twice gives the same line.
+	var a := ShiftSim.new(Content.load_all(), 5)
+	a.start_shift()
+	var c0: Dictionary = a.cases[a.cases.size() - 1]
+	a.decide(c0, "deny" if Rules.correct_verdict(c0, a.shift["rules"]) == "approve" else "approve")
+	var before := JSON.stringify(a.scores) + str(a.history.size())
+	var l1 := a.cited_summary_line()
+	check(l1 == a.cited_summary_line() and before == JSON.stringify(a.scores) + str(a.history.size()), "cited_summary_line is pure")
+	# Missing data: no line, no count.
+	var bare_content: Dictionary = Content.load_all().duplicate(true)  # load_all may share its dict: never mutate it
+	(bare_content["shifts"]["summary"] as Dictionary).erase("cited_file")
+	(bare_content["glass"] as Dictionary).erase("peeks_left")
+	var bare := ShiftSim.new(bare_content, 77)
+	bare.start_shift()
+	for c: Dictionary in bare.cases:
+		bare.decide(c, "deny" if Rules.correct_verdict(c, bare.shift["rules"]) == "approve" else "approve")
+	check(bare.cited_summary_line() == "" and bare.glass_peeks_left_label() == "", "missing cited_file / peeks_left: no line, no count")
+	# Peeks left: 1, then 0 after the one peek, back to 1 next shift.
+	var p := ShiftSim.new(Content.load_all(), 77)
+	p.start_shift()
+	var one := p.glass_peeks_left_label()
+	p.peek_glass()
+	var zero := p.glass_peeks_left_label()
+	for c: Dictionary in p.cases:
+		p.decide(c, Rules.correct_verdict(c, p.shift["rules"]))
+	p.choose_directive("comply")
+	p.end_shift()
+	p.start_shift()
+	check(one == "(1 left)" and zero == "(0 left)" and p.glass_peeks_left_label() == "(1 left)", "peeks left: (1 left) -> (0 left) after the peek -> (1 left) next shift")
+
+
+func _test_desk_cited_and_peeks_left() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	# QA: the placeholder label set at build time is replaced before the desk shows.
+	check(String(desk._glass_btn.text).ends_with("(1 left)  (G)"), "after Begin the Glass button already shows the count (%s)" % desk._glass_btn.text)
+	var btn_ok := true
+	var fits := true
+	var card_ok := true
+	var sim := ShiftSim.new(Content.load_all(), 77)
+	desk.sim = sim
+	for d in SLICE_DAYS:
+		desk._show_intro()
+		await process_frame
+		var col: Control = desk._glass_btn.get_parent()
+		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s (1 left)  (G)" % sim.glass_noun(), "day %d: Glass button '%s'" % [sim.day, desk._glass_btn.text])
+		desk._peek()
+		await process_frame
+		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s (0 left)  (G)" % sim.glass_noun() and desk._glass_btn.disabled, "day %d: after the peek the button says (0 left) and is off" % sim.day)
+		fits = fits and _check_soft(desk._glass_btn.get_combined_minimum_size().x <= col.size.x, "day %d: Glass button text fits its column" % sim.day)
+		# Wrong verdicts on every file: the summary names the latest cited stranger, before Mira's line.
+		for c: Dictionary in sim.cases:
+			var correct := Rules.correct_verdict(c, sim.shift["rules"])
+			sim.decide(c, "deny" if correct == "approve" else "approve")
+		sim.choose_directive("refuse")
+		sim.end_shift()
+		desk._show_summary()
+		await process_frame
+		var cited := sim.cited_summary_line()
+		var txt: String = desk.shown_card()
+		var named := sim.named_summary_lines()
+		card_ok = card_ok and _check_soft(cited != "" and txt.contains(cited) and (named.is_empty() or txt.find(cited) < txt.find(named[0])), "day %d: summary shows '%s' before Mira's line" % [sim.day, cited])
+		fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: summary with the cited line fits without scrolling" % sim.day)
+	check(btn_ok, "Glass button reads (1 left) at every shift start and (0 left) after the peek")
+	check(card_ok, "every shift summary names the latest cited stranger, before Mira's line")
+	check(fits, "Glass button and the summary with a cited line fit at every shift (1280x720)")
+	# Worst case: the longest generated-name length plus 3 letters as the cited name, with Mira's most worn line.
+	var w := ShiftSim.new(Content.load_all(), 77)
+	desk.sim = w
+	w.start_shift()
+	w.named_years["mira"] = 0.01
+	_play_shift(w, "approve", true, "refuse")
+	var longest := 0
+	for h: Dictionary in w.history:
+		longest = maxi(longest, String(h["name"]).length())
+	for f: String in content["citizens"]["first_names"]:
+		for l: String in content["citizens"]["last_names"]:
+			longest = maxi(longest, f.length() + 1 + l.length())
+	for i in range(w.history.size() - 1, -1, -1):
+		if bool(w.history[i]["cited"]) and not bool(w.history[i]["named"]):
+			w.history[i]["name"] = "W".repeat(longest + 3)
+			break
+	desk._show_summary()
+	await process_frame
+	check(w.cited_summary_line().contains("WWW") and desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "summary fits with a cited name 3 letters longer than any generated name and Mira's most worn line")
+	# Start over resets the count on the button.
+	desk._show_ending()
+	_skip_reveal(desk)
+	desk.handle_key(KEY_ENTER)
+	await process_frame
+	check(String(desk._glass_btn.text).contains("(1 left)"), "Start over: the Glass button says (1 left) again")
 	desk.queue_free()
 	await process_frame
 
@@ -3171,7 +3674,8 @@ func _test_desk_glass_yesterday() -> void:
 	check(desk.sim.day == 2, "desk glass: on shift 2")
 	desk.handle_key(KEY_G)
 	await process_frame
-	var txt := String(desk._glass_text.text)
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+	var txt: String = desk.shown_glass()
 	check(txt == cue + desk.sim.glass_peek_line(), "desk glass: shift 2's first peek reads '%s' + yesterday's outcome: %s" % [cue, txt])
 	check(not desk._glass_denied.visible, "desk glass: no denied line after an all-approve shift")
 	# Today's own approval: no cue (the peek is spent, so read what the desk would show).
@@ -3195,8 +3699,10 @@ func _test_desk_glass_yesterday() -> void:
 	desk._begin_cases()
 	desk.handle_key(KEY_G)
 	await process_frame
-	check(desk._glass_denied.visible and String(desk._glass_denied.text) == cue + desk.sim.glass_denied_line(), "desk glass: shift 2's first G shows the cued denied line: %s" % desk._glass_denied.text)
-	check(not String(desk._glass_text.text).begins_with(cue), "desk glass: the idle peek line above it has no cue")
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass_denied() ("" when hidden; the visible check stays); same comparison.
+	check(desk._glass_denied.visible and desk.shown_glass_denied() == cue + desk.sim.glass_denied_line(), "desk glass: shift 2's first G shows the cued denied line: %s" % desk.shown_glass_denied())
+	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
+	check(not desk.shown_glass().begins_with(cue), "desk glass: the idle peek line above it has no cue")
 	# Start over (a fresh sim, then the intro): the status bar counts shift 1's files again.
 	desk.sim = ShiftSim.new(Content.load_all(), 5)
 	desk._show_intro()
@@ -3291,6 +3797,7 @@ func _test_intro_wording() -> void:
 	desk._show_intro()
 	check(desk.sim.cases.size() == 1, "desk intro: test data deals exactly one file")
 	check(String(desk._overlay_text.text).contains("[lb]1] file waits."), "desk intro: one file shows the singular line, brackets escaped: %s" % desk._overlay_text.text)
+	check(desk.shown_card().contains("[1] file waits."), "desk intro: the player reads the bracketed singular line literally: %s" % desk.shown_card())
 	# Kept on purpose (do not delete as 'brittle'): guards against the old hard-coded words coming back.
 	var src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
 	check(not src.contains("files are waiting") and not src.contains("[b]Shift %d"), "desk.gd has no hard-coded intro wording")
@@ -3422,6 +3929,127 @@ func _test_deny_under_tips() -> void:
 	for shd: Dictionary in content["shifts"]["shifts"]:
 		only_one += 1 if bool(shd.get("deny_under_tips", false)) else 0
 	check(bool(content["shifts"]["shifts"][0].get("deny_under_tips", false)) and only_one == 1, "data: only shift 1 sets deny_under_tips")
+
+
+## Unnamed-death dealing (backlog: streamliner 12-10 P2, QA + GTM conditions): shifts 1-3 deal no unnamed
+## file whose approval kills; from shift 4 exactly one, years in (cost-1, cost]; dealt only via the
+## seeded rng (same seed = same files, also after Start over); the stamp rule-check is untouched.
+func _test_unnamed_death_dealing() -> void:
+	const SEEDS := 200
+	var early_deaths := 0
+	var bad_count := 0
+	var bad_years := 0
+	var not_kills := 0
+	var rule_approve := 0
+	var doomed_total := 0
+	var same := true
+	for sd in SEEDS:
+		var sim := ShiftSim.new(content, sd)
+		var twin := ShiftSim.new(content, sd)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			twin.start_shift()
+			same = same and JSON.stringify(sim.cases) == JSON.stringify(twin.cases)
+			var doomed: Array = sim.cases.filter(func(c): return not bool(c["named"]) and sim.approval_kills(c))
+			if d + 1 <= 3:
+				early_deaths += doomed.size()
+			else:
+				if doomed.size() != 1:
+					bad_count += 1
+				for c: Dictionary in doomed:
+					doomed_total += 1
+					var y := float(c["years_left"])
+					var cost := float(c["request"]["years_cost"])
+					if not (y > cost - 1.0 and y <= cost and y > 0.0):
+						bad_years += 1
+					if not CaseGen.doomed_years(c):
+						not_kills += 1
+					if Rules.correct_verdict(c, sim.shift["rules"]) == "approve":
+						rule_approve += 1
+			for s: ShiftSim in [sim, twin]:
+				for c in s.cases:
+					if s.is_concluded(c):
+						s.conclude(c)
+						continue
+					s.decide(c, "approve" if d % 2 == 0 else Rules.correct_verdict(c, s.shift["rules"]))
+				s.choose_directive(Content.directive_by_id(content, String(s.shift["directive"]))["options"][0]["id"])
+				s.end_shift()
+	print("  unnamed deaths: %d doomed files over shifts 4-%d x %d seeds, %d of them rule-APPROVE" % [doomed_total, SLICE_DAYS, SEEDS, rule_approve])
+	check(early_deaths == 0, "unnamed deaths: shifts 1-3 deal no unnamed file whose approval kills, on all %d seeds (got %d)" % [SEEDS, early_deaths])
+	check(bad_count == 0 and doomed_total == SEEDS * (SLICE_DAYS - 3), "unnamed deaths: exactly one unnamed file per shift from shift 4 kills on approval (%d shifts wrong)" % bad_count)
+	check(bad_years == 0 and not_kills == 0, "unnamed deaths: the doomed file's years are always in (cost-1, cost] and > 0 (got %d outside)" % bad_years)
+	check(rule_approve * 5 >= doomed_total * 2, "unnamed deaths: at least 40%% of doomed files are ones the rules APPROVE (the rule-following clerk meets the death; got %d of %d)" % [rule_approve, doomed_total])
+	check(CaseGen.PROTECT_YEARS == ShiftSim.PROTECT_THRESHOLD_YEARS, "unnamed deaths: CaseGen.PROTECT_YEARS matches ShiftSim.PROTECT_THRESHOLD_YEARS")
+	check(same, "unnamed deaths: same seed deals the same files every shift (twin sims played the same way)")
+	# Start over: a fresh run on the same seed deals the same shift-4 files as the first run did.
+	var first := ShiftSim.new(content, 7)
+	var again := ShiftSim.new(content, 7)
+	for s: ShiftSim in [first, again]:
+		for d in 4:
+			s.start_shift()
+			if d < 3:
+				for c in s.cases:
+					s.decide(c, Rules.correct_verdict(c, s.shift["rules"]))
+				s.choose_directive(Content.directive_by_id(content, String(s.shift["directive"]))["options"][0]["id"])
+				s.end_shift()
+	check(JSON.stringify(first.cases) == JSON.stringify(again.cases), "unnamed deaths: same seed deals the same shift-4 files after Start over")
+	# Data contract: shifts 1-3 carry no "doomed", shifts 4-7 exactly 1.
+	var flags: Array = []
+	for d in SLICE_DAYS:
+		flags.append(int(Content.shift_for_day(content, d + 1).get("doomed", 0)))
+	check(flags == [0, 0, 0, 1, 1, 1, 1], "unnamed deaths: data/shifts.json doomed is 0 on shifts 1-3 and 1 on shifts 4-7 (got %s)" % [flags])
+	# Unit: without doomed, a lethal unnamed file is lifted to cost + 0.5; the named file is untouched.
+	var req := {"years_cost": 4.0, "credits": 10}
+	var a := [{"named": true, "years_left": 2.0, "request": req, "wellness": 80}, {"named": false, "years_left": 3.5, "request": req, "wellness": 80}]
+	CaseGen._deal_doomed(a, [], 0)
+	check(float(a[0]["years_left"]) == 2.0 and float(a[1]["years_left"]) == 4.5, "unnamed deaths: without doomed, a lethal unnamed file is lifted to cost + 0.5; the named file is untouched")
+	CaseGen._deal_doomed(a, [], 1)
+	check(float(a[1]["years_left"]) in [3.5, 4.0] and float(a[0]["years_left"]) == 2.0, "unnamed deaths: doomed=1 sets the unnamed file's years to cost or cost - 0.5 (got %s)" % a[1]["years_left"])
+	# No extra rng draws: later shifts deal exactly as with doomed removed from the data.
+	var no_doom := content.duplicate(true)
+	for sh: Dictionary in no_doom["shifts"]["shifts"]:
+		sh.erase("doomed")
+	var names_same := true
+	for sd in 50:
+		var x := ShiftSim.new(content, sd)
+		var y := ShiftSim.new(no_doom, sd)
+		for d in SLICE_DAYS:
+			x.start_shift()
+			y.start_shift()
+			names_same = names_same and JSON.stringify(x.cases.map(func(c): return [c["name"], c["request"]["id"], c["wellness"]])) == JSON.stringify(y.cases.map(func(c): return [c["name"], c["request"]["id"], c["wellness"]]))
+			for s: ShiftSim in [x, y]:
+				for c in s.cases:
+					s.decide(c, Rules.correct_verdict(c, s.shift["rules"]))
+				s.choose_directive(Content.directive_by_id(content, String(s.shift["directive"]))["options"][0]["id"])
+				s.end_shift()
+	check(names_same, "unnamed deaths: dealing draws no extra rng (same names, requests and wellness as without doomed, all shifts, 50 seeds)")
+	# QA 12-10: a rule-following clerk's ending is the same as without doomed on all 200 seeds; the scores
+	# too, except where a shift has only rule-APPROVE unnamed files with >= 10 years after approval (the
+	# "any" pool: then the death costs the clerk one conscience point). Measured 192 of 200 (2026-12-10).
+	var obedient_same := 0
+	var ending_same := 0
+	for sd in 200:
+		var r1 := _sweep_run_content(content, sd)
+		var r2 := _sweep_run_content(no_doom, sd)
+		obedient_same += 1 if r1 == r2 else 0
+		ending_same += 1 if r1["ending"] == r2["ending"] else 0
+	print("  unnamed deaths: obedient clerk scores unchanged on %d of 200 seeds" % obedient_same)
+	check(ending_same == 200, "unnamed deaths: the obedient clerk's ending is the same with and without doomed on all 200 seeds (got %d)" % ending_same)
+	check(obedient_same >= 188, "unnamed deaths: the obedient clerk's final scores are unchanged by doomed on >= 188 of 200 seeds (got %d)" % obedient_same)
+
+
+func _sweep_run_content(c_data: Dictionary, sd: int) -> Dictionary:
+	var sim := ShiftSim.new(c_data, sd)
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		for c in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)
+				continue
+			sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
+		sim.choose_directive("comply")
+		sim.end_shift()
+	return {"scores": sim.scores.duplicate(), "ending": String(sim.ending()["id"])}
 
 
 ## The citation slip has a fixed reserved space: the stamp buttons never move when it shows or hides,
@@ -4129,7 +4757,6 @@ func _test_desk_visible_years() -> void:
 		while desk.case_index < desk.sim.cases.size():
 			var c: Dictionary = desk.sim.cases[desk.case_index]
 			var line: String = desk.sim.years_line(c)
-			var txt := String(desk._file_text.text)
 			# INTENT CHANGE (Test contract slice 1, 2026-12-10): the years line is read through
 			# desk.shown_years() (exact equality, stricter than contains), not the glyph text.
 			if desk.shown_years()["line"] != line:
@@ -4137,7 +4764,8 @@ func _test_desk_visible_years() -> void:
 				detail = "day %d file %d lacks '%s'" % [desk.sim.day, desk.case_index + 1, line]
 			var note: String = desk.sim.request_note(c)
 			if bool(c["named"]):
-				notes = notes and note != "" and txt.contains(note.replace("[", "[lb]"))
+				# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_file() (the displayed text has the escapes undone, so the note is matched as the player reads it instead of in its escaped [lb] form); same comparison.
+				notes = notes and note != "" and desk.shown_file().contains(note)
 			# Alternate: approve odd files, deny even ones, so both paths run every shift.
 			var verdict := "approve" if desk.case_index % 2 == 0 else "deny"
 			var want: String = desk.sim.years_line(c, desk.sim.years_after(c, verdict))
@@ -4543,7 +5171,8 @@ func _test_desk_concluded() -> void:
 	dsim.conclude(mira_c)
 	desk.case_index = dsim.cases.size()
 	desk._show_directive()
-	check(not cited_slip.is_empty() and String(desk._overlay_text.text).find(String(cited_slip["title"])) >= 0 and String(desk._overlay_text.text).find(String(cited_slip["name"])) >= 0, "concluded UI: a concluded file last in the shift does not hide the last stamp's citation on the directive card")
+	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
+	check(not cited_slip.is_empty() and desk.shown_card().find(String(cited_slip["title"])) >= 0 and desk.shown_card().find(String(cited_slip["name"])) >= 0, "concluded UI: a concluded file last in the shift does not hide the last stamp's citation on the directive card")
 	# Start over while her pre-stamped file waits: the timer must not fire into the new run.
 	var sim2 := ShiftSim.new(content, 3)
 	_approve_all_to(sim2, 6)
@@ -4563,6 +5192,33 @@ func _test_desk_concluded() -> void:
 	await process_frame
 	frame.queue_free()
 	await process_frame
+
+
+# ---------- shutdown settle (Shutdown hang, part 3, 2026-12-11) ----------
+
+func _test_shutdown_settle() -> void:
+	var src := FileAccess.get_file_as_string("res://tests/run_tests.gd")
+	# Regex, not a whitespace-exact match (code reviewer 2026-12-11): settle, then the result line, then quit().
+	var re := RegEx.create_from_string("await create_timer\\(ToneVoice\\.EXIT_SETTLE_S\\)\\.timeout\\s+await _settle_objects\\(objects_before\\)[\\s\\S]*?print\\(\"%d passed, %d failed\" % \\[passed, failed\\]\\)\\s+quit\\(")
+	check(re.search(src) != null,
+		"shutdown: the suite waits for the object count to settle, then prints the result line, then quits")
+	check(SETTLE_STABLE_CHECKS >= 3 and SETTLE_STEP_MS >= 50 and SETTLE_MAX_MS <= 30000 and SETTLE_MAX_MS / 1000.0 < SUITE_WATCHDOG_S,
+		"shutdown: settle needs >= 3 quiet checks and stays well inside the watchdog")
+	# Shutdown hang item (part 3), diagnosis runs 4-5 (2026-12-12): the repro tool is diagnostic only and
+	# never part of the gate.
+	var repro := FileAccess.get_file_as_string("res://tools/hang_repro.sh")
+	check(repro.contains("tests/run_tests.gd") and repro.contains(" HANG ") and repro.contains("/proc/"),
+		"shutdown: tools/hang_repro.sh runs the suite and records hangs with per-thread CPU")
+	# Pin code, not comment words (QA 12-12): the sample append and the HANG count.
+	check(repro.contains(">>\"$out_dir/run$1.threads.txt\"") and repro.contains("grep -c ' HANG '"),
+		"shutdown: tools/hang_repro.sh samples per-thread CPU during the run (when a spinner starts)")
+	# Part 6 (2026-12-12): the lock-free mixer probe runs before the settle (its stopped playback settles too).
+	var probe_re := RegEx.create_from_string("await _probe_audio_mixer\\(\\)\\s+#[^\\n]*\\n\\s+#[^\\n]*\\n\\s+var objects_before")
+	check(probe_re.search(src) != null,
+		"shutdown: the suite probes the audio mixer lock-free, right before the settle")
+	var gate := FileAccess.get_file_as_string("res://tools/test.sh")
+	check(gate.contains("tests/run_tests.gd") and not gate.contains("hang_repro"),
+		"shutdown: tools/test.sh runs the suite and does not call the diagnostic repro tool")
 
 
 # ---------- suite watchdog (Suite hang, 2026-12-07) ----------
@@ -4617,6 +5273,10 @@ func _test_bb_escape_everywhere() -> void:
 	for e: Dictionary in en["endings"]:
 		e["title"] = String(e["title"]) + " " + BB_MARK
 		e["text"] = String(e["text"]) + " " + BB_MARK
+	for nc: Dictionary in alt["citizens"]["named"]:  # Test contract slice 3: the named file's request note
+		for rq: Dictionary in nc["requests_by_day"]:
+			if rq.has("note"):
+				rq["note"] = String(rq["note"]) + " Note " + BB_MARK
 	en["recap"]["title"] = "Recap " + BB_MARK
 	en["recap"]["files"] = String(en["recap"]["files"]) + " " + BB_MARK
 	en["recap"]["directives"] = String(en["recap"]["directives"]) + " " + BB_MARK
@@ -4650,6 +5310,17 @@ func _test_bb_escape_everywhere() -> void:
 		await process_frame
 		var nm := String(desk.sim.cases[unnamed]["name"])
 		check(String(desk._file_text.get_parsed_text()).contains(nm), "bb escape: citizen name shown literally (%s)" % nm)
+	var named_i := -1
+	for i in desk.sim.cases.size():
+		if bool(desk.sim.cases[i]["named"]) and desk.sim.request_note(desk.sim.cases[i]) != "":
+			named_i = i
+			break
+	check(named_i >= 0, "bb escape: shift 1 deals a named file with a request note")
+	if named_i >= 0:
+		desk.case_index = named_i
+		desk._show_case()
+		await process_frame
+		check(desk.shown_file().contains(" Note " + BB_MARK), "bb escape: the named file's request note shown literally: %s" % desk.shown_file())
 	# The citation slip: data title/footer/file label and the sim's name/lines.
 	var slip := {"title": "Cite " + BB_MARK, "name": "Name " + BB_MARK, "lines": ["Line " + BB_MARK], "footer": "Foot " + BB_MARK}
 	desk._show_citation(slip, 1)
@@ -4834,8 +5505,10 @@ func _test_desk_roll_call() -> void:
 	var r := sim.roll_call()
 	var ov: Control = desk._overlay
 	check(is_equal_approx(ov.size.x, view.x - 2.0 * desk.MARGIN) and is_equal_approx(ov.size.y, view.y - 2.0 * desk.MARGIN), "ending: its own full-screen card, not overflowing (%s in %s)" % [ov.size, view])
-	check(desk._roll_text.visible and desk._roll_named.visible, "ending: roll call shown")
-	var parsed := String(desk._roll_text.get_parsed_text())
+	# INTENT CHANGE (Test contract slice 6, 2026-12-11, allowed by the item): was _roll_text/_roll_named.visible; now the
+	# displayed text through the contract (visible AND non-empty: stricter), and the list read below is the displayed one.
+	check(desk.shown_roll_call() != "" and desk.shown_roll_named() != "", "ending: roll call shown")
+	var parsed: String = desk.shown_roll_call()
 	# INTENT CHANGE (Ending polish (b), 2026-12-09, allowed by the item): was "the roll call shows its title and
 	# every approved name"; now every DEAD name in full, no living name, and the living as one count line.
 	var all_in := parsed.contains(String(r["title"]))
@@ -4851,8 +5524,9 @@ func _test_desk_roll_call() -> void:
 	check(n_living > 0 and r["dead"].has(true), "roll call test: approve-all has living and dead names (%d living)" % n_living)
 	check(all_in and parsed.contains(others_line) and desk._reveal_living == n_living, "ending: the roll call shows its title, every dead name in full, no living name, and '%s'" % others_line)
 	check(parsed.contains(BB_MARK), "ending: roll call names shown literally (escaped)")
-	var named := String(desk._roll_named.get_parsed_text())
-	check(named.contains(String(r["named"][-1])) and not parsed.contains(String(r["named"][-1])), "ending: Mira's line on its own, after the list: %s" % named)
+	# INTENT CHANGE (Test contract slice 6, 2026-12-11, allowed by the item): was _roll_named.get_parsed_text(); same text, "" if hidden.
+	var named: String = desk.shown_roll_named()
+	check(parsed != "" and named.contains(String(r["named"][-1])) and not parsed.contains(String(r["named"][-1])), "ending: Mira's line on its own, after the list: %s" % named)
 	check(desk._roll_text.position.y < desk._roll_named.position.y and desk._roll_named.position.y < desk._overlay_text.position.y, "ending: roll call, then Mira, then the ending text")
 	check(desk._roll_named.get_content_height() <= desk._roll_named.size.y + 1.0, "ending: Mira's line is never cut")
 	check(String(desk._overlay_text.get_parsed_text()).contains(String(sim.ending()["title"])), "ending: the ending text still shows under the roll call")
@@ -4866,7 +5540,8 @@ func _test_desk_roll_call() -> void:
 	r = sim.roll_call()
 	var all_listed: bool = not r["dead"].has(false)
 	for line: String in r["lines"]:
-		all_listed = all_listed and _check_soft(String(desk._roll_text.get_parsed_text()).contains(line), "all-dead roll call lists: %s" % line)
+		# INTENT CHANGE (Test contract slice 6, 2026-12-11, allowed by the item): was _roll_text.get_parsed_text(); same text, "" if hidden (stricter).
+		all_listed = all_listed and _check_soft(desk.shown_roll_call().contains(line), "all-dead roll call lists: %s" % line)
 	check(all_listed, "roll call test: every approved name dead and listed (%d)" % r["lines"].size())
 	# get_line_count sees the whole table as one line, so also compare the height with the same count of short names.
 	var real_h: float = desk._roll_text.get_content_height()
@@ -4962,7 +5637,9 @@ func _test_desk_roll_call() -> void:
 	desk.sim = none
 	desk._show_ending()
 	await process_frame
-	check(String(desk._roll_named.get_parsed_text()).contains(String(none.roll_call()["named"][0])) and not String(desk._roll_text.text).contains("[table"), "ending: nobody approved -> no table, Mira keeps her years")
+	# INTENT CHANGE (Test contract slice 6, 2026-12-11, allowed by the item): Mira half was _roll_named.get_parsed_text() (same text, "" if
+	# hidden: stricter); the "[table" half stays RAW on purpose (it checks the markup itself).
+	check(desk.shown_roll_named().contains(String(none.roll_call()["named"][0])) and not String(desk._roll_text.text).contains("[table"), "ending: nobody approved -> no table, Mira keeps her years")
 	desk._show_summary()
 	check(not desk._roll_text.visible and desk._overlay.anchor_left == 0.5, "a summary after an ending card is the centred card, no roll call")
 	frame.queue_free()
@@ -5319,7 +5996,8 @@ func _test_desk_roll_reveal() -> void:
 	check(desk._roll_text.get_total_character_count() == parsed.length(), "reveal: visible_characters counts the parsed text (table cells add no separator) %d vs %d" % [desk._roll_text.get_total_character_count(), parsed.length()])
 	# INTENT CHANGE (Ending polish (a), 2026-12-09, allowed by the item): was "while the sky is alone the button
 	# still starts over"; now the sky alone is part of the reveal, so the button reads Skip from the first frame.
-	check(desk._ending_button.text == desk.SKIP_TEXT and desk._reveal_skippable(), "reveal: while the sky is alone the button already says Skip")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk.shown_ending_button() == desk.SKIP_TEXT and desk._reveal_skippable(), "reveal: while the sky is alone the button already says Skip")
 	check(is_zero_approx(desk._roll_named.self_modulate.a) and is_zero_approx(desk._overlay_text.self_modulate.a) and is_zero_approx(desk._roll_payoff.self_modulate.a), "reveal: Mira, the payoffs and the ending title wait their turn")
 	check(desk._reveal_total() <= desk.REVEAL_MAX, "reveal: %.1f s <= %.0f s" % [desk._reveal_total(), desk.REVEAL_MAX])
 	# Step past the sky alone to the names (Enter while the sky is alone is checked in _test_sky_alone_enter).
@@ -5328,14 +6006,16 @@ func _test_desk_roll_reveal() -> void:
 	check(desk._roll_text.visible_characters == marks[0] and desk._heartbeat.plays == plays0 + 1, "reveal: the first dead name appears with one beat")
 	tw.custom_step(desk._reveal_dead_step() * 1.0)
 	check(desk._roll_text.visible_characters == marks[1], "reveal: then the next dead name")
-	check(desk._reveal_skippable() and desk._ending_button.text == desk.SKIP_TEXT, "reveal: skippable once the sky has settled, and the button says Skip")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk._reveal_skippable() and desk.shown_ending_button() == desk.SKIP_TEXT, "reveal: skippable once the sky has settled, and the button says Skip")
 	# Enter mid-sequence: everything shows at once, still on the ending card; the roll-up follows.
 	check(desk.handle_key(KEY_ENTER), "reveal: Enter skips the reveal")
 	var all_in: bool = not tw.is_valid() and desk._roll_text.visible_characters == -1 and desk._overlay.anchor_left == 0.0 and is_zero_approx(desk._ending_sky.strength)
 	for t: Control in desk._ending_words():
 		all_in = all_in and is_equal_approx(t.modulate.a, 1.0) and is_equal_approx(t.self_modulate.a, 1.0)
 	check(all_in and String(desk._overlay_text.get_parsed_text()).contains(String(sim.ending()["title"])), "reveal: after the skip the whole ending card shows")
-	check(desk._roll_tween != null and desk._roll_tween.is_valid() and desk._ending_button.text == desk.START_OVER_TEXT, "reveal: after the skip the roll-up is still pending, the button says Start over")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk._roll_tween != null and desk._roll_tween.is_valid() and desk.shown_ending_button() == desk.START_OVER_TEXT, "reveal: after the skip the roll-up is still pending, the button says Start over")
 	check(not desk._reveal_skippable() and desk.handle_key(KEY_ENTER) and desk._overlay.anchor_left == 0.5, "reveal: the next Enter starts over")
 	await process_frame
 	# Full sequence, stepped: Mira (dead: flatline) before the silence, the title last, total <= REVEAL_MAX.
@@ -5354,7 +6034,8 @@ func _test_desk_roll_reveal() -> void:
 	tw.custom_step(desk.REVEAL_SILENCE)
 	check(desk._overlay_text.self_modulate.a > 0.0 and desk._overlay_text.self_modulate.a < 1.0, "reveal: the ending title fades in after the silence")
 	tw.custom_step(desk.REVEAL_FADE)
-	check(is_equal_approx(desk._overlay_text.self_modulate.a, 1.0) and not tw.is_running() and desk._ending_button.text == desk.START_OVER_TEXT, "reveal: done at %.1f s, the button says Start over" % total)
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(is_equal_approx(desk._overlay_text.self_modulate.a, 1.0) and not tw.is_running() and desk.shown_ending_button() == desk.START_OVER_TEXT, "reveal: done at %.1f s, the button says Start over" % total)
 	# Worst case: every approved name dead stays within REVEAL_MAX.
 	var s3 := play(9, "approve_all", _all("comply"), true)
 	for h: Dictionary in s3.history:
@@ -5531,9 +6212,11 @@ func _test_sky_alone_enter() -> void:
 	await process_frame
 	var tw: Tween = desk._sky_tween
 	check(tw.is_running() and tw.get_total_elapsed_time() < desk.SKY_FADE_IN + desk.SKY_HOLD, "sky alone: the test starts while the sky is alone (%.2f s)" % tw.get_total_elapsed_time())
-	check(desk._ending_button.visible and desk._overlay_buttons.visible and desk._ending_button.text == desk.SKIP_TEXT, "sky alone: the button is shown and says Skip from the first frame")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk._ending_button.visible and desk._overlay_buttons.visible and desk.shown_ending_button() == desk.SKIP_TEXT, "sky alone: the button is shown and says Skip from the first frame")
 	# A double Enter/click on Clock out: a press in the first SKIP_ARM seconds does nothing at all.
-	check(desk.handle_key(KEY_ENTER) and desk.sim == sim and tw.is_valid() and tw.is_running() and desk._ending_button.text == desk.SKIP_TEXT, "sky alone: an Enter right as the card opens is ignored (double-press guard)")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk.handle_key(KEY_ENTER) and desk.sim == sim and tw.is_valid() and tw.is_running() and desk.shown_ending_button() == desk.SKIP_TEXT, "sky alone: an Enter right as the card opens is ignored (double-press guard)")
 	tw.custom_step(desk.SKIP_ARM)
 	check(tw.get_total_elapsed_time() < desk.SKY_FADE_IN + desk.SKY_HOLD, "sky alone: still alone after the guard")
 	check(desk.handle_key(KEY_ENTER), "sky alone: Enter is handled")
@@ -5542,7 +6225,8 @@ func _test_sky_alone_enter() -> void:
 	for t: Control in desk._ending_words():
 		all_in = all_in and is_equal_approx(t.modulate.a, 1.0) and is_equal_approx(t.self_modulate.a, 1.0)
 	check(all_in, "sky alone: Enter skips to the whole ending card")
-	check(desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT, "sky alone: after the skip the button is shown and says Start over")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk._ending_button.visible and desk.shown_ending_button() == desk.START_OVER_TEXT, "sky alone: after the skip the button is shown and says Start over")
 	check(desk.handle_key(KEY_ENTER) and desk.sim != sim and int(desk.sim.day) == 1 and desk._overlay.anchor_left == 0.5, "sky alone: the next Enter starts over")
 	await process_frame
 	check(desk._overlay_buttons.get_child_count() == 1 and (desk._overlay_buttons.get_child(0) as Button).visible, "sky alone: after Start over the intro card's button is shown")
@@ -5552,7 +6236,8 @@ func _test_sky_alone_enter() -> void:
 	await process_frame
 	desk._sky_tween.custom_step(desk.SKIP_ARM)
 	desk._overlay_buttons.get_child(0).pressed.emit()
-	check(desk.sim == sim and not desk._sky_tween.is_valid() and desk._roll_text.visible_characters == -1 and desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT, "sky alone: a click skips too, no new run, the button says Start over")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk.sim == sim and not desk._sky_tween.is_valid() and desk._roll_text.visible_characters == -1 and desk._ending_button.visible and desk.shown_ending_button() == desk.START_OVER_TEXT, "sky alone: a click skips too, no new run, the button says Start over")
 	# A skip while the sky is alone still lets a dead Mira flatline, once (QA 12-09: "nobody is seen dying").
 	for n: Dictionary in content["citizens"]["named"]:
 		sim.named_years[String(n["id"])] = 0.0
@@ -5568,7 +6253,8 @@ func _test_sky_alone_enter() -> void:
 	desk._show_ending()
 	await process_frame
 	desk._sky_tween.custom_step(desk._reveal_total() + 0.1)
-	check(not desk._sky_tween.is_running() and desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT and not desk._reveal_skippable(), "sky alone: after the full reveal the button is shown and says Start over")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(not desk._sky_tween.is_running() and desk._ending_button.visible and desk.shown_ending_button() == desk.START_OVER_TEXT and not desk._reveal_skippable(), "sky alone: after the full reveal the button is shown and says Start over")
 	frame.queue_free()
 	await process_frame
 
@@ -5579,9 +6265,10 @@ func _test_ending_polish_texts() -> void:
 	for e: Dictionary in content["endings"]["endings"]:
 		if String(e["id"]) == "dead_air":
 			dead_air = e
-	# INTENT CHANGE (Ending card words (a), 2026-12-10, allowed by the item): the narrative's shorter Dead Air text,
-	# still verbatim and still ending on "the Board calls it a test" (first-time player).
-	check(String(dead_air.get("text", "")) == "Every screen shows what the Glass shows. Nobody can read it. Neither can you. The Board calls it a test.", "ending polish: Dead Air text verbatim")
+	# INTENT CHANGE (Ending card words (a), 2026-12-10, allowed by the item): the narrative's shorter Dead Air text.
+	# INTENT CHANGE (Playtest #2 copy (c), 2026-12-11, allowed by the item; QA: update text pins, never loosen): the
+	# narrative's dread beat replaces "The Board calls it a test."; still an exact verbatim comparison.
+	check(String(dead_air.get("text", "")) == "Every screen shows what the Glass shows. Nobody can read it. Neither can you. By lunch, the music is back.", "ending polish: Dead Air text verbatim")
 	check(String(content["endings"]["roll_call"]["dead"]) == "{name}  -  {spent} {currency} taken  -  {dead}", "ending polish: roll_call.dead says 'taken'")
 	var sim := play(9, "approve_all", _all("refuse"), true)
 	sim.named_years[String(content["citizens"]["named"][0]["id"])] = 0.0
@@ -5596,11 +6283,15 @@ func _test_ending_card_words() -> void:
 	var by_id := {}
 	for e: Dictionary in content["endings"]["endings"]:
 		by_id[String(e["id"])] = e
-	check(String(by_id["dead_air"]["text"]).ends_with("The Board calls it a test."), "card words: Dead Air still ends 'The Board calls it a test.'")
+	# INTENT CHANGE (Playtest #2 copy (c), 2026-12-11, allowed by the item): Dead Air now ends on the dread beat
+	# "By lunch, the music is back." (narrative 12-10) instead of the Board line; same ends_with comparison.
+	check(String(by_id["dead_air"]["text"]).ends_with("By lunch, the music is back."), "card words: Dead Air ends 'By lunch, the music is back.'")
 	check(String(by_id["rubber_stamp"]["text"]) == "The Board sends you a new stamp with your name on it. It has only one word. You barely notice.", "card words: Rubber Stamp text verbatim (keeps 'It has only one word.')")
 	var rc: Dictionary = content["endings"]["recap"]
 	var tray := String(rc.get("ending_lines", {}).get("empty_tray", ""))
-	check(tray == "The tray was empty. You had approved {approved} files.", "card words: Empty Tray recap line verbatim")
+	# INTENT CHANGE (Playtest #2 copy (b), 2026-12-11, allowed by the item): the narrative's line, which never reads
+	# "1 files"; still an exact verbatim comparison.
+	check(tray == "Stamps on record: {approved}. Plus one.", "card words: Empty Tray recap line verbatim")
 	check(not tray.to_lower().contains("planet") and not tray.to_lower().contains("plant") and not tray.to_lower().contains("dead"), "card words: Empty Tray recap line makes no planet claim")
 	# A run that ends Empty Tray gets the line, filled in, right after the directives line; any other ending does not.
 	var vents_late := ["comply", "comply", "comply", "comply", "comply", "comply", "fudge"]
@@ -5618,6 +6309,29 @@ func _test_ending_card_words() -> void:
 	(bare["endings"]["recap"] as Dictionary).erase("ending_lines")
 	var b := ShiftSim.new(bare, 3)
 	check(b.recap().size() == 2, "card words: no ending_lines in data -> no extra recap line")
+
+
+## Playtest #2 copy, 2026-12-11 (streamliner 12-10 P3): the pip legend names whom the hollow pip costs, in the
+## same word the file uses before level years; the Empty Tray line never pluralises; Mira's day-2 note
+## remembers the desk (day 2 is her second visit, so "last time" is always true).
+func _test_playtest2_copy() -> void:
+	var legend := String(content["calibration"].get("pip_legend", ""))
+	check(legend == "o = Vitality this costs them", "copy: pip legend verbatim")
+	var pre_years_ok := true
+	for lv: Dictionary in content["calibration"]["levels"]:
+		if String(lv["id"]) == "years":
+			break
+		pre_years_ok = pre_years_ok and legend.contains(String(lv["years_label"]))
+	check(pre_years_ok, "copy: the legend uses the file's own years word at every level it is shown (before years)")
+	var tray := String(content["endings"]["recap"]["ending_lines"]["empty_tray"])
+	for n: int in [0, 1, 2, 7]:
+		var line := tray.replace("{approved}", str(n))
+		check(not line.contains("{") and not line.contains(" files"), "copy: Empty Tray line reads cleanly for %d: %s" % [n, line])
+	check(tray.replace("{approved}", "0") == "Stamps on record: 0. Plus one." and tray.replace("{approved}", "1") == "Stamps on record: 1. Plus one.", "copy: Empty Tray line for 0 and 1 approvals, exact")
+	var mira: Dictionary = content["citizens"]["named"][0]
+	var notes: Array = mira["requests_by_day"]
+	check(String(mira["id"]) == "mira" and String(notes[1]["note"]) == "Same desk as last time. Good. I keep dreaming of the old river. Something kinder, please." and String(notes[1]["request"]) == "dream_sleep", "copy: Mira's day-2 note verbatim, still on the dream request")
+	check(not String(notes[0]["note"]).contains("last time"), "copy: Mira's day-1 note does not claim an earlier visit")
 
 
 ## Ending card words (c), 2026-12-10: when no approved unnamed citizen died, the roll call is titled
@@ -5658,15 +6372,18 @@ func _test_no_stranger_card() -> void:
 	desk.sim = sim
 	desk._show_ending()
 	await process_frame
-	var parsed := String(desk._roll_text.get_parsed_text())
+	# INTENT CHANGE (Test contract slice 6, 2026-12-11, allowed by the item): was _roll_text.get_parsed_text(); same text, "" if hidden (stricter).
+	var parsed: String = desk.shown_roll_call()
 	check(parsed.contains(String(rcd["title_none"])) and not parsed.contains(String(rcd["title"])), "card words: the 0-dead card shows the no-stranger title: %s" % parsed)
 	desk._sky_tween.custom_step(desk._reveal_total() + 0.1)
 	await process_frame
-	check(desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT and not desk._reveal_skippable(), "card words: after the full reveal the 0-dead card shows Start over")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk._ending_button.visible and desk.shown_ending_button() == desk.START_OVER_TEXT and not desk._reveal_skippable(), "card words: after the full reveal the 0-dead card shows Start over")
 	desk._show_ending()
 	await process_frame
 	_skip_reveal(desk)
-	check(desk._ending_button.visible and desk._ending_button.text == desk.START_OVER_TEXT, "card words: after a skip the 0-dead card shows Start over")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(desk._ending_button.visible and desk.shown_ending_button() == desk.START_OVER_TEXT, "card words: after a skip the 0-dead card shows Start over")
 	frame.queue_free()
 	await process_frame
 
@@ -5743,11 +6460,13 @@ func _test_compliance_floor_measure() -> void:
 ## deletion in this frame, and Enter only presses a lone button.
 func _skip_reveal(desk: Control) -> void:
 	var before: ShiftSim = desk.sim
-	var ok: bool = desk._reveal_skippable() and desk._ending_button.text == desk.SKIP_TEXT
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	var ok: bool = desk._reveal_skippable() and desk.shown_ending_button() == desk.SKIP_TEXT
 	if desk._sky_tween.get_total_elapsed_time() < desk.SKIP_ARM:
 		desk._sky_tween.custom_step(desk.SKIP_ARM)  # past the double-press guard
 	desk._ending_button.pressed.emit()
-	check(ok and desk.sim == before and not desk._reveal_skippable() and desk._ending_button.text == desk.START_OVER_TEXT, "ending card: the first press skips the reveal (no new run)")
+	# INTENT CHANGE (Test contract slice 5, 2026-12-11): the ending button's label via desk.shown_ending_button() (same comparison; reads "" when the button is hidden: stricter).
+	check(ok and desk.sim == before and not desk._reveal_skippable() and desk.shown_ending_button() == desk.START_OVER_TEXT, "ending card: the first press skips the reveal (no new run)")
 
 
 
@@ -6177,6 +6896,60 @@ func _test_desk_contract() -> void:
 	check(desk.shown_status() == "planted status" and desk.shown_consequence() == "planted consequence", "test contract: shown_status()/shown_consequence() read the displayed labels")
 	desk._consequence.text = ""
 	check(desk.shown_consequence() == "", "test contract: no consequence line -> empty")
+	# Slice 3 (2026-12-11): the Glass panel's line and its denied line.
+	desk._glass_text.text = "planted glass"
+	check(desk.shown_glass() == "planted glass", "test contract: shown_glass() reads the Glass label")
+	desk._glass_denied.text = "planted denied"
+	desk._glass_denied.visible = true
+	check(desk.shown_glass_denied() == "planted denied", "test contract: shown_glass_denied() reads the visible denied line")
+	desk._glass_denied.visible = false
+	check(desk.shown_glass_denied() == "", "test contract: a hidden denied line reads as empty")
+	# Slice 4 (2026-12-11): the overlay card (intro, directive, summary, ending).
+	var keep_card := String(desk._overlay_text.text)
+	desk._overlay_text.text = "[center][b]Planted [lb]card[/b]\n\n[color=#ff0000]Ink[/color][/center]"
+	check(desk.shown_card() == "Planted [card\n\nInk", "test contract: shown_card() is the displayed card text (tags stripped, escapes undone): %s" % desk.shown_card())
+	desk._overlay_text.text = keep_card
+	desk._show_summary()
+	check(desk.shown_card().contains(desk.sim.summary_title()) and not desk.shown_card().contains("[b]") and not desk.shown_card().contains("[center]"),
+		"test contract: shown_card() shows the real summary card's title, no BBCode")
+	# Slice 5 (2026-12-11): the ending card's button label.
+	check(desk.shown_ending_button() == "", "test contract: no ending card yet -> shown_ending_button() is empty")
+	desk._show_ending()
+	check(desk.shown_ending_button() == desk.SKIP_TEXT, "test contract: the ending card's button reads Skip during the reveal")
+	desk._ending_button.visible = false
+	check(desk.shown_ending_button() == "", "test contract: a hidden ending button reads as empty")
+	desk._ending_button.visible = true
+	desk._overlay_buttons.visible = false
+	check(desk.shown_ending_button() == "", "test contract: a hidden button row reads as empty")
+	desk._overlay_buttons.visible = true
+	desk._finish_reveal()
+	check(desk.shown_ending_button() == desk.START_OVER_TEXT, "test contract: after the reveal the button reads Start over")
+	desk._show_intro()
+	check(desk.shown_ending_button() == "", "test contract: once a later card clears the buttons (same frame), the old ending button reads as empty")
+	# Slice 6 (2026-12-11): the roll call list and the named line on the ending card.
+	check(desk.shown_roll_call() == "" and desk.shown_roll_named() == "", "test contract: no ending card -> shown_roll_call()/shown_roll_named() are empty")
+	desk._show_ending()
+	var rc: Dictionary = desk.sim.roll_call()
+	desk._roll_text.visible_characters = 1  # as if mid-reveal (this run may have no dead name to reveal)
+	check(desk.shown_roll_call().length() > desk._roll_text.visible_characters and desk.shown_roll_call().contains(String(rc["title"])),
+		"test contract: shown_roll_call() is the whole list mid-reveal, not the revealed part")
+	desk._roll_text.visible_characters = -1
+	check(desk.shown_roll_named().contains(String(rc["named"][-1])), "test contract: shown_roll_named() shows the named line")
+	var keep_named := String(desk._roll_named.text)
+	desk._roll_named.text = "[center][b]Planted [lb]named[/b][/center]"
+	check(desk.shown_roll_named() == "Planted [named", "test contract: shown_roll_named() is the displayed line (tags stripped, escapes undone): %s" % desk.shown_roll_named())
+	desk._roll_named.text = keep_named
+	var keep_roll := String(desk._roll_text.text)
+	desk._roll_text.text = "[center][b]Planted [lb]roll[/b][/center]"
+	check(desk.shown_roll_call() == "Planted [roll", "test contract: shown_roll_call() is the displayed list (tags stripped, escapes undone): %s" % desk.shown_roll_call())
+	desk._roll_text.text = keep_roll
+	desk._roll_text.visible = false
+	desk._roll_named.visible = false
+	check(desk.shown_roll_call() == "" and desk.shown_roll_named() == "" and String(desk._roll_text.text) != "", "test contract: a hidden roll call reads as empty although it still holds text")
+	desk._roll_text.visible = true
+	desk._roll_named.visible = true
+	desk._show_intro()
+	check(desk.shown_roll_call() == "" and desk.shown_roll_named() == "", "test contract: a later card hides the roll call (same frame)")
 	desk._stop_shake()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()

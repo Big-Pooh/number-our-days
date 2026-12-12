@@ -6,7 +6,7 @@
     {"id": "years", "years_label": "Years left", "labels": {"currency": "Years", "retired": "Concluded", "glass": "The Glass"}, "glass_peek": "Above every head, a faint number counting down."},
     {"id": "truth", "years_label": "Years of Life left", "labels": {"currency": "Years of Life", "retired": "Dead", "glass": "The Glass"}, "glass_peek": "Beyond the dome: grey sky, grey rivers. Something small is still moving."}
   ],
-  "pip_legend": "o = what approving takes",
+  "pip_legend": "o = Vitality this costs them",
   "heartbeat": {
     "_doc": "Inspecting a file's price (hover or click) plays a synthesised heartbeat from calibration level from_level onward. BPM = bpm_base + bpm_per_year * the request's years_cost, capped at bpm_max: dearer requests race. beats = lub-dubs per play. flatline_hz / flatline_s / flatline_gain: the held tone played (from_level onward) when an approval spends the last of a citizen's years.",
     "from_level": "years",

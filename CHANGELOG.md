@@ -1,6 +1,21 @@
 # Changelog
 
 ## Unreleased
+- Under the hood: the game rules can now give a file's words at an earlier calibration level (groundwork for the reveal swapping a label under your cursor on days 5 and 7; nothing looks different yet).
+- Tests: the check that a sound voice hands its generator to the safe-release list when it leaves the scene now tests the behaviour (play, remove, inspect) instead of matching the source text.
+- Safer sound shutdown: a sound generator is now released only once the audio server has really let go of its playback (and never sooner than 1 s), and the game's quit path is tested by actually closing the window and pressing Quit.
+- Safe quit: the Quit button and the window close now stop every sound and wait out the audio mix window (~1 s, instant if nothing played) before quitting, so the game itself can no longer hang on exit the way the test suite did.
+- Shutdown hang, part 6 (FIX): root cause found with gdb: a played sound generator was freed while the audio thread still mixed its stopped playback, sending the mixer into an endless loop; sound voices now hold their generator for 1 s after stopping and the suite drains them before quitting (0 hangs in 9 repro runs).
+- Shutdown hang, part 5 (diagnosis): the thread that hangs the suite's exit is the headless audio mix thread; tools/hang_repro.sh now samples per-thread CPU every 5 s to catch when it starts spinning.
+- Shutdown hang, part 4 (diagnosis): tools/hang_repro.sh reproduces the post-suite hang and dumps per-thread CPU; measured 3/12 loaded + 1 unloaded hang; the spinning thread burns CPU long before the result line.
+- Tests: the suite waits for the live object count to settle before printing its result and quitting (mitigation for the post-suite shutdown hang; root cause still open, see backlog "Shutdown hang, part 3").
+- The end-of-shift card names the latest stranger you were cited for ("On your record: {name}."); the Glass button shows how many looks are left this shift ("(1 left)", then "(0 left)").
+- Under the hood: the ending card's roll call and Mira's line are now checked through what the desk shows via the test contract; this closes the test-contract work (nothing looks different).
+- Under the hood: the ending card's Skip / Start over button is now checked through what the desk shows via the test contract (nothing looks different).
+- Under the hood: the shift cards (intro, directive, summary, ending) are now checked through what the desk shows via the test contract (nothing looks different).
+- Under the hood: the City View checks (its line and the denied line) now read what the desk shows through the test contract, and a request note's brackets are proven to show literally (nothing looks different).
+- Clearer words: the price note now reads "(ring) = Vitality this costs them"; the Empty Tray recap says "Stamps on record: N. Plus one."; Dead Air ends "By lunch, the music is back."; on day 2 Mira says "Same desk as last time. Good."
+- From shift 4, one stranger on every shift has exactly as many years left as their request costs: approving them kills them, and the desk and the Glass show it. Shifts 1-3 stay death-free.
 - Under the hood: more checks (tutorial tips, prices, the status bar and the line after each stamp) now read what the desk shows through the test contract (nothing looks different).
 - The whole screen now has a faint old-monitor look: soft scanlines, fine dithering and darker corners, drawn by the game itself. It never moves and never gets in the way of a click.
 - The note after the price now shows the same ring you see in the Vitality pips (same size and colour, red on a red file), so "ring = what approving takes" matches at a glance.

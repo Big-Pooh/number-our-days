@@ -172,6 +172,20 @@ func _ready() -> void:
 	_show_intro()
 	_build_crt()  # before the title screen: the title stays the desk's last child; the CanvasLayer draws on top anyway
 	_build_title_screen()
+	# The window's close button goes through the same safe quit as the Quit button (shutdown hang follow-up).
+	get_tree().set_auto_accept_quit(false)
+
+
+## Window close (and Cmd+Q) on desktop: quit only after every played generator has aged past the mix window.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_quit_game()
+
+
+## The one way the game quits: never the SceneTree's quit directly (ToneVoice.prepare_quit says why).
+func _quit_game() -> void:
+	get_viewport().gui_disable_input = true  # no silent stamps during the ~1 s wait (QA 2026-12-12)
+	ToneVoice.quit_safely(get_tree())
 
 
 # ---------- UI construction ----------
@@ -379,7 +393,7 @@ func _build_title_screen() -> void:
 	_title_screen = TitleScreen.new()
 	_title_screen.setup(sim.content["shifts"].get("title_screen", {}), not OS.has_feature("web"))
 	_title_screen.begin_pressed.connect(_close_title)
-	_title_screen.quit_pressed.connect(func(): get_tree().quit())
+	_title_screen.quit_pressed.connect(_quit_game)
 	add_child(_title_screen)
 
 
@@ -914,7 +928,7 @@ func _show_intro() -> void:
 	var shift := sim.start_shift()
 	case_index = 0
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
-	_glass_btn.text = "Look into the %s  (G)" % sim.glass_noun()
+	_update_glass_button()
 	_refresh_glass("")
 	var rules_txt := "[b]Today's rules[/b]\n"
 	for r in shift.get("rules", []):
@@ -1089,7 +1103,15 @@ func _peek() -> void:
 	if sim.peek_glass():
 		_refresh_glass(_glass_cued("approved", sim.glass_peek_line()), -1.0, _glass_cued("denied", sim.glass_denied_line()))
 		_glass_btn.disabled = true
+		_update_glass_button()
 		_update_status()
+
+
+## The Glass button's words: "Look into the Glass (1 left)  (G)", the count from ShiftSim.glass_peeks_left_label
+## (data/glass.json peeks_left), "(0 left)" once the shift's one peek is spent.
+func _update_glass_button() -> void:
+	var left := sim.glass_peeks_left_label()
+	_glass_btn.text = "Look into the %s%s  (G)" % [sim.glass_noun(), " " + left if left != "" else ""]
 
 
 ## A Glass line with its "Yesterday: " cue when it is about last shift's stamp (ShiftSim.glass_yesterday_cue).
@@ -1163,9 +1185,13 @@ func _directive_chosen(option_id: String) -> void:
 func _show_summary() -> void:
 	_set_overlay_full(false)
 	_citation.visible = false
-	# ShiftSim.shift_summary (data/shifts.json summary): counts, citations and the Board's mood; then a
-	# blank line and Mira's visit (data/citizens.json), in italics, so she is the last thing read.
+	# ShiftSim.shift_summary (data/shifts.json summary): counts, citations and the Board's mood; the latest
+	# cited stranger's name (cited_summary_line); then a blank line and Mira's visit (data/citizens.json),
+	# in italics, so she is the last thing read.
 	var txt := "[center][b]%s[/b]\n\n%s" % [_bb_escape(sim.summary_title()), _bb_escape("\n".join(sim.shift_summary()))]
+	var cited := sim.cited_summary_line()  # the latest unnamed file cited this shift, by name
+	if cited != "":
+		txt += "\n" + _bb_escape(cited)
 	var named := sim.named_summary_lines()
 	if not named.is_empty():
 		txt += "\n\n[i]%s[/i]" % _bb_escape("\n".join(named))
@@ -1475,6 +1501,47 @@ func shown_status() -> String:
 ## The consequence line right of the status bar ("" when none).
 func shown_consequence() -> String:
 	return _consequence.text
+
+
+## The Glass label's text (the peek line, or the quiet line), also before any peek, so a check can prove
+## what the Glass would show.
+func shown_glass() -> String:
+	return _glass_text.text
+
+
+## The denied line under the Glass peek line; "" when it is hidden.
+func shown_glass_denied() -> String:
+	return _glass_denied.text if _glass_denied.visible else ""
+
+
+## The overlay card's text (intro, directive, summary or ending card), whether or not the overlay is up and
+## also mid-reveal: BBCode stripped, escapes undone. The roll call and Mira's ending line are separate widgets.
+func shown_card() -> String:
+	return _overlay_text.get_parsed_text()
+
+
+## The ending card's button label ("Skip" during the names reveal, else "Start over"); "" when there is no
+## ending button, it was taken off the row (a later card cleared the buttons), or it or its row is hidden.
+## Like shown_card(), it ignores whether the overlay itself is up.
+func shown_ending_button() -> String:
+	if not is_instance_valid(_ending_button) or _ending_button.get_parent() != _overlay_buttons:
+		return ""
+	if not _ending_button.visible or not _overlay_buttons.visible:
+		return ""
+	return _ending_button.text
+
+
+## The roll call list on the ending card (title, the dead names, the living count line) as the player reads
+## it once revealed: BBCode stripped, escapes undone, the whole list also mid-reveal (visible_characters is
+## reveal timing, not content); "" when the list is hidden. Like shown_card(), it ignores whether the overlay
+## itself is up.
+func shown_roll_call() -> String:
+	return _roll_text.get_parsed_text() if _roll_text.visible else ""
+
+
+## The named citizen's line under the roll call (Mira, and her fate), parsed the same way; "" when hidden.
+func shown_roll_named() -> String:
+	return _roll_named.get_parsed_text() if _roll_named.visible else ""
 
 
 ## The years segment of a file's BBCode: the "Wellness N" row, after YEARS_SEP.

@@ -50,7 +50,7 @@ func start_shift() -> Dictionary:
 	named_pips.merge(_named_pips_left, true)
 	_named_pips_left.clear()
 	shift = Content.shift_for_day(content, day)
-	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)), bool(shift.get("deny_under_tips", false)))
+	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)), bool(shift.get("deny_under_tips", false)), int(shift.get("doomed", 0)))
 	peeked_this_shift = false
 	directive_done = false
 	shift_start_compliance = int(scores["compliance"])
@@ -61,8 +61,18 @@ func calibration_id() -> String:
 	return String(shift.get("calibration", "none"))
 
 
-func labels() -> Dictionary:
-	return Content.labels_for(content, calibration_id())
+func labels(level := "") -> Dictionary:
+	return Content.labels_for(content, level if level != "" else calibration_id())
+
+
+## The calibration level the file shows until the clerk first touches its price on a day the labels
+## change from level heartbeat.from_level on (years, truth): the previous shift's level, so the reveal is
+## something the player does (pillar 5; "Reveal swap in place"). "" on any other day (the file shows
+## today's level from the start). Pure: display only, the rules and scores never read it.
+func reveal_from_level() -> String:
+	if not heartbeat_active() or calibration_changes().is_empty():
+		return ""
+	return String(Content.shift_for_day(content, day - 1).get("calibration", "none"))
 
 
 ## Labels that changed since the previous shift, in data/calibration.json key order:
@@ -250,6 +260,20 @@ func shift_summary() -> Array[String]:
 	return out
 
 
+## The end-of-shift card's cited-file line (data/shifts.json summary.cited_file, {name}): the latest UNNAMED
+## file cited this shift, so a wrong stamp has a face (Playtest pass day 3, candidate 2). "" when none was
+## cited, only a named citizen's was (she has her own line), or the key is missing/empty. Pure, no rng.
+func cited_summary_line() -> String:
+	var tpl := String(content["shifts"].get("summary", {}).get("cited_file", ""))
+	if tpl == "":
+		return ""
+	for i in range(history.size() - 1, -1, -1):
+		var h: Dictionary = history[i]
+		if int(h["day"]) == day and bool(h.get("cited", false)) and not bool(h.get("named", false)):
+			return tpl.replace("{name}", String(h["name"]))
+	return ""
+
+
 ## The end-of-shift card's named-citizen lines: one per named citizen whose file came to the desk this shift.
 func named_summary_lines() -> Array[String]:
 	var out: Array[String] = []
@@ -327,10 +351,10 @@ func heartbeat_active() -> bool:
 ## The price line on a file. Before calibration renames the currency: "30 Comfort Credits". After: the
 ## new unit first, the friendly credits kept in brackets so credit rules stay checkable:
 ## "1.5 Years (30 Comfort Credits)". The friendly name is the first calibration level's currency.
-func price_text(req: Dictionary) -> String:
+func price_text(req: Dictionary, level := "") -> String:
 	var levels: Array = content["calibration"]["levels"]
 	var friendly := String(levels[0]["labels"].get("currency", "")) if not levels.is_empty() else ""
-	var cur := String(labels().get("currency", friendly))
+	var cur := String(labels(level).get("currency", friendly))
 	var credits := "%d %s" % [int(req.get("credits", 0)), friendly]
 	if cur == friendly:
 		return credits
@@ -486,26 +510,28 @@ func years_left(case: Dictionary) -> float:
 ## sees a share of a life, not a lifespan. value < 0 = the file as dealt: before the number, the pips this
 ## approval would remove are hollow (PIP_STAKE). value >= 0 = that many years (the desk's countdown): kept
 ## pips and gone pips only.
-func years_line(case: Dictionary, value := -1.0) -> String:
+func years_line(case: Dictionary, value := -1.0, level := "") -> String:
 	var v := years_left(case) if value < 0.0 else value
-	if years_as_number():
-		return "%s %.1f" % [years_label(), v]
+	if years_as_number(level):
+		return "%s %.1f" % [years_label(level), v]
 	var kept := vitality_pips(case, v)
 	var stake := 0
 	if value < 0.0:
 		kept = vitality_pips(case, years_after(case, "approve"))
 		stake = vitality_pips(case, v) - kept
-	return "%s %s%s%s" % [years_label(), PIP_KEPT.repeat(kept), PIP_STAKE.repeat(stake), PIP_GONE.repeat(PIPS - kept - stake)]
+	return "%s %s%s%s" % [years_label(level), PIP_KEPT.repeat(kept), PIP_STAKE.repeat(stake), PIP_GONE.repeat(PIPS - kept - stake)]
 
 
 ## True from calibration level NUMBER_FROM_LEVEL ("years") on: the file shows its years as a number.
-func years_as_number() -> bool:
+## level = "" means today's level (as in labels(), years_line(), years_label(), pips_red()).
+func years_as_number(level := "") -> bool:
+	var lvl_id := level if level != "" else calibration_id()
 	var levels: Array = content["calibration"]["levels"]
 	var from_i := levels.size()
 	for i in levels.size():
 		if String(levels[i]["id"]) == NUMBER_FROM_LEVEL:
 			from_i = i
-		if String(levels[i]["id"]) == calibration_id():
+		if String(levels[i]["id"]) == lvl_id:
 			return i >= from_i
 	return false
 
@@ -543,16 +569,17 @@ func _raw_pips(case: Dictionary, years: float) -> int:
 
 ## True when the pips show red: before the number comes back, exactly when approving this file would
 ## leave it under PROTECT_THRESHOLD_YEARS (the same test as decide()'s conscience check). Pure.
-func pips_red(case: Dictionary) -> bool:
-	if years_as_number():
+func pips_red(case: Dictionary, level := "") -> bool:
+	if years_as_number(level):
 		return false
 	return float(case.get("years_left", 0.0)) - float(case.get("request", {}).get("years_cost", 0.0)) < PROTECT_THRESHOLD_YEARS
 
 
 ## The word before a file's years (data/calibration.json levels[].years_label for today's level).
-func years_label() -> String:
+func years_label(level := "") -> String:
+	var lvl_id := level if level != "" else calibration_id()
 	for lvl: Dictionary in content["calibration"]["levels"]:
-		if String(lvl["id"]) == calibration_id():
+		if String(lvl["id"]) == lvl_id:
 			return String(lvl.get("years_label", ""))
 	return String(content["calibration"]["levels"][0].get("years_label", ""))
 
@@ -667,6 +694,18 @@ func citations_on_day(p_day: int) -> int:
 		if int(h["day"]) == p_day and bool(h.get("cited", false)):
 			n += 1
 	return n
+
+
+## Looks into the Glass left this shift: 1 until the one peek, then 0.
+func glass_peeks_left() -> int:
+	return 0 if peeked_this_shift else 1
+
+
+## The Glass button's count (data/glass.json peeks_left, {n} = glass_peeks_left()), e.g. "(1 left)";
+## "" when the key is missing or empty. Pure, no rng.
+func glass_peeks_left_label() -> String:
+	var tpl := String(content.get("glass", {}).get("peeks_left", ""))
+	return tpl.replace("{n}", str(glass_peeks_left())) if tpl != "" else ""
 
 
 func peek_glass() -> bool:

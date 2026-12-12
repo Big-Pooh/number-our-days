@@ -39,7 +39,7 @@
     "files": "Files approved: {approved}. Files denied: {denied}.",
     "directives": "Board directives defied: {refused} of {total}.",
     "ending_lines": {
-      "empty_tray": "The tray was empty. You had approved {approved} files."
+      "empty_tray": "Stamps on record: {approved}. Plus one."
     },
     "named_fate": {
       "by_wear": [
@@ -59,7 +59,7 @@
      "text": "Every screen in the dome shows what the Glass shows. The music stops. Somewhere, a citizen counts her years for the first time.",
      "conditions": [{"flag": "broadcast"}, {"score": "truth", "op": ">=", "value": 3}]},
     {"id": "dead_air", "title": "Dead Air", "in_slice": true,
-     "text": "Every screen shows what the Glass shows. Nobody can read it. Neither can you. The Board calls it a test.",
+     "text": "Every screen shows what the Glass shows. Nobody can read it. Neither can you. By lunch, the music is back.",
      "conditions": [{"flag": "broadcast"}, {"score": "truth", "op": "<", "value": 3}]},
     {"id": "empty_tray", "title": "Empty Tray", "in_slice": true,
      "text": "The vents open. The robot rolls in with an empty tray. Out of habit, you stamp it.",
