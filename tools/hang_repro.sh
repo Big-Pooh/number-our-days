@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Diagnostic only (backlog "Shutdown hang, part 3"; never called by tools/test.sh).
+# Diagnostic only (backlog "Shutdown hang", parts 3-4; never called by tools/test.sh).
 # Runs the headless suite ROUNDS x PAR times (PAR at once, to load the CPUs) and, when a run prints its
 # result line but is still alive GRACE_S seconds later, records it as a HANG with every thread's name,
 # state and CPU ticks (/proc), twice 2 s apart (the spinning thread is the one whose utime grows),
@@ -7,14 +7,18 @@
 # Usage: GODOT=/path/to/godot tools/hang_repro.sh [ROUNDS] [PAR] [OUT_DIR]   (Linux only)
 set -uo pipefail
 : "${GODOT:?set GODOT to the Godot 4.7 binary}"
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 rounds="${1:-4}"; par="${2:-3}"; out_dir="${3:-${TMPDIR:-/tmp}/ncd-hang}"
 grace="${GRACE_S:-30}"; cap="${CAP_S:-400}"
-mkdir -p "$out_dir"
+mkdir -p "$out_dir" || exit 1
+rm -f "$out_dir"/run*.txt "$out_dir"/gdb*.txt "$out_dir"/pids "$out_dir"/summary.txt  # no stale results
+# Background jobs of a script ignore SIGINT: kill every Godot this script started on any exit.
+trap 'kill -9 $(cat "$out_dir/pids" 2>/dev/null) 2>/dev/null; pkill -9 -P $$ 2>/dev/null; exit 130' INT TERM
 
 dump_threads() {  # $1 pid, $2 label
 	for t in /proc/"$1"/task/*; do
-		echo "  $2 tid $(basename "$t") comm=$(cat "$t/comm" 2>/dev/null) $(awk '{print "state="$3, "utime="$14}' "$t/stat" 2>/dev/null)"
+		# strip "pid (comm) " first: a thread name with a space would shift the awk fields
+		echo "  $2 tid $(basename "$t") comm=$(cat "$t/comm" 2>/dev/null) $(sed 's/^.*) //' "$t/stat" 2>/dev/null | awk '{print "state="$1, "utime="$12}')"
 	done
 }
 
@@ -22,6 +26,7 @@ one() {  # $1 run id
 	local out="$out_dir/run$1.txt" seen=0 i pid rc
 	"$GODOT" --headless --path . -s tests/run_tests.gd </dev/null >"$out" 2>&1 &
 	pid=$!
+	echo "$pid" >>"$out_dir/pids"
 	for i in $(seq 1 "$cap"); do
 		sleep 1
 		if ! kill -0 "$pid" 2>/dev/null; then wait "$pid"; rc=$?; echo "run$1 exit $rc after ${i}s"; return; fi
@@ -29,11 +34,14 @@ one() {  # $1 run id
 		if [ "$seen" -ge "$grace" ]; then
 			echo "run$1 HANG (alive ${grace}s after its result line) pid $pid"
 			dump_threads "$pid" "t0"; sleep 2; dump_threads "$pid" "t+2s"
-			command -v gdb >/dev/null && gdb -p "$pid" -batch -ex "thread apply all bt 12" >"$out_dir/gdb$1.txt" 2>&1
+			if command -v gdb >/dev/null; then
+				gdb -p "$pid" -batch -ex "thread apply all bt 12" >"$out_dir/gdb$1.txt" 2>&1 \
+					|| echo "  gdb failed (ptrace_scope?): see $out_dir/gdb$1.txt"
+			fi
 			kill -9 "$pid"; return
 		fi
 	done
-	kill -9 "$pid"; echo "run$1 CAP (${cap}s, no result line)"
+	kill -9 "$pid"; echo "run$1 CAP (${cap}s; result line seen for ${seen}s)"
 }
 
 for r in $(seq 1 "$rounds"); do
