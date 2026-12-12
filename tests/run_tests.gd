@@ -4913,7 +4913,8 @@ func _test_shutdown_settle() -> void:
 	var repro := FileAccess.get_file_as_string("res://tools/hang_repro.sh")
 	check(repro.contains("tests/run_tests.gd") and repro.contains(" HANG ") and repro.contains("/proc/"),
 		"shutdown: tools/hang_repro.sh runs the suite and records hangs with per-thread CPU")
-	check(repro.contains("SAMPLE_S") and repro.contains(".threads.txt"),
+	# Pin code, not comment words (QA 12-12): the sample append and the HANG count.
+	check(repro.contains(">>\"$out_dir/run$1.threads.txt\"") and repro.contains("grep -c ' HANG '"),
 		"shutdown: tools/hang_repro.sh samples per-thread CPU during the run (when a spinner starts)")
 	var gate := FileAccess.get_file_as_string("res://tools/test.sh")
 	check(gate.contains("tests/run_tests.gd") and not gate.contains("hang_repro"),
