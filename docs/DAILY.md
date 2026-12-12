@@ -2,6 +2,30 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-12 — merged dev → main (2056 tests passing; web: last smoke OK on 12-11 00:16Z (copy run); not re-run since: later changes are tests, audio shutdown and a display-only sim helper; no 12-11 daily merge: that day's evening runs hit the shutdown hang, now fixed)
+
+### For the owner (playtest #2)
+- READY: the panel says hand it to you now. Everything the 12-10 panel asked for before playtest #2 is on `main`: from shift 4 one stranger per shift whose approval kills them (shifts 1-3 death-free), the copy fixes, and the end-of-shift card names your latest cited stranger. Build it as in docs/WEB_EXPORT.md.
+- What to watch: does a stranger's death on shifts 4-7 feel like your own cost (or does "CONCLUDED" read as paperwork); do you notice it at all if you skip the City View; is Mira's death felt; do shifts 2-4 drag; please stopwatch one shift (target ~5 min, never timed by a human).
+- Known: two files in one shift can share a generated name, so "On your record: X." can be ambiguous (a fix is queued).
+- Your call, flagged: the panel wrote into the "Reveal swap in place" item an allowance to migrate 3 protected checks (intent change: file 1 on days 5/7 shows yesterday's words until first touched, never stamped under them), with the code reviewer's and QA's conditions. Runs will act on it from the next run; if you object, strike the allowance from docs/BACKLOG.md.
+- Still yours after playtest #2: clerk stake (docs/CLERK_STAKE.md), backlog reorganisation, Rubber Stamp "denied 0" rule.
+
+### Changelog (what a tester will notice, since the 12-10 merge)
+- From shift 4, one stranger per shift has exactly as many years as the request costs: approving them kills them; the desk and the City View show it.
+- Clearer words: price note "(ring) = Vitality this costs them"; Empty Tray "Stamps on record: N. Plus one."; Dead Air ends "By lunch, the music is back."; Mira's day-2 note "Same desk as last time. Good."
+- The end-of-shift card names your latest cited stranger; the City View button shows looks left ("(1 left)").
+- Quitting (button or window close) stops every sound and waits ~1 s; the game can no longer hang on exit.
+- Under the hood: the test suite's random exit hang is root-caused (a sound generator freed while the audio thread still mixed it) and fixed; the test contract is complete (more checks read what the desk shows); groundwork for the reveal swap.
+
+### Panel summary (2026-12-12; full notes docs/panel/2026-12-12.md)
+- Designer: ready for playtest #2; don't wait for the reveal swap; next: reveal swap desk half, then the dome jingle.
+- First-time player: hand it over; "CONCLUDED" reads as paperwork; "(1 left)" makes me hoard the look -> "1 look today".
+- Balance: no risk; ~2 deaths per rule-following run is enough; add none before the verdict.
+- Narrative: ship; "Cited: {name}, District {district}."; fix doubled brackets on the City View button.
+- GTM: ship; demo stays death-free; reveal swap is the most clippable missing moment (streamer-only).
+- Streamliner: P1 unblock the reveal swap (allowance + conditions in the item); P2 one data-only "Glass button and citation copy" item; P3 hide-window-on-quit to Later. ALL ACCEPTED by touched agents (code reviewer + QA with conditions, written into the item).
+
 ## 2026-12-10 — merged dev → main (1941 tests passing; web: OK at 15:3xZ on the CRT slice, not re-run since: this run changed tests/docs only)
 
 ### For the owner (playtest #2)
