@@ -13,6 +13,15 @@ const MAX_LAG := 1.0  ## seconds a lagging mixer may keep a finished sound feedi
 ## builds up while the game runs (measured 2026-12-05: 6 stops, quit at once -> 6 leaked; 50 ms -> 0).
 ## If the leak check ever flakes on a slow machine, raise this value; never remove the check.
 const EXIT_SETTLE_S := 0.25
+## Shutdown hang root cause (2026-12-12, part 6): a stopped generator playback stays in the audio
+## server's list and is mixed once more (fade-out) on the mix thread, and it reads its generator through
+## a RAW pointer. Freeing the generator in that window is a use-after-free: a garbage mix_rate made the
+## resampler's step 2^63 and the mix thread looped for hours (gdb: mix_offset 0x7f7b34bee3000000), so
+## quit() hung joining it. So a voice leaving the tree hands its generator to a static holding list
+## that keeps it for RETIRE_MS (dozens of mix periods) before letting go. Never free a generator sooner.
+const RETIRE_MS := 1000
+static var _retired: Array[AudioStreamGenerator] = []
+static var _retired_at := PackedInt64Array()  ## Time.get_ticks_msec() when each was retired
 
 var _player: AudioStreamPlayer
 var _gen: AudioStreamGenerator
@@ -73,6 +82,34 @@ func _exit_tree() -> void:
 	stop()
 	_player.stop()
 	_player.stream = null
+	retire(_gen)
+
+
+## Keeps `gen` alive for RETIRE_MS after its player stopped (see RETIRE_MS), then lets it go. Anyone who
+## frees an AudioStreamGenerator that has played goes through here. Older entries drop on each call.
+static func retire(gen: AudioStreamGenerator) -> void:
+	var now := Time.get_ticks_msec()
+	while not _retired.is_empty() and now - _retired_at[0] >= RETIRE_MS:  # oldest first
+		_retired.pop_front()
+		_retired_at.remove_at(0)
+	if gen != null:
+		_retired.append(gen)
+		_retired_at.append(now)
+
+
+## Generators still held (tests).
+static func retired_count() -> int:
+	return _retired.size()
+
+
+## Headless processes call this before quit(): waits (cap `max_s`) until every retired generator is
+## released, so none is freed by the engine's own teardown while its playback may still be mixed.
+static func drain(tree: SceneTree, max_s := 3.0) -> void:
+	var start := Time.get_ticks_msec()
+	retire(null)
+	while not _retired.is_empty() and Time.get_ticks_msec() - start < int(max_s * 1000.0):
+		await tree.process_frame
+		retire(null)
 
 
 func _process(delta: float) -> void:
