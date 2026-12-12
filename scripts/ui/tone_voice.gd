@@ -19,14 +19,25 @@ const EXIT_SETTLE_S := 0.25
 ## resampler's step 2^63 and the mix thread looped for hours (gdb: mix_offset 0x7f7b34bee3000000), so
 ## quit() hung joining it. So a voice leaving the tree hands its generator to a static holding list
 ## that keeps it for RETIRE_MS (dozens of mix periods) before letting go. Never free a generator sooner.
+## Leftovers (a), 2026-12-12: RETIRE_MS is now the MINIMUM. A generator is let go only once RETIRE_MS has
+## passed AND every playback it fed is gone (its weakref is null: the audio server dropped it after the last
+## mix, measured ~35 ms headless). A playback that never goes keeps its generator held (drain()'s cap still
+## bounds a quit): a held generator costs a few KB, a freed one too early crashes the mix thread. A playback
+## that was never tracked (track_playback found none) leaves the old timer-only rule: RETIRE_MS alone.
 const RETIRE_MS := 1000
 static var _retired: Array[AudioStreamGenerator] = []
 static var _retired_at := PackedInt64Array()  ## Time.get_ticks_msec() when each was retired
+static var _retired_playbacks: Array[Array] = []  ## per entry: WeakRefs to the playbacks that read it
+## Each generator carries the WeakRefs of the playbacks it fed as this meta (track_playback), so retire(gen)
+## needs no second argument and every caller (voices, the suite's mixer probe) gets the same rule.
+const PLAYBACKS_META := &"tone_voice_playbacks"
 ## Every live voice is in this group, so the game's quit path can silence them all (quit_safely).
 ## prepare_quit only finds voices IN the tree: add a voice to the tree before it plays.
 const GROUP := &"tone_voices"
 ## Set by prepare_quit(): no new sound may start while the game waits out the mix window before quit.
 static var quitting := false
+## Tests only: when set, quit_safely calls this instead of tree.quit() (behaviour test of the desk's quit path).
+static var quit_stub := Callable()
 
 var _player: AudioStreamPlayer
 var _gen: AudioStreamGenerator
@@ -68,6 +79,7 @@ func play_mono(mono: PackedFloat32Array) -> bool:
 	if not _player.playing:
 		_player.play()
 		_played = true
+		track_playback(_gen, _player)
 	set_process(true)
 	_feed()
 	return true
@@ -93,16 +105,42 @@ func _exit_tree() -> void:
 	retire(_gen)
 
 
-## Keeps `gen` alive for RETIRE_MS after its player stopped (see RETIRE_MS), then lets it go. Anyone who
-## frees an AudioStreamGenerator that has played goes through here. Older entries drop on each call.
+## Call right after `player.play()` on a player whose stream is `gen`: remembers that playback (weakly) on
+## the generator, dropping the ones the audio server has already freed, so retire(gen) can wait for them.
+static func track_playback(gen: AudioStreamGenerator, player: AudioStreamPlayer) -> void:
+	var live: Array = []
+	for ref: WeakRef in gen.get_meta(PLAYBACKS_META, []):
+		if ref.get_ref() != null:
+			live.append(ref)
+	if player.has_stream_playback():
+		live.append(weakref(player.get_stream_playback()))
+	gen.set_meta(PLAYBACKS_META, live)
+
+
+## Keeps `gen` alive for at least RETIRE_MS after its player stopped and until every playback it fed
+## (track_playback) is freed (see RETIRE_MS), then lets it go. Anyone who frees an AudioStreamGenerator
+## that has played goes through here. Entries that qualify drop on each call.
 static func retire(gen: AudioStreamGenerator) -> void:
 	var now := Time.get_ticks_msec()
-	while not _retired.is_empty() and now - _retired_at[0] >= RETIRE_MS:  # oldest first
-		_retired.pop_front()
-		_retired_at.remove_at(0)
+	var i := 0
+	while i < _retired.size():
+		if now - _retired_at[i] >= RETIRE_MS and _all_freed(_retired_playbacks[i]):
+			_retired.remove_at(i)
+			_retired_at.remove_at(i)
+			_retired_playbacks.remove_at(i)
+		else:
+			i += 1
 	if gen != null:
 		_retired.append(gen)
 		_retired_at.append(now)
+		_retired_playbacks.append((gen.get_meta(PLAYBACKS_META, []) as Array).duplicate())
+
+
+static func _all_freed(playbacks: Array) -> bool:
+	for ref: WeakRef in playbacks:
+		if ref.get_ref() != null:
+			return false
+	return true
 
 
 ## Generators still held (tests).
@@ -147,7 +185,10 @@ static func quit_safely(tree: SceneTree) -> void:
 	if quitting:
 		return
 	await prepare_quit(tree)
-	tree.quit()
+	if quit_stub.is_valid():
+		quit_stub.call()
+	else:
+		tree.quit()
 
 
 func _process(delta: float) -> void:

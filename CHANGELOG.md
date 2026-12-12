@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Safer sound shutdown: a sound generator is now released only once the audio server has really let go of its playback (and never sooner than 1 s), and the game's quit path is tested by actually closing the window and pressing Quit.
 - Safe quit: the Quit button and the window close now stop every sound and wait out the audio mix window (~1 s, instant if nothing played) before quitting, so the game itself can no longer hang on exit the way the test suite did.
 - Shutdown hang, part 6 (FIX): root cause found with gdb: a played sound generator was freed while the audio thread still mixed its stopped playback, sending the mixer into an endless loop; sound voices now hold their generator for 1 s after stopping and the suite drains them before quitting (0 hangs in 9 repro runs).
 - Shutdown hang, part 5 (diagnosis): the thread that hangs the suite's exit is the headless audio mix thread; tools/hang_repro.sh now samples per-thread CPU every 5 s to catch when it starts spinning.
