@@ -203,6 +203,13 @@ func _test_generator_retire() -> void:
 	check(leaver_played and not leaver.is_sounding() and not leaver._player.playing and leaver._player.stream == null
 			and not held_before and ToneVoice._retired.has(leaver_gen),
 		"generator retire: a voice leaving the tree hands its generator to retire()")
+	# Order (stream = null before retire) is no longer pinned: not a safety property, the list holds a strong
+	# ref either way (reviewers 2026-12-12). `not playing` alone is weak (the player stops itself on exit), so
+	# `not is_sounding()` is what fails when stop() is dropped. The entry must carry the tracked playback, so a
+	# broken track_playback cannot quietly fall back to the timer-only rule (QA 2026-12-12).
+	var leaver_at := ToneVoice._retired.find(leaver_gen)
+	check(leaver_at != -1 and ToneVoice._retired_playbacks[leaver_at].size() >= 1,
+		"generator retire: the retired entry waits for the voice's tracked playback")
 	leaver_gen = null
 	leaver.free()
 	check(ToneVoice.RETIRE_MS >= 500 and ToneVoice.RETIRE_MS < int(SUITE_WATCHDOG_S * 1000.0),
