@@ -59,6 +59,7 @@ const YEARS_SEP := "   -   "  ## between Wellness and the years line on a file
 const RECAL_START := GameSkin.RECAL_START
 const RECAL_STRIKE := GameSkin.RECAL_STRIKE
 const RECAL_TYPE_PER_CHAR := GameSkin.RECAL_TYPE_PER_CHAR
+const SWAP_TYPE_MAX := 1.5  ## the reveal swap's type-in never takes longer (first-time player: Enter in ~2 s)
 const RECAL_ROW_GAP := GameSkin.RECAL_ROW_GAP
 ## The intro/directive/summary card. Tall enough for the intro plus three recalibrated labels.
 const OVERLAY_SIZE := Vector2(760, 440)
@@ -165,6 +166,8 @@ var _ending_button: Button  ## the ending card's only button: "Skip" during the 
 var _overlay_buttons: BoxContainer
 var _recal_box: VBoxContainer
 var _recal_tween: Tween
+var _swap_tween: Tween  ## the reveal swap's new words typing in on file 1
+var _swap_from := -1  ## where the swapped words start (visible_characters) in the last swap; -1 = none (test hook)
 var _title_screen: TitleScreen
 var crt: CrtOverlay  ## the full-screen CRT/dither pass (null when GameSkin.CRT_ON is false)
 var _heartbeat: Heartbeat
@@ -455,6 +458,7 @@ func _build_file_slot() -> void:
 	_shake.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_file_slot.add_child(_shake)
 	_file_text = _rich(20)
+	_file_text.visible_characters_behavior = TextServer.VC_CHARS_AFTER_SHAPING  # the swap types in without re-wrapping lines
 	_file_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# From calibration "years" the price is a link: hovering or clicking it plays a heartbeat.
 	_file_text.meta_hover_started.connect(_inspect_price)
@@ -534,6 +538,7 @@ func _portrait(sz: Vector2) -> CitizenPortrait:
 ## Instant in the sim. old_wear < 0 means the file had no portrait. dead: the approval spent the last of
 ## the citizen's years, so the file is inked with stamp_mark("dead") in grey and the face greys out.
 func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := false) -> void:
+	_stop_swap_type()  # the stamp never lands on half-typed words
 	_stop_tilt()  # the ghost is drawn upright, so the card under it stands up too (also for "concluded")
 	if _ghost_tween:
 		_ghost_tween.kill()
@@ -849,7 +854,6 @@ func _show_recalibration(changes: Array[Dictionary]) -> void:
 		arrow.add_theme_color_override("font_color", C_SMOG)
 		arrow.modulate.a = 0.0
 		var neu := _label(String(ch["new"]), 20)
-		neu.visible_ratio = 0.0
 		row.add_child(old)
 		row.add_child(arrow)
 		row.add_child(neu)
@@ -859,9 +863,42 @@ func _show_recalibration(changes: Array[Dictionary]) -> void:
 			strike.position = Vector2(-2.0, old.size.y * 0.5 - 1.5)
 			strike.size = Vector2((old.size.x + 4.0) * t, 3.0), 0.0, 1.0, RECAL_STRIKE)
 		_recal_tween.tween_property(arrow, "modulate:a", 1.0, 0.15)
-		_recal_tween.tween_property(neu, "visible_ratio", 1.0, RECAL_TYPE_PER_CHAR * neu.text.length())
+		_type_in(neu, 0, _recal_tween)
 		_recal_tween.tween_interval(RECAL_ROW_GAP)
 	_recal_box.visible = true
+
+
+## Types a label's text in from character `from_char` (the ones before it stay shown) at RECAL_TYPE_PER_CHAR
+## each, ending fully shown (visible_characters -1). Hides the rest at once; appends to `tw` when given (the
+## recalibration rows' sequence), else makes its own tween. Shared by the recalibration rows and the reveal swap.
+## `label` is a Label or a RichTextLabel (both have visible_characters and get_total_character_count).
+## `max_time` > 0 caps the whole typing (the reveal swap: the words after the change type in too).
+func _type_in(label: Control, from_char: int, tw: Tween = null, max_time := 0.0) -> Tween:
+	assert(label is Label or label is RichTextLabel, "_type_in: a Label or RichTextLabel")
+	var n := int(label.call("get_total_character_count"))
+	if tw == null:
+		tw = create_tween()
+	from_char = clampi(from_char, 0, n)
+	label.set("visible_characters", from_char)
+	var secs := RECAL_TYPE_PER_CHAR * (n - from_char)
+	if max_time > 0.0:
+		secs = minf(secs, max_time)
+	tw.tween_property(label, "visible_characters", n, secs).from(from_char)
+	tw.tween_callback(func() -> void: label.set("visible_characters", -1))
+	return tw
+
+
+## Stops the reveal swap's typing and shows the whole file at once (a stamp, a move-on, a new file, Start over).
+func _stop_swap_type() -> void:
+	if _swap_tween:
+		_swap_tween.kill()
+		_swap_tween = null
+	_file_text.visible_characters = -1
+
+
+## True while the reveal swap's new words are still typing in.
+func is_swap_typing() -> bool:
+	return _swap_tween != null and _swap_tween.is_valid() and _swap_tween.is_running()
 
 
 func _hide_recalibration() -> void:
@@ -977,9 +1014,11 @@ func _show_intro() -> void:
 	_stop_conclude()
 	_stop_shake()
 	_stop_tilt()
+	_stop_swap_type()
 	var shift := sim.start_shift()
 	case_index = 0
 	_file_touched = false
+	_swap_from = -1
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
 	_update_glass_button()
 	_refresh_glass("")
@@ -1026,6 +1065,7 @@ func _show_case() -> void:
 		return
 	var c: Dictionary = sim.cases[case_index]
 	var concluded := sim.is_concluded(c)
+	_stop_swap_type()
 	_file_text.text = _file_bb(c, _file_level())
 	_file_portrait.visible = bool(c["named"])
 	_file_portrait.dead = concluded
@@ -1093,7 +1133,17 @@ func _touch_file() -> void:
 	var was := _file_level()
 	_file_touched = true
 	if was != "" and case_index < sim.cases.size():
+		var before := _file_text.get_parsed_text()
 		_file_text.text = _file_bb(sim.cases[case_index])
+		# Only the swapped words type in: everything before the first changed character stays on the page.
+		var after := _file_text.get_parsed_text()
+		var at := 0
+		while at < before.length() and at < after.length() and before[at] == after[at]:
+			at += 1
+		_stop_swap_type()
+		_swap_from = at
+		if at < _file_text.get_total_character_count():
+			_swap_tween = _type_in(_file_text, at, null, SWAP_TYPE_MAX)
 
 
 ## Hover or click on the file's price (a [url=price] link from calibration "years" on).
@@ -1120,6 +1170,7 @@ func _conclude_current() -> void:
 		return
 	var c: Dictionary = sim.cases[case_index]
 	_touch_file()  # belt: the departing file always reads today's words
+	_stop_swap_type()
 	var old_text := String(_file_text.text)
 	_show_consequence(sim.consequence_line(sim.conclude(c)))  # nobody stamped it: clears the line
 	_play_stamp("concluded", old_text, 1.0, true)
@@ -1143,6 +1194,7 @@ func _stamp(verdict: String) -> void:
 	if sim.is_concluded(c):
 		return
 	_touch_file()  # a stamp hotkey with no hover/focus still lands under today's words
+	_stop_swap_type()  # ...all of them, at once
 	var old_text := String(_file_text.text)
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
 	var entry := sim.decide(c, verdict)

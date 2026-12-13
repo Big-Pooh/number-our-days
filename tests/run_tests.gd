@@ -1767,12 +1767,28 @@ func _test_desk_reveal_swap() -> void:
 		check(old_line != new_line, "reveal desk: day %d yesterday's and today's years lines differ" % target)
 		check(desk.shown_years()["line"] == old_line and not desk.shown_file().contains(desk.sim.price_text(c["request"])) and desk.shown_file().contains("Price: " + desk.sim.price_text(c["request"], lvl)), "reveal desk: day %d untouched file 1 shows yesterday's years and price" % target)
 		var portrait_before: bool = desk._file_portrait.visible
+		var before_txt: String = desk.shown_file()
+		check(not desk.is_swap_typing() and desk._file_text.visible_characters == -1, "reveal type-in: day %d the untouched file is fully shown, nothing typing" % target)
 		desk._file_card.mouse_entered.emit()
+		# Panel polish 12-13 run 1: only the swapped words type in; the file's head stays on the page.
+		var after_txt: String = desk.shown_file()
+		var sf: int = desk._swap_from
+		check(desk.is_swap_typing(), "reveal type-in: day %d the swap types in" % target)
+		check(sf > after_txt.find("Wellness") and sf < desk._file_text.get_total_character_count() and before_txt.substr(0, sf) == after_txt.substr(0, sf) and before_txt.substr(sf, 1) != after_txt.substr(sf, 1), "reveal type-in: day %d typing starts at the first swapped character (%d), name/age/wellness stay shown" % [target, sf])
+		check(desk._file_text.visible_characters == sf and desk._file_text.get_total_character_count() == after_txt.length(), "reveal type-in: day %d the swapped words start hidden (%d shown); parsed text and visible characters count alike" % [target, desk._file_text.visible_characters])
+		check(desk._file_text.visible_characters_behavior == TextServer.VC_CHARS_AFTER_SHAPING, "reveal type-in: the file text types in without re-wrapping lines")
+		desk._file_text.meta_hover_started.emit("price")
+		check(desk.is_swap_typing() and desk._swap_from == sf, "reveal type-in: day %d a price hover mid-type does not restart it" % target)
+		desk._heartbeat.stop()
 		check(desk.shown_years()["line"] == new_line and desk.shown_file().contains("Price: " + desk.sim.price_text(c["request"])), "reveal desk: day %d a card hover swaps file 1 to today's years and price in place" % target)
 		check(desk.case_index == 0 and desk._file_portrait.visible == portrait_before, "reveal desk: the swap keeps the same file (no new card)")
 		desk._file_card.mouse_entered.emit()
 		check(desk.shown_years()["line"] == new_line, "reveal desk: a second hover keeps today's words")
+		check(desk.is_swap_typing() and desk._swap_from == sf, "reveal type-in: day %d a second hover does not restart the typing" % target)
+		desk._swap_tween.custom_step(GameSkin.RECAL_TYPE_PER_CHAR * 3.5)
+		check(desk.is_swap_typing() and desk._file_text.visible_characters > sf, "reveal type-in: day %d mid-type when stamped (%d shown)" % [target, desk._file_text.visible_characters])
 		desk._stamp("deny")
+		check(not desk.is_swap_typing() and desk._file_text.visible_characters == -1 and desk.ghost_years()["line"] == new_line and desk._ghost_text.visible_characters == -1, "reveal type-in: day %d a stamp mid-type stops it; the departing file shows all today's words" % target)
 		var c2: Dictionary = desk.sim.cases[1]
 		check(desk.shown_years()["line"] == desk.sim.years_line(c2), "reveal desk: day %d file 2 shows today's words untouched" % target)
 		# 2) Stamp hotkey with no hover: the stamp lands under today's words (the departing file reads today's).
@@ -1791,6 +1807,21 @@ func _test_desk_reveal_swap() -> void:
 		check(desk.shown_years()["line"] == old_line, "reveal desk: day %d untouched again before the price hover" % target)
 		desk._file_text.meta_hover_started.emit("price")
 		check(desk.shown_years()["line"] == new_line, "reveal desk: day %d hovering the price swaps the words" % target)
+		check(desk.is_swap_typing(), "reveal type-in: day %d a price hover types the swap in too" % target)
+		var swap_secs := minf(GameSkin.RECAL_TYPE_PER_CHAR * (desk._file_text.get_total_character_count() - desk._swap_from), desk.SWAP_TYPE_MAX)
+		check(swap_secs > 0.0 and swap_secs <= desk.SWAP_TYPE_MAX and desk.SWAP_TYPE_MAX <= GameSkin.SEALED_TYPE_MAX, "reveal type-in: day %d the swap takes at most %.1f s" % [target, desk.SWAP_TYPE_MAX])
+		desk._swap_tween.custom_step(swap_secs - 0.03)
+		check(desk.is_swap_typing(), "reveal type-in: day %d still typing just before %.2f s" % [target, swap_secs])
+		desk._swap_tween.custom_step(0.06)
+		check(not desk.is_swap_typing() and desk._file_text.visible_characters == -1, "reveal type-in: day %d the swap ends fully shown by %.2f s" % [target, swap_secs])
+		desk._heartbeat.stop()
+		desk._file_touched = false  # re-arm (file 1 back at yesterday's words) for a Start over mid-type
+		desk._show_case()
+		desk._file_card.mouse_entered.emit()
+		check(desk.is_swap_typing(), "reveal type-in: day %d typing again before Start over" % target)
+		_desk_to_day(desk, 7, target)
+		check(not desk.is_swap_typing() and desk._file_text.visible_characters == -1 and desk._swap_from == -1, "reveal type-in: day %d Start over stops the typing" % target)
+		desk._begin_cases()
 		desk._heartbeat.stop()
 		# 4) The next shift starts untouched (flag reset at every shift start); no hover under the intro card.
 		desk._file_touched = true
