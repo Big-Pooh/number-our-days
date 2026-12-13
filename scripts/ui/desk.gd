@@ -1144,11 +1144,10 @@ func _peek() -> void:
 		_update_status()
 
 
-## The Glass button's words: "Look into the Glass (1 left)  (G)", the count from ShiftSim.glass_peeks_left_label
-## (data/glass.json peeks_left), "(0 left)" once the shift's one peek is spent.
+## The Glass button's words from data/glass.json via ShiftSim.glass_button_label:
+## "Look into the Glass: 1 look today  (G)", then "...: looked today  (G)" once the shift's one peek is spent.
 func _update_glass_button() -> void:
-	var left := sim.glass_peeks_left_label()
-	_glass_btn.text = "Look into the %s%s  (G)" % [sim.glass_noun(), " " + left if left != "" else ""]
+	_glass_btn.text = sim.glass_button_label()
 
 
 ## A Glass line with its "Yesterday: " cue when it is about last shift's stamp (ShiftSim.glass_yesterday_cue).

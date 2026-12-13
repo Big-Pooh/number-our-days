@@ -3493,8 +3493,12 @@ func _test_desk_shift_summary() -> void:
 ## (summary.cited_file), and the Glass button says how many looks are left (glass.json peeks_left).
 func _test_cited_summary_line() -> void:
 	var tpl := String(content["shifts"].get("summary", {}).get("cited_file", ""))
-	check(tpl == "On your record: {name}.", "summary.cited_file is the exact line with {name} (%s)" % tpl)
-	check(String(content["glass"].get("peeks_left", "")) == "({n} left)", "glass.json peeks_left is the exact '({n} left)'")
+	# INTENT CHANGE 2026-12-13 (Glass button and citation copy, daily panel 12-12): was "On your record: {name}." and
+	# "({n} left)"; still exact pins, now with the district (duplicate names) and the invitation wording.
+	check(tpl == "Cited: {name}, District {district}.", "summary.cited_file is the exact line with {name} and {district} (%s)" % tpl)
+	check(String(content["glass"].get("peeks_left", "")) == "{n} look today", "glass.json peeks_left is the exact '{n} look today'")
+	check(String(content["glass"].get("peeks_spent", "")) == "looked today", "glass.json peeks_spent is the exact 'looked today'")
+	check(String(content["glass"].get("button", "")) == "Look into the {glass}: {left}  (G)", "glass.json button is the exact 'Look into the {glass}: {left}  (G)'")
 	# A clean shift names nobody; before any decision too.
 	var clean := ShiftSim.new(Content.load_all(), 77)
 	clean.start_shift()
@@ -3512,6 +3516,7 @@ func _test_cited_summary_line() -> void:
 		sim.start_shift()
 		fresh_ok = fresh_ok and _check_soft(sim.cited_summary_line() == "", "day %d: a new shift starts with no cited line" % sim.day)
 		var last_wrong := ""
+		var last_district := 0
 		var mira_wrong := false
 		for c: Dictionary in sim.cases:
 			var correct := Rules.correct_verdict(c, sim.shift["rules"])
@@ -3522,11 +3527,12 @@ func _test_cited_summary_line() -> void:
 			elif d % 2 == 0:
 				sim.decide(c, wrong)
 				last_wrong = String(c["name"])
+				last_district = int(c["district"])
 			else:
 				sim.decide(c, correct)
 		if last_wrong != "":
 			seen += 1
-			latest_ok = latest_ok and _check_soft(sim.cited_summary_line() == tpl.replace("{name}", last_wrong), "day %d: names the latest cited stranger (%s)" % [sim.day, sim.cited_summary_line()])
+			latest_ok = latest_ok and _check_soft(sim.cited_summary_line() == tpl.replace("{name}", last_wrong).replace("{district}", str(last_district)) and last_district >= 1 and not sim.cited_summary_line().contains("{"), "day %d: names the latest cited stranger (%s)" % [sim.day, sim.cited_summary_line()])
 		elif mira_wrong:
 			mira_ok = mira_ok and _check_soft(sim.cited_summary_line() == "", "day %d: only Mira cited -> no cited line" % sim.day)
 		sim.choose_directive("comply")
@@ -3551,6 +3557,15 @@ func _test_cited_summary_line() -> void:
 	for c: Dictionary in bare.cases:
 		bare.decide(c, "deny" if Rules.correct_verdict(c, bare.shift["rules"]) == "approve" else "approve")
 	check(bare.cited_summary_line() == "" and bare.glass_peeks_left_label() == "", "missing cited_file / peeks_left: no line, no count")
+	check(bare.glass_button_label() == "Look into the %s  (G)" % bare.glass_noun(), "missing peeks_left: the bare button words, no count (%s)" % bare.glass_button_label())
+	# Missing peeks_spent: the spent count falls back to peeks_left with {n} = 0; missing button: the bare words.
+	var nospent_content: Dictionary = Content.load_all().duplicate(true)
+	(nospent_content["glass"] as Dictionary).erase("peeks_spent")
+	(nospent_content["glass"] as Dictionary).erase("button")
+	var ns := ShiftSim.new(nospent_content, 77)
+	ns.start_shift()
+	ns.peek_glass()
+	check(ns.glass_peeks_left_label() == "0 look today" and ns.glass_button_label() == "Look into the %s  (G)" % ns.glass_noun(), "missing peeks_spent / button: '0 look today', bare button words")
 	# Peeks left: 1, then 0 after the one peek, back to 1 next shift.
 	var p := ShiftSim.new(Content.load_all(), 77)
 	p.start_shift()
@@ -3562,7 +3577,21 @@ func _test_cited_summary_line() -> void:
 	p.choose_directive("comply")
 	p.end_shift()
 	p.start_shift()
-	check(one == "(1 left)" and zero == "(0 left)" and p.glass_peeks_left_label() == "(1 left)", "peeks left: (1 left) -> (0 left) after the peek -> (1 left) next shift")
+	check(one == "1 look today" and zero == "looked today" and p.glass_peeks_left_label() == "1 look today", "peeks left: 1 look today -> looked today after the peek -> 1 look today next shift")
+	# Two generated citizens with the same name in one shift: the cited line tells them apart by district.
+	var dup := ShiftSim.new(Content.load_all(), 77)
+	dup.start_shift()
+	var strangers: Array = dup.cases.filter(func(k: Dictionary) -> bool: return not bool(k["named"]))
+	var twin_a: Dictionary = strangers[0]
+	var twin_b: Dictionary = strangers[1]
+	twin_b["name"] = String(twin_a["name"])
+	twin_a["district"] = 2
+	twin_b["district"] = 6
+	dup.decide(twin_a, "deny" if Rules.correct_verdict(twin_a, dup.shift["rules"]) == "approve" else "approve")
+	var line_a := dup.cited_summary_line()
+	dup.decide(twin_b, "deny" if Rules.correct_verdict(twin_b, dup.shift["rules"]) == "approve" else "approve")
+	var line_b := dup.cited_summary_line()
+	check(line_a == "Cited: %s, District 2." % twin_a["name"] and line_b == "Cited: %s, District 6." % twin_a["name"] and line_a != line_b, "same-named strangers: the cited line tells them apart by district (%s / %s)" % [line_a, line_b])
 
 
 func _test_desk_cited_and_peeks_left() -> void:
@@ -3573,7 +3602,7 @@ func _test_desk_cited_and_peeks_left() -> void:
 	desk._title_screen.begin_button.pressed.emit()
 	await process_frame
 	# QA: the placeholder label set at build time is replaced before the desk shows.
-	check(String(desk._glass_btn.text).ends_with("(1 left)  (G)"), "after Begin the Glass button already shows the count (%s)" % desk._glass_btn.text)
+	check(String(desk._glass_btn.text).ends_with(": 1 look today  (G)"), "after Begin the Glass button already shows the count (%s)" % desk._glass_btn.text)
 	var btn_ok := true
 	var fits := true
 	var card_ok := true
@@ -3583,10 +3612,10 @@ func _test_desk_cited_and_peeks_left() -> void:
 		desk._show_intro()
 		await process_frame
 		var col: Control = desk._glass_btn.get_parent()
-		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s (1 left)  (G)" % sim.glass_noun(), "day %d: Glass button '%s'" % [sim.day, desk._glass_btn.text])
+		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s: 1 look today  (G)" % sim.glass_noun() and String(desk._glass_btn.text).count("(") == 1, "day %d: Glass button '%s'" % [sim.day, desk._glass_btn.text])
 		desk._peek()
 		await process_frame
-		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s (0 left)  (G)" % sim.glass_noun() and desk._glass_btn.disabled, "day %d: after the peek the button says (0 left) and is off" % sim.day)
+		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s: looked today  (G)" % sim.glass_noun() and desk._glass_btn.disabled, "day %d: after the peek the button says looked today and is off" % sim.day)
 		fits = fits and _check_soft(desk._glass_btn.get_combined_minimum_size().x <= col.size.x, "day %d: Glass button text fits its column" % sim.day)
 		# Wrong verdicts on every file: the summary names the latest cited stranger, before Mira's line.
 		for c: Dictionary in sim.cases:
@@ -3601,7 +3630,7 @@ func _test_desk_cited_and_peeks_left() -> void:
 		var named := sim.named_summary_lines()
 		card_ok = card_ok and _check_soft(cited != "" and txt.contains(cited) and (named.is_empty() or txt.find(cited) < txt.find(named[0])), "day %d: summary shows '%s' before Mira's line" % [sim.day, cited])
 		fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: summary with the cited line fits without scrolling" % sim.day)
-	check(btn_ok, "Glass button reads (1 left) at every shift start and (0 left) after the peek")
+	check(btn_ok, "Glass button reads '1 look today' (one bracket group) at every shift start and 'looked today' after the peek")
 	check(card_ok, "every shift summary names the latest cited stranger, before Mira's line")
 	check(fits, "Glass button and the summary with a cited line fit at every shift (1280x720)")
 	# Worst case: the longest generated-name length plus 3 letters as the cited name, with Mira's most worn line.
@@ -3628,7 +3657,7 @@ func _test_desk_cited_and_peeks_left() -> void:
 	_skip_reveal(desk)
 	desk.handle_key(KEY_ENTER)
 	await process_frame
-	check(String(desk._glass_btn.text).contains("(1 left)"), "Start over: the Glass button says (1 left) again")
+	check(String(desk._glass_btn.text).ends_with(": 1 look today  (G)"), "Start over: the Glass button says 1 look today again")
 	desk.queue_free()
 	await process_frame
 
