@@ -276,7 +276,7 @@ func _build_ui() -> void:
 	_glass_portrait.offset_top = -GLASS_PORTRAIT_SIZE.y / 2.0
 	_glass_portrait.offset_bottom = GLASS_PORTRAIT_SIZE.y / 2.0
 	_glass_view.add_child(_glass_portrait)
-	_glass_btn = _button("Look into the City View", _peek)
+	_glass_btn = _button("", _peek)  # words set at shift start (ShiftSim.glass_button_label)
 	right.add_child(_glass_btn)
 
 	# The bottom row: first, right under the file column, what the last stamp did (ShiftSim.consequence_line)
