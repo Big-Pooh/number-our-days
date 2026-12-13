@@ -54,6 +54,10 @@ const SKY_CLEAN := Color("#bfe3f0")
 const SUN_CLEAN := Color("#ffd98a")
 const SUN_SMOG := Color("#8a8070")
 
+## The ending's wordless image (ending_emblem.gd): shapes in INK plus these accents, each >= 3:1 on the card (tested).
+const EMBLEM_LEAF := Color("#3f7d5c")  ## the seedling (GOOD is too light on the card)
+const EMBLEM_SUN := Color("#a86a10")  ## the sun on the broadcast screen (SUN_CLEAN is too light on the card)
+
 ## Desk font sizes (desk.gd keeps these names as aliases; slice 2b).
 const RECAP_FONT := 16
 const STAMP_FONT := 26
