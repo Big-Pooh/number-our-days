@@ -16,7 +16,7 @@ extends Control
 ## robot_x(), shows_seedling(), scene_shapes().
 
 const GROUND_Y := 0.86  ## the horizon, as a fraction of the height: below the centred summary card
-const ROBOT_FROM := -0.1  ## the robot rolls in from off-screen left...
+const ROBOT_FROM := 0.04  ## the robot starts on screen at the left (a quick reader still sees it, code review 12-13)...
 const ROBOT_TO := 0.82  ## ...and stops here, right of the last heap (the seedling sits just beyond it)
 const SEEDLING_X := 0.9
 const SEEDLING_BELOW := 0.35  ## smog under this: a seedling stands on the ground

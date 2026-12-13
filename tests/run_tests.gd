@@ -7683,7 +7683,14 @@ func _test_interlude_scene() -> void:
 	var swept := true
 	for i in il.heap_count():
 		swept = swept and il.heap_left(i) == 0.0 and il.heap_x(i) < Interlude.ROBOT_TO and il.heap_x(i) > 0.0
-	check(whole and swept and il.robot_x() > x0 and x0 < 0.0, "interlude: the robot rolls in and sweeps every heap away")
+	check(whole and swept and il.robot_x() > x0, "interlude: the robot sweeps every heap away, left to right")
+	il.progress = 0.0
+	var tray_on := true
+	for sh: Dictionary in il.scene_shapes():
+		if String(sh["name"]) in ["tray", "wheel_l", "wheel_r"]:
+			for v: Vector2 in sh["points"]:
+				tray_on = tray_on and v.x >= 0.0 and v.x <= 1280.0
+	check(tray_on, "interlude: the robot is whole on screen from the first frame (a quick reader sees it)")
 	il.progress = 0.5
 	var mid := 0
 	for i in il.heap_count():
@@ -7735,12 +7742,25 @@ func _test_desk_interlude() -> void:
 	check(line_y > card.end.y and il.size.y - line_y >= 80.0, "desk interlude: the ground strip shows below the summary card (%.0f px)" % (il.size.y - line_y))
 	var robot_below := true
 	for sh: Dictionary in il.scene_shapes():
-		if String(sh["name"]) in ["tray", "wheel_l", "wheel_r", "broom_head"] or String(sh["name"]).begins_with("heap_"):
+		if String(sh["name"]) in ["tray", "wheel_l", "wheel_r", "broom_head", "broom_handle", "seedling_stem", "seedling_leaf"] or String(sh["name"]).begins_with("heap_"):
 			for v: Vector2 in sh["points"]:
 				robot_below = robot_below and v.y > card.end.y
 	check(robot_below, "desk interlude: the robot and the heaps are never hidden by the card")
 	il._tween.custom_step(il.seconds + 0.1)
 	check(is_equal_approx(il.progress, 1.0) and il.visible, "desk interlude: after %.0f s the robot rests, still in view" % il.seconds)
 	check(desk.handle_key(KEY_ENTER) and desk.sim.day == day + 1 and not il.visible, "desk interlude: Enter on the summary still starts the next shift at once and ends it")
+	# The tallest summary (cited stranger + Mira's lines): the card keeps its fixed size, so the strip stays clear.
+	desk.sim = play(9, "approve_all", _all("comply"), true)
+	desk._show_summary()
+	await process_frame
+	var tall := Rect2(desk._overlay.global_position, desk._overlay.size)
+	check(il.visible and tall.end.y < il.size.y * Interlude.GROUND_Y, "desk interlude: the last-shift summary card (%.0f px tall) stays above the ground" % tall.size.y)
+	desk._show_ending()
+	check(not il.visible and not il.is_open, "desk interlude: Clock out hides it behind the ending")
+	desk._show_intro()
+	check(not il.visible, "desk interlude: Start over leaves it hidden")
+	il.setup({"seconds": 0})
+	desk._show_summary()
+	check(not il.visible and not il.is_open, "desk interlude: seconds 0 in data shows the plain dimmed desk")
 	desk.queue_free()
 	await process_frame
