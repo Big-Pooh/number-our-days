@@ -151,6 +151,8 @@ var _roll_payoff: RichTextLabel  ## ending card only: one line per answered dire
 var _roll_named: RichTextLabel  ## ending card only: the named citizen(s), last, never scrolled away (test hook)
 var _roll_tween: Tween  ## scrolls a long roll call up once (test hook)
 var _ending_sky: EndingSky  ## ending card only: the final sky behind the roll call, as the Planet score left it (test hook)
+var _sealed_room: SealedRoom  ## directive card only: the Board's dark sealed room with its blinking light (test hook)
+var _type_tween: Tween  ## the directive typing in over the sealed room (test hook)
 var _sky_tween: Tween  ## THE ending tween: the final sky, then the roll-call reveal (test hook)
 var _reveal_marks: Array[int] = []  ## _roll_text.visible_characters after each dead name (test hook)
 var _reveal_named_dead := false  ## Mira's line is a death: the reveal flatlines on it
@@ -321,6 +323,12 @@ func _build_ui() -> void:
 	_ending_sky.bleed = MARGIN - OVERLAY_BORDER
 	_ending_sky.visible = false
 	_overlay.add_child(_ending_sky)
+	# The Board's sealed room (directive card only), drawn over the card's whole box, border included.
+	_sealed_room = SealedRoom.new()
+	_sealed_room.bleed = MARGIN
+	_sealed_room.corner = OVERLAY_CORNER
+	_sealed_room.visible = false
+	_overlay.add_child(_sealed_room)
 	var ov := VBoxContainer.new()
 	ov.add_theme_constant_override("separation", GAP)
 	_overlay.add_child(ov)
@@ -352,6 +360,10 @@ func _build_ui() -> void:
 	ov.add_child(_roll_named)
 	_overlay_text = _rich(20)
 	_overlay_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# A click or tap on a directive still typing in shows it whole (it never chooses anything).
+	_overlay_text.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed and is_typing():
+			finish_typing())
 	ov.add_child(_overlay_text)
 	_recal_box = VBoxContainer.new()
 	_recal_box.add_theme_constant_override("separation", 4)
@@ -869,6 +881,9 @@ func handle_key(keycode: Key) -> bool:
 	if _overlay.visible:
 		var buttons := _overlay_buttons.get_children()
 		if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
+			if is_typing():  # Enter on a directive still typing in shows it whole; it presses nothing, so it returns false
+				finish_typing()
+				return false
 			return buttons.size() == 1 and _press(buttons[0])
 		var n := int(keycode) - int(KEY_1)
 		if keycode >= KEY_KP_1 and keycode <= KEY_KP_9:
@@ -912,6 +927,7 @@ func _set_overlay_full(on: bool) -> void:
 	# Full card: the ending text takes what it needs and the roll call the rest; else the text fills the card.
 	_overlay_text.fit_content = on
 	_overlay_text.size_flags_vertical = Control.SIZE_SHRINK_BEGIN if on else Control.SIZE_EXPAND_FILL
+	_set_sealed(false)  # every card opens pastel; only _show_directive seals it again
 	if not on:
 		if _roll_tween:
 			_roll_tween.kill()
@@ -1202,8 +1218,9 @@ func _show_directive() -> void:
 	if not last.is_empty():
 		var slip := sim.citation(last)
 		if not slip.is_empty():
-			txt = "[color=#%s]%s[/color]\n\n%s" % [C_CITATION.to_html(false), _citation_bbcode(slip, sim.cases.size()), txt]
+			txt = "[color=#%s]%s[/color]\n\n%s" % [GameSkin.SEALED_CITATION.to_html(false), _citation_bbcode(slip, sim.cases.size()), txt]
 	_overlay_text.text = txt
+	_set_sealed(true)
 	_clear_overlay_buttons()
 	var opts: Array = d.get("options", [])
 	# Directive labels are long: stack them so three options fit the card's width.
@@ -1214,6 +1231,45 @@ func _show_directive() -> void:
 		_overlay_buttons.add_child(_button(key_tag + sim.option_label(opts[i]), func(): _directive_chosen(oid)))
 	_overlay.visible = true
 	_dim.visible = true
+
+
+## The directive card's sealed room: dark panel, light ink, one blinking light, and the text typed in from the
+## first character (SEALED_TYPE_PER_CHAR each, capped at SEALED_TYPE_MAX). Off restores the pastel card at
+## once: ink back, every character shown, the typing stopped. The option buttons work throughout.
+func _set_sealed(on: bool) -> void:
+	_sealed_room.visible = on
+	GameSkin.set_rich_ink(_overlay_text, GameSkin.SEALED_INK if on else C_INK)
+	if _type_tween:
+		_type_tween.kill()
+		_type_tween = null
+	_overlay_text.visible_characters = -1
+	if not on:
+		return
+	var n := _overlay_text.get_total_character_count()
+	if n <= 0:
+		return
+	_overlay_text.visible_ratio = 0.0
+	_type_tween = create_tween()
+	_type_tween.tween_property(_overlay_text, "visible_ratio", 1.0, type_time(n))
+	_type_tween.tween_callback(func(): _overlay_text.visible_characters = -1)
+
+
+## How long a sealed-room text of n characters takes to type in.
+static func type_time(n: int) -> float:
+	return minf(maxf(n, 0) * GameSkin.SEALED_TYPE_PER_CHAR, GameSkin.SEALED_TYPE_MAX)
+
+
+## True while the directive is still typing in.
+func is_typing() -> bool:
+	return _type_tween != null and _type_tween.is_valid() and _type_tween.is_running()
+
+
+## Shows the whole directive at once (a click, a tap or Enter while it types).
+func finish_typing() -> void:
+	if _type_tween:
+		_type_tween.kill()
+		_type_tween = null
+	_overlay_text.visible_characters = -1
 
 
 func _directive_chosen(option_id: String) -> void:

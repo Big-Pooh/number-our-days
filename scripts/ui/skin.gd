@@ -94,6 +94,18 @@ const REVEAL_MAX := 30.0
 const REVEAL_BPM := 72.0  ## the soft beat under each dead name (one lub-dub, ~0.8 s)
 const SKIP_ARM := 0.4  ## a press this soon after the ending card opens is ignored (a double Enter/click on Clock out)
 
+## The Board's sealed room behind the directive card (scripts/ui/sealed_room.gd): a dark panel, one blinking
+## light, the directive typed out. Ink contrast on SEALED_BG is tested (>= 7:1, citation >= 4.5:1).
+const SEALED_BG := Color("#17161d")
+const SEALED_EDGE := Color("#3b3946")
+const SEALED_INK := Color("#dcd8e4")
+const SEALED_CITATION := Color("#f08a93")  ## the citation slip's red, lifted so it reads on the dark room
+const SEALED_LIGHT := Color("#e5484d")
+const SEALED_BLINK_PERIOD := 1.4
+const SEALED_BLINK_ON := 0.35
+const SEALED_TYPE_PER_CHAR := 0.012  ## the directive types in at this many seconds per character,
+const SEALED_TYPE_MAX := 2.0  ## never longer than this (a click, a tap or Enter finishes it at once)
+
 ## Full-screen CRT/dither pass (2D art pass slice 3, scripts/ui/crt_overlay.gd + crt.gdshader). Static: no
 ## motion, no noise. Kept faint so the 14 px roll call and the legend stay readable at 1280x720.
 const CRT_ON := true
@@ -202,6 +214,11 @@ static func style_rich(r: RichTextLabel, size: int) -> void:
 	r.add_theme_font_size_override("normal_font_size", size)
 	r.add_theme_font_size_override("bold_font_size", size)
 	r.add_theme_color_override("default_color", INK)
+
+
+## Re-inks a rich label that style_rich already styled (the directive card's sealed room swaps its ink).
+static func set_rich_ink(r: RichTextLabel, ink: Color) -> void:
+	r.add_theme_color_override("default_color", ink)
 
 
 ## A desk Button's default font size (desk._button calls this; a stamp button then sets STAMP_FONT).

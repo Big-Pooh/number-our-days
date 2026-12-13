@@ -91,6 +91,8 @@ func _run() -> void:
 	await _test_desk_stamp_sound()
 	_test_dome_jingle()
 	await _test_desk_dome_jingle()
+	_test_sealed_room_pure()
+	await _test_desk_sealed_room()
 	await _test_desk_shake()
 	await _test_desk_hover_tilt()
 	await _test_desk_pip_legend()
@@ -7282,5 +7284,77 @@ func _test_desk_crt() -> void:
 	# The title screen and the ending card sit under it too: the layer is a child of the desk root, not of a panel.
 	check(not (desk._overlay as Node).is_ancestor_of(crt) and not (desk._title_screen == null or (desk._title_screen as Node).is_ancestor_of(crt)),
 		"crt: not inside the overlay card or the title screen")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- Board directives: the sealed room (2026-12-13) ----------
+
+func _test_sealed_room_pure() -> void:
+	check(SealedRoom.lit_at(0.0) and SealedRoom.lit_at(GameSkin.SEALED_BLINK_ON * 0.5), "sealed room: the light is on at the start of its cycle")
+	check(not SealedRoom.lit_at(GameSkin.SEALED_BLINK_ON + 0.01) and not SealedRoom.lit_at(GameSkin.SEALED_BLINK_PERIOD - 0.01), "sealed room: the light is off for the rest of its cycle")
+	check(SealedRoom.lit_at(GameSkin.SEALED_BLINK_PERIOD) and SealedRoom.lit_at(GameSkin.SEALED_BLINK_PERIOD * 3.0 + 0.01), "sealed room: the light blinks again every period")
+	check(GameSkin.SEALED_BLINK_ON > 0.0 and GameSkin.SEALED_BLINK_ON < GameSkin.SEALED_BLINK_PERIOD, "sealed room: the light is both on and off in a cycle (it blinks)")
+	check(_contrast(GameSkin.SEALED_INK, GameSkin.SEALED_BG) >= 7.0, "sealed room: directive ink on the dark room >= 7:1 (%.1f)" % _contrast(GameSkin.SEALED_INK, GameSkin.SEALED_BG))
+	check(_contrast(GameSkin.SEALED_CITATION, GameSkin.SEALED_BG) >= 4.5, "sealed room: the citation red on the dark room >= 4.5:1 (%.1f)" % _contrast(GameSkin.SEALED_CITATION, GameSkin.SEALED_BG))
+	check(GameSkin.SEALED_BG.get_luminance() < 0.15, "sealed room: the room is dark")
+	var desk_script: GDScript = load("res://scripts/ui/desk.gd")
+	check(is_equal_approx(desk_script.type_time(10), 10 * GameSkin.SEALED_TYPE_PER_CHAR), "sealed room: a short directive types at SEALED_TYPE_PER_CHAR per character")
+	check(is_equal_approx(desk_script.type_time(100000), GameSkin.SEALED_TYPE_MAX) and desk_script.type_time(0) == 0.0, "sealed room: typing never takes longer than SEALED_TYPE_MAX")
+
+
+func _test_desk_sealed_room() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var pastel: StyleBoxFlat = desk._overlay.get_theme_stylebox("panel")
+	desk._show_intro()
+	check(not desk._sealed_room.visible and desk._overlay_text.get_theme_color("default_color") == desk.C_INK, "sealed room: the intro card is the pastel card")
+	desk._begin_cases()
+	while desk.case_index < desk.sim.cases.size() - 1:
+		desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+	var last: Dictionary = desk.sim.cases[desk.case_index]
+	desk._stamp("deny" if Rules.correct_verdict(last, desk.sim.shift["rules"]) == "approve" else "approve")  # a citation on the card too
+	check(desk._overlay.visible and desk._sealed_room.visible and desk._sealed_room.is_visible_in_tree(), "sealed room: the directive card is the sealed room")
+	check(desk._overlay_text.get_theme_color("default_color") == GameSkin.SEALED_INK, "sealed room: the directive is in light ink")
+	check(String(desk._overlay_text.text).contains("[color=#%s]" % GameSkin.SEALED_CITATION.to_html(false)) and not String(desk._overlay_text.text).contains("[color=#%s]" % desk.C_CITATION.to_html(false)), "sealed room: the repeated citation uses the lifted red")
+	check(desk._overlay.get_theme_stylebox("panel") == pastel, "sealed room: the card's own box is untouched (the room paints over it)")
+	check(desk._sealed_room.bleed == float(desk.MARGIN) and desk._sealed_room.corner == float(desk.OVERLAY_CORNER), "sealed room: the room covers the whole card, border included")
+	var lc: Vector2 = desk._sealed_room.light_centre()
+	check(lc.y - SealedRoom.LIGHT_R * 2.2 >= -desk._sealed_room.bleed and lc.y + SealedRoom.LIGHT_R * 2.2 <= 0.0 and is_equal_approx(lc.x, desk._sealed_room.size.x * 0.5), "sealed room: one light at the top centre, inside the card's top margin (never over the words)")
+	check(desk._sealed_room.is_processing(), "sealed room: the light blinks while the room is shown")
+	# Typed out: the text starts hidden and types in, but the card's words are all there (contract) and the options work.
+	var full: String = desk.shown_card()
+	check(desk.is_typing() and desk._overlay_text.visible_ratio < 0.5, "sealed room: the directive starts typing in (ratio %.2f)" % desk._overlay_text.visible_ratio)
+	check(full.contains("Directive from the Board") and full.contains(String(content["shifts"]["citation_slip"]["title"])), "sealed room: shown_card() reads the whole directive while it types")
+	var opts: Array = desk._overlay_buttons.get_children()
+	check(opts.size() > 1, "sealed room: the directive offers options (not vacuous)")
+	for b: Button in opts:
+		check(not b.disabled and b.is_visible_in_tree(), "sealed room: option '%s' can be pressed while the text types" % b.text)
+	var day: int = desk.sim.day
+	var chosen_before: int = desk.sim.directive_log.size()
+	check(not desk.handle_key(KEY_ENTER), "sealed room: Enter while typing presses no button (returns false)")
+	check(not desk.is_typing() and desk._overlay_text.visible_characters == -1, "sealed room: Enter shows the whole directive at once")
+	check(desk._sealed_room.visible and desk.sim.day == day and desk.sim.directive_log.size() == chosen_before and not desk.sim.directive_done and desk._overlay_buttons.get_child_count() == opts.size(), "sealed room: Enter picks no option")
+	check(not desk.handle_key(KEY_ENTER), "sealed room: a second Enter does nothing (several options)")
+	# Typing finishes by itself within SEALED_TYPE_MAX.
+	desk._show_directive()
+	check(desk.is_typing(), "sealed room: the card types again when shown again")
+	await create_timer(GameSkin.SEALED_TYPE_MAX + 0.3).timeout
+	check(not desk.is_typing() and desk._overlay_text.visible_characters == -1, "sealed room: typing ends by itself, every character shown")
+	# A click on the words finishes it too.
+	desk._show_directive()
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	desk._overlay_text.gui_input.emit(click)
+	check(not desk.is_typing() and desk._overlay_text.visible_characters == -1 and desk._sealed_room.visible, "sealed room: a click on the words shows them whole and chooses nothing")
+	# A key pick while typing chooses, and the summary is the pastel card again, fully shown.
+	desk._show_directive()
+	check(desk.handle_key(KEY_1), "sealed room: key 1 picks the first option while typing")
+	check(not desk._sealed_room.visible and not desk.is_typing() and desk._overlay_text.visible_characters == -1, "sealed room: the summary card is not sealed and shows all its words")
+	check(desk._overlay_text.get_theme_color("default_color") == desk.C_INK, "sealed room: the summary is back in desk ink")
+	check(not desk._sealed_room.is_processing(), "sealed room: the light stops when the room is hidden")
 	desk.queue_free()
 	await process_frame
