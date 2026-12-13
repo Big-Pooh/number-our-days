@@ -607,6 +607,30 @@ func heartbeat_bpm(years_cost: float) -> float:
 	return clampf(base + float(hb.get("bpm_per_year", 0)) * maxf(years_cost, 0.0), base, float(hb.get("bpm_max", base)))
 
 
+## The lounge music's tempo (data/calibration.json tempo): bpm_base on a fresh run, rising by bpm_per_clock_lost
+## for every point of the clerk's own clock already gone (START_CLOCK - clock) and by bpm_per_year_spent for
+## every year the clerk's approvals have taken from citizens (years_spent), capped at bpm_max. Never below
+## bpm_base, never falls during a run (neither input ever goes back). 0 when the data has no tempo. Pure, no rng.
+func tempo_bpm() -> float:
+	var t: Dictionary = content.get("calibration", {}).get("tempo", {})
+	if t.is_empty():
+		return 0.0
+	var base := float(t.get("bpm_base", 70))
+	var lost := maxf(float(START_CLOCK - int(scores["clock"])), 0.0)
+	var bpm := base + float(t.get("bpm_per_clock_lost", 0)) * lost + float(t.get("bpm_per_year_spent", 0)) * years_spent()
+	return clampf(bpm, base, maxf(float(t.get("bpm_max", base)), base))
+
+
+## Years the clerk's approvals have taken from citizens this run (sum of years_before - years_after over
+## approved history entries; concluded files and denials take none). Pure.
+func years_spent() -> float:
+	var total := 0.0
+	for e: Dictionary in history:
+		if String(e.get("verdict", "")) == "approve":
+			total += maxf(float(e.get("years_before", 0.0)) - float(e.get("years_after", 0.0)), 0.0)
+	return total
+
+
 func _named_start_years(citizen_id: String) -> float:
 	for n: Dictionary in content["citizens"]["named"]:
 		if n["id"] == citizen_id:

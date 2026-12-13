@@ -18,5 +18,13 @@
     "flatline_hz": 440.0,
     "flatline_s": 1.6,
     "flatline_gain": 0.35
+  },
+  "tempo": {
+    "_doc": "The lounge music under every shift (scripts/ui/lounge_music.gd, synthesised, no audio files). BPM = bpm_base + bpm_per_clock_lost * (START_CLOCK - the clerk's clock) + bpm_per_year_spent * the years the clerk's approvals have taken, capped at bpm_max (ShiftSim.tempo_bpm). The loop changes tempo at its next phrase. volume_db: kept low, under the heartbeat and the stamp.",
+    "bpm_base": 70,
+    "bpm_per_clock_lost": 2,
+    "bpm_per_year_spent": 0.15,
+    "bpm_max": 110,
+    "volume_db": -16.0
   }
 }

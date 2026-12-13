@@ -91,6 +91,9 @@ func _run() -> void:
 	await _test_desk_stamp_sound()
 	_test_dome_jingle()
 	await _test_desk_dome_jingle()
+	_test_tempo_bpm()
+	_test_lounge_music()
+	await _test_desk_tempo_music()
 	_test_sealed_room_pure()
 	await _test_desk_sealed_room()
 	await _test_desk_shake()
@@ -7469,4 +7472,180 @@ func _test_desk_ending_emblem() -> void:
 	desk._show_summary()
 	check(not em.visible, "ending image: none on a summary card after an ending card")
 	frame.queue_free()
+	await process_frame
+
+
+# ---------- Tempo music (2026-12-13): the lounge loop and its BPM mapping ----------
+
+## A full run with one verdict policy ("approve", "deny" or "rules"), directive option 0 every shift;
+## returns ShiftSim.tempo_bpm() after every shift (index 0 = after shift 1).
+func _tempo_run(seed: int, policy: String) -> Array[float]:
+	var sim := ShiftSim.new(content, seed)
+	var out: Array[float] = []
+	while not sim.is_finished():
+		sim.start_shift()
+		for c: Dictionary in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)
+				continue
+			var v := policy
+			if policy == "rules":
+				v = Rules.correct_verdict(c, sim.shift.get("rules", []))
+			sim.decide(c, v)
+		var d := Content.directive_by_id(content, String(sim.shift.get("directive", "")))
+		if not d.is_empty():
+			sim.choose_directive(String(d["options"][0]["id"]))
+		sim.end_shift()
+		out.append(sim.tempo_bpm())
+	return out
+
+
+func _test_tempo_bpm() -> void:
+	var t: Dictionary = content["calibration"].get("tempo", {})
+	var base := float(t.get("bpm_base", 0))
+	var per_clock := float(t.get("bpm_per_clock_lost", 0))
+	var per_year := float(t.get("bpm_per_year_spent", 0))
+	var top := float(t.get("bpm_max", 0))
+	check(base == 70.0 and per_clock > 0.0 and per_year > 0.0 and top > base, "tempo: data has bpm_base 70, rises with clock and years, capped above the base")
+	var sim := ShiftSim.new(content, 3)
+	check(sim.tempo_bpm() == base, "tempo: a fresh run plays at bpm_base (70)")
+	var rng_state := sim.rng.state
+	sim.start_shift()
+	rng_state = sim.rng.state
+	var before := sim.tempo_bpm()
+	check(sim.rng.state == rng_state, "tempo: reading the tempo draws no rng")
+	# A denial takes no years; an approval raises the tempo by exactly per_year * the years it took.
+	var deny_c: Dictionary = sim.cases[0]
+	sim.decide(deny_c, "deny")
+	check(sim.tempo_bpm() == before and sim.years_spent() == 0.0, "tempo: a denial leaves the tempo")
+	var app_c: Dictionary = sim.cases[1]
+	var took := sim.years_left(app_c) - sim.years_after(app_c, "approve")
+	sim.decide(app_c, "approve")
+	check(took > 0.0 and is_equal_approx(sim.years_spent(), took) and is_equal_approx(sim.tempo_bpm(), before + per_year * took), "tempo: an approval raises it by bpm_per_year_spent x the years it took (%.2f -> %.2f)" % [before, sim.tempo_bpm()])
+	var mid := sim.tempo_bpm()
+	sim.end_shift()
+	check(is_equal_approx(sim.tempo_bpm(), mid + per_clock), "tempo: one point of the clerk's clock gone = +bpm_per_clock_lost")
+	# Concluded files take no years.
+	var e := {"verdict": "concluded", "years_before": 9.0, "years_after": 0.0}
+	sim.history.append(e)
+	check(is_equal_approx(sim.tempo_bpm(), mid + per_clock), "tempo: a concluded file takes no years")
+	sim.history.erase(e)
+	# Capped at bpm_max; never below bpm_base.
+	sim.scores["clock"] = 0
+	sim.history.append({"verdict": "approve", "years_before": 900.0, "years_after": 0.0})
+	check(sim.tempo_bpm() == top, "tempo: capped at bpm_max")
+	var low := ShiftSim.new(content, 3)
+	low.scores["clock"] = ShiftSim.START_CLOCK + 5
+	check(low.tempo_bpm() == base, "tempo: never below bpm_base")
+	var no_data := content.duplicate(true)
+	no_data["calibration"].erase("tempo")
+	check(ShiftSim.new(no_data, 3).tempo_bpm() == 0.0, "tempo: no tempo data = 0 (no music)")
+	# Whole runs: never falls, deterministic, and the more the clerk approves the faster the end.
+	var rising := true
+	var ordered := true
+	var same := true
+	var finals := {}
+	for seed in range(1, 21):
+		var runs := {}
+		for policy in ["approve", "rules", "deny"]:
+			var r := _tempo_run(seed, policy)
+			runs[policy] = r
+			var prev := base
+			for v in r:
+				rising = rising and v >= prev and v <= top
+				prev = v
+		same = same and _tempo_run(seed, "rules") == runs["rules"]
+		# Design intent, not a balance figure: the more a clerk approves, the faster the run ends (ties allowed).
+		ordered = ordered and runs["deny"][-1] <= runs["rules"][-1] and runs["rules"][-1] <= runs["approve"][-1] and runs["deny"][-1] < runs["approve"][-1]
+		for policy in runs:
+			finals[policy] = maxf(float(finals.get(policy, 0.0)), float(runs[policy][-1]))
+	check(rising, "tempo: 20 seeds x 3 policies: the tempo never falls during a run and stays under bpm_max")
+	check(same, "tempo: the same seed and play give the same tempo, shift by shift")
+	check(ordered, "tempo: 20 seeds: deny-all <= rules <= approve-all at the end, deny-all < approve-all")
+	# "Never falls" rests on the data: nothing ever gives the clerk's clock back (QA 12-13).
+	var no_gain := true
+	for d: Dictionary in content["directives"]["directives"]:
+		for o: Dictionary in d.get("options", []):
+			no_gain = no_gain and int(o.get("deltas", {}).get("clock", 0)) <= 0
+	check(no_gain, "tempo: no directive option gives clock back (the tempo can only rise)")
+	print("tempo: highest final BPM over 20 seeds: approve-all %.1f, rules %.1f, deny-all %.1f" % [finals["approve"], finals["rules"], finals["deny"]])
+
+
+func _test_lounge_music() -> void:
+	var rate := LoungeMusic.MIX_RATE
+	check(LoungeMusic.snap_bpm(70.0) == 70 and LoungeMusic.snap_bpm(70.9) == 70 and LoungeMusic.snap_bpm(71.1) == 72 and LoungeMusic.snap_bpm(109.6) == 110, "lounge: the loop plays at BPM_STEP (2) steps")
+	check(LoungeMusic.phrase_length(rate, 70.0) == roundi(8 * 60.0 / 70.0 * rate), "lounge: a phrase is two bars of 4/4 (8 beats) at its BPM")
+	check(LoungeMusic.phrase_length(rate, 29.0) == 0 and LoungeMusic.phrase_length(rate, 241.0) == 0 and LoungeMusic.phrase_samples(rate, 0.0).is_empty(), "lounge: a BPM out of range plays nothing")
+	var slow := LoungeMusic.phrase_samples(rate, 70.0)
+	var fast := LoungeMusic.phrase_samples(rate, 110.0)
+	check(slow.size() == LoungeMusic.phrase_length(rate, 70.0) and fast.size() == LoungeMusic.phrase_length(rate, 110.0) and fast.size() < slow.size(), "lounge: a faster tempo is a shorter phrase")
+	check(slow == LoungeMusic.phrase_samples(rate, 70.0), "lounge: samples are deterministic")
+	check(_peak(slow, rate, 0.0, 99.0) < 0.95 and _peak(fast, rate, 0.0, 99.0) < 0.95 and _peak(slow, rate, 0.0, 99.0) > 0.1, "lounge: audible and never pressed into the clamp (peak < 0.95)")
+	# Seamless loop: the jump from the phrase's last sample to its first is no bigger than any step inside it.
+	var seam_ok := true
+	for smp: PackedFloat32Array in [slow, fast]:
+		var step := 0.0
+		for i in range(1, smp.size()):
+			step = maxf(step, absf(smp[i] - smp[i - 1]))
+		seam_ok = seam_ok and absf(smp[0] - smp[smp.size() - 1]) <= step
+	check(seam_ok, "lounge: the phrase loops without a click at the seam")
+	# The beat follows the tempo: a bass note on beat 3 of bar 1 (silence-free onset), at 2 beats in.
+	var b3 := 2.0 * 60.0 / 110.0
+	check(_peak(fast, rate, b3, b3 + 0.03) > _peak(fast, rate, b3 - 0.03, b3 - 0.001), "lounge: a bass note lands on beat 3 at the tempo")
+	var low := 9999.0
+	for hz in LoungeMusic.BASS_HZ:
+		low = minf(low, float(hz))
+	check(low >= 1.4 * Heartbeat.DUB_HZ, "lounge: the bass sits well above the heartbeat's thump (no fake pulse)")
+	var frames := LoungeMusic.phrase_frames(70)
+	check(frames.size() == slow.size() and frames[100] == Vector2(slow[100], slow[100]) and LoungeMusic.phrase_frames(70) == frames, "lounge: stereo frames of the phrase, cached per BPM")
+	for b in [80, 90, 100, 110]:
+		LoungeMusic.phrase_frames(b)
+	check(LoungeMusic._cache.size() <= LoungeMusic.CACHE_MAX and LoungeMusic._cache.has(110), "lounge: at most CACHE_MAX phrases stay built")
+
+
+func _test_desk_tempo_music() -> void:
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	var lounge: LoungeMusic = desk._lounge
+	var t: Dictionary = content["calibration"]["tempo"]
+	check(lounge != null and lounge.is_in_group(ToneVoice.GROUP) and desk.is_ancestor_of(lounge), "desk tempo: the desk owns one lounge voice (quit path silences it)")
+	check(is_equal_approx(lounge._player.volume_db, float(t["volume_db"])), "desk tempo: volume from data")
+	check(not lounge.looping and not lounge.is_sounding(), "desk tempo: the start screen and the first card are silent")
+	desk._begin_cases()
+	check(lounge.looping and lounge.is_sounding() and lounge.phrase_bpm == 70 and lounge.phrases == 1, "desk tempo: the loop starts with the first files, at 70 BPM")
+	var c: Dictionary = desk.sim.cases[desk.case_index]
+	var kills: bool = desk.sim.approval_kills(c) or desk.sim.is_concluded(c)
+	desk._stamp("deny" if kills else "approve")
+	await process_frame
+	check(lounge.bpm == desk.sim.tempo_bpm() and (kills or lounge.bpm > 70.0), "desk tempo: a stamp sets the tempo from the sim (%.2f)" % lounge.bpm)
+	check(lounge.phrase_bpm == 70 and lounge.phrases == 1, "desk tempo: the phrase playing keeps its tempo (no jump mid-bar)")
+	# The phrase is all in the generator: the next one is queued at the new tempo.
+	desk.sim.scores["clock"] = ShiftSim.START_CLOCK - 5
+	desk._update_status()
+	lounge._pos = lounge._frames.size()
+	await process_frame
+	check(lounge.phrases == 2 and lounge.phrase_bpm == LoungeMusic.snap_bpm(desk.sim.tempo_bpm()) and lounge.phrase_bpm >= 80 and lounge.looping, "desk tempo: the next phrase plays at the new tempo (%d BPM)" % lounge.phrase_bpm)
+	# A stall (hidden web tab) longer than MAX_LAG ends the sound in ToneVoice: the loop starts afresh, never dies.
+	lounge._pos = 0
+	lounge._left = -2.0
+	await process_frame
+	await process_frame
+	check(lounge.looping and lounge.is_processing() and lounge.is_sounding() and lounge.phrases == 3, "desk tempo: after a long stall the loop starts again (no silent rest of the run)")
+	desk._show_ending()
+	check(not lounge.looping and not lounge.is_sounding(), "desk tempo: Clock out silences the music for the ending")
+	lounge._pos = lounge._frames.size()
+	await process_frame
+	check(lounge.phrases == 3, "desk tempo: a stopped loop queues nothing")
+	desk.sim = ShiftSim.new(content, 5)
+	desk._show_intro()
+	check(lounge.bpm == 70.0 and not lounge.looping, "desk tempo: a new run starts back at 70, silent until Begin")
+	desk._begin_cases()
+	check(lounge.looping and lounge.phrase_bpm == 70, "desk tempo: Begin plays it again at 70")
+	ToneVoice.quitting = true
+	lounge._pos = lounge._frames.size()
+	await process_frame
+	check(not lounge.looping, "desk tempo: no new phrase while the game quits")
+	ToneVoice.quitting = false
+	desk.queue_free()
 	await process_frame

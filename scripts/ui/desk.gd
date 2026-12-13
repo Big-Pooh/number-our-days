@@ -169,6 +169,7 @@ var _title_screen: TitleScreen
 var crt: CrtOverlay  ## the full-screen CRT/dither pass (null when GameSkin.CRT_ON is false)
 var _heartbeat: Heartbeat
 var _stamp_sound: StampSound
+var _lounge: LoungeMusic  ## the lounge loop under every shift; its tempo is ShiftSim.tempo_bpm()
 var _chime_hz := 0.0  ## data/shifts.json stamp_sound.chime_hz, read once with the volume
 var _jingle_hz := PackedFloat32Array()  ## stamp_sound.jingle_hz: the dome jingle after the chime
 var _heart_full_day := 0  ## stamp_sound.heart_full_day: the shift the jingle's low note is a heartbeat
@@ -464,6 +465,9 @@ func _build_file_slot() -> void:
 	_jingle_hz = PackedFloat32Array(ss.get("jingle_hz", []))
 	_heart_full_day = int(ss.get("heart_full_day", 0))
 	add_child(_stamp_sound)
+	var tempo: Dictionary = Content.load_all()["calibration"].get("tempo", {})
+	_lounge = LoungeMusic.new(float(tempo.get("volume_db", -16.0)))
+	add_child(_lounge)
 	_file_portrait = _portrait(PORTRAIT_SIZE)
 	_file_card = _panel(_card_row(_file_text, _file_portrait))
 	_file_card.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1005,6 +1009,7 @@ func _begin_cases() -> void:
 	_hide_recalibration()
 	_overlay.visible = false
 	_dim.visible = false
+	_lounge.start_loop()  # the music starts with the first shift's files and runs until Clock out
 	_show_case()
 
 
@@ -1322,6 +1327,7 @@ static func _bb_escape(t: String) -> String:
 
 
 func _show_ending() -> void:
+	_lounge.stop()  # the ending's sky, names and heartbeats play in silence
 	_set_overlay_full(true)
 	_show_roll_call(sim.roll_call())
 	var e := sim.ending()
@@ -1584,6 +1590,8 @@ func _update_status() -> void:
 	# The shift and the files still waiting (ShiftSim.status_line): the sky in the Glass panel shows the
 	# planet, the heartbeat is heard on the price.
 	_status.text = sim.status_line()
+	# Every score change passes here (stamp, Glass, directive, new shift): the loop's next phrase plays at it.
+	_lounge.bpm = sim.tempo_bpm()
 
 
 # --- Test contract (docs/TEST_CONTRACT.md) ---------------------------------------------------------
