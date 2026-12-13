@@ -3151,7 +3151,6 @@ func _test_stamp_sound() -> void:
 	check(Heartbeat.MIX_RATE == ToneVoice.MIX_RATE and StampSound.MIX_RATE == ToneVoice.MIX_RATE, "sound helper: one mix rate")
 
 
-
 func _diff(a: PackedFloat32Array, b: PackedFloat32Array) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	out.resize(mini(a.size(), b.size()))
@@ -3188,6 +3187,10 @@ func _test_dome_jingle() -> void:
 			bounded = bounded and absf(v) <= 1.0
 	check(same_len, "dome jingle: an approval is the one-note approval's length whatever the heart (one sound at a time)")
 	check(bounded, "dome jingle: samples stay within [-1, 1]")
+	var headroom := true
+	for h in [0.0, 0.5, 1.0]:
+		headroom = headroom and _peak(StampSound.jingle_samples(rate, "approve", hz, jingle, h), rate, 0.0, 2.0) < 0.95
+	check(headroom, "dome jingle: never pressed into the clamp (peak < 0.95 at every heart)")
 	check(StampSound.jingle_samples(rate, "deny", hz, jingle, 1.0) == deny, "dome jingle: a denial is just the thunk")
 	check(StampSound.jingle_samples(rate, "approve", 0.0, jingle, 1.0) == deny, "dome jingle: chime_hz 0 (a death) = no jingle, just the thunk")
 	check(StampSound.jingle_samples(rate, "maybe", hz, jingle, 0.0).is_empty(), "dome jingle: an unknown verdict is silent")
@@ -3239,11 +3242,15 @@ func _test_desk_dome_jingle() -> void:
 	var snd: StampSound = desk._stamp_sound
 	check(desk._jingle_hz == jingle and desk._heart_full_day == int(ss["heart_full_day"]), "desk dome jingle: notes and heart_full_day come from data")
 	var one_len := StampSound.stamp_samples(StampSound.MIX_RATE, "approve", float(ss["chime_hz"])).size()
+	var denials := 0
 	for target: int in [1, 4, 7]:
 		_desk_to_day(desk, 7, target)
 		desk._begin_cases()
 		while desk.case_index < desk.sim.cases.size() and (desk.sim.approval_kills(desk.sim.cases[desk.case_index]) or desk.sim.is_concluded(desk.sim.cases[desk.case_index])):
-			desk._stamp("deny")
+			if desk.sim.is_concluded(desk.sim.cases[desk.case_index]):
+				desk._conclude_current()
+			else:
+				desk._stamp("deny")
 		check(desk.case_index < desk.sim.cases.size(), "desk dome jingle: day %d has a file whose approval kills nobody" % target)
 		desk._stamp("approve")
 		await process_frame
@@ -3257,6 +3264,7 @@ func _test_desk_dome_jingle() -> void:
 			continue
 		desk._stamp("deny")
 		await process_frame
+		denials += 1
 		check(snd.last_verdict == "deny" and snd.last_jingle.is_empty() and snd.last_heart == 0.0, "desk dome jingle: day %d a denial rings no jingle" % target)
 		desk._stamp_sound.stop()
 	desk.queue_free()
@@ -5225,6 +5233,7 @@ func _test_desk_death() -> void:
 	var mira_dead_seen := false
 	var marks_ok := true
 	var chime_ok := true
+	var no_jingle_ok := true  # dome jingle (2026-12-13): added check, a death rings none of the jingle
 	var flat_ok := true
 	var flat_any := false
 	var others_ok := true
@@ -5268,6 +5277,7 @@ func _test_desk_death() -> void:
 				if not ok:
 					detail = "day %d file %d mark '%s'" % [desk.sim.day, desk.case_index, desk._stamp_mark.text]
 				chime_ok = chime_ok and is_zero_approx(desk._stamp_sound.last_chime_hz)
+				no_jingle_ok = no_jingle_ok and desk._stamp_sound.last_jingle.is_empty() and desk._stamp_sound.last_heart == 0.0
 				var want_flat: bool = desk.sim.heartbeat_active()
 				flat_ok = flat_ok and (desk._heartbeat.flatlines == flat_before + (1 if want_flat else 0))
 				flat_any = flat_any or want_flat
@@ -5284,6 +5294,7 @@ func _test_desk_death() -> void:
 	check(mark_fits, "death UI: the dead mark (even at its slam scale) is no wider than the stamped file at 1280x720")
 	check(marks_ok, "death UI: the killing approval inks the dead mark (today's retired label) in grey (%s)" % detail)
 	check(chime_ok, "death UI: a death gets the thunk but no approval chime")
+	check(no_jingle_ok, "death UI: a death rings none of the dome jingle (no notes, no heartbeat low end)")
 	check(flat_ok and flat_any, "death UI: the heartbeat flatlines on a death from the heartbeat level on, and only then")
 	check(mira_dead_seen, "death UI: when Mira's last years go, her face greys on the stamped file and in the Glass")
 	check(others_ok, "death UI: other approvals keep APPROVED, colour, chime and no flatline")
