@@ -360,8 +360,10 @@ func _build_ui() -> void:
 	ov.add_child(_roll_named)
 	_overlay_text = _rich(20)
 	_overlay_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# Lay the whole text out before typing it in, so centred lines never shift as characters appear (QA 12-13).
+	_overlay_text.visible_characters_behavior = TextServer.VC_CHARS_AFTER_SHAPING
 	# A click or tap on a directive still typing in shows it whole (it never chooses anything).
-	_overlay_text.gui_input.connect(func(ev: InputEvent):
+	_overlay_text.gui_input.connect(func(ev: InputEvent) -> void:
 		if ev is InputEventMouseButton and ev.pressed and is_typing():
 			finish_typing())
 	ov.add_child(_overlay_text)
@@ -1251,7 +1253,7 @@ func _set_sealed(on: bool) -> void:
 	_overlay_text.visible_ratio = 0.0
 	_type_tween = create_tween()
 	_type_tween.tween_property(_overlay_text, "visible_ratio", 1.0, type_time(n))
-	_type_tween.tween_callback(func(): _overlay_text.visible_characters = -1)
+	_type_tween.tween_callback(func() -> void: _overlay_text.visible_characters = -1)
 
 
 ## How long a sealed-room text of n characters takes to type in.

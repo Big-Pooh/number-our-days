@@ -7324,6 +7324,8 @@ func _test_desk_sealed_room() -> void:
 	var lc: Vector2 = desk._sealed_room.light_centre()
 	check(lc.y - SealedRoom.LIGHT_R * 2.2 >= -desk._sealed_room.bleed and lc.y + SealedRoom.LIGHT_R * 2.2 <= 0.0 and is_equal_approx(lc.x, desk._sealed_room.size.x * 0.5), "sealed room: one light at the top centre, inside the card's top margin (never over the words)")
 	check(desk._sealed_room.is_processing(), "sealed room: the light blinks while the room is shown")
+	check(desk._sealed_room.is_lit(), "sealed room: the light is on when the room opens")
+	check(desk._overlay_text.visible_characters_behavior == TextServer.VC_CHARS_AFTER_SHAPING, "sealed room: the text is laid out whole before it types in (centred lines never shift)")
 	# Typed out: the text starts hidden and types in, but the card's words are all there (contract) and the options work.
 	var full: String = desk.shown_card()
 	check(desk.is_typing() and desk._overlay_text.visible_ratio < 0.5, "sealed room: the directive starts typing in (ratio %.2f)" % desk._overlay_text.visible_ratio)
@@ -7341,7 +7343,7 @@ func _test_desk_sealed_room() -> void:
 	# Typing finishes by itself within SEALED_TYPE_MAX.
 	desk._show_directive()
 	check(desk.is_typing(), "sealed room: the card types again when shown again")
-	await create_timer(GameSkin.SEALED_TYPE_MAX + 0.3).timeout
+	desk._type_tween.custom_step(GameSkin.SEALED_TYPE_MAX + 0.01)  # deterministic, no wall-clock wait (code reviewer 12-13)
 	check(not desk.is_typing() and desk._overlay_text.visible_characters == -1, "sealed room: typing ends by itself, every character shown")
 	# A click on the words finishes it too.
 	desk._show_directive()

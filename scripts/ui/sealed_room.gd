@@ -17,19 +17,29 @@ const BLINK_ON := GameSkin.SEALED_BLINK_ON
 ## How far the room reaches past this control's rect on every side: the card's whole content margin, so it
 ## covers the card's pastel border too.
 var bleed := 0.0
-var corner := 0.0
+var corner := 0.0:
+	set(v):
+		corner = v
+		_room.set_corner_radius_all(int(v))
+		queue_redraw()
 var _lit := true
+var _opened_ms := 0  ## the blink counts from when the room was shown, so every directive opens with the light on
+var _room := StyleBoxFlat.new()  ## built once (not per redraw)
 
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	resized.connect(queue_redraw)
 	set_process(false)
+	_room.bg_color = BG
+	_room.border_color = EDGE
+	_room.set_border_width_all(2)
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED:
 		set_process(is_visible_in_tree())
+		_opened_ms = Time.get_ticks_msec()
 		_lit = true
 		queue_redraw()
 
@@ -49,19 +59,14 @@ func light_centre() -> Vector2:
 
 
 func _process(_delta: float) -> void:
-	var on := lit_at(Time.get_ticks_msec() / 1000.0)
+	var on := lit_at((Time.get_ticks_msec() - _opened_ms) / 1000.0)
 	if on != _lit:
 		_lit = on
 		queue_redraw()
 
 
 func _draw() -> void:
-	var room := StyleBoxFlat.new()
-	room.bg_color = BG
-	room.border_color = EDGE
-	room.set_border_width_all(2)
-	room.set_corner_radius_all(int(corner))
-	draw_style_box(room, Rect2(Vector2(-bleed, -bleed), size + Vector2(bleed, bleed) * 2.0))
+	draw_style_box(_room, Rect2(Vector2(-bleed, -bleed), size + Vector2(bleed, bleed) * 2.0))
 	var c := light_centre()
 	# Off, the bulb still shows as a dim dot, so the eye knows where to look for the next blink.
 	draw_circle(c, LIGHT_R, LIGHT if _lit else LIGHT.darkened(0.7))
