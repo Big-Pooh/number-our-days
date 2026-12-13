@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The dome jingle: every approval now rings a falling four-note chime, and shift by shift its lowest note turns into a heartbeat (a bell on shift 1, half on shift 4, a full lub-dub by shift 7). A death still rings nothing.
 - Clearer copy: the Glass button now invites a look ("Look into the Glass: 1 look today  (G)", then "looked today") instead of counting a resource in double brackets, and the end-of-shift card says "Cited: {name}, District {district}." so two strangers with the same name are told apart.
 - The reveal is now something you do: on shifts 5 and 7 the first file still shows yesterday's words (Vitality pips, Comfort Credits) until you hover it, hover its price or stamp it; then they change in place to today's. A stamp never lands under the old words.
 - Under the hood: the game rules can now give a file's words at an earlier calibration level (groundwork for the reveal swapping a label under your cursor on days 5 and 7; nothing looks different yet).

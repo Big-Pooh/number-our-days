@@ -89,6 +89,8 @@ func _run() -> void:
 	_test_test_sh_error_grep()
 	_test_stamp_sound()
 	await _test_desk_stamp_sound()
+	_test_dome_jingle()
+	await _test_desk_dome_jingle()
 	await _test_desk_shake()
 	await _test_desk_hover_tilt()
 	await _test_desk_pip_legend()
@@ -3149,6 +3151,125 @@ func _test_stamp_sound() -> void:
 	check(Heartbeat.MIX_RATE == ToneVoice.MIX_RATE and StampSound.MIX_RATE == ToneVoice.MIX_RATE, "sound helper: one mix rate")
 
 
+func _diff(a: PackedFloat32Array, b: PackedFloat32Array) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(mini(a.size(), b.size()))
+	for i in out.size():
+		out[i] = a[i] - b[i]
+	return out
+
+
+## The dome jingle, rest (2026-12-13): on an approval the chime is followed by the rest of the jingle
+## (data/shifts.json stamp_sound.jingle_hz), and its low end turns from a bell into a heartbeat by
+## heart_full_day (7). Every approval stays the one-note approval's length (fast stamping, one sound).
+func _test_dome_jingle() -> void:
+	var ss: Dictionary = content["shifts"]["stamp_sound"]
+	var hz := float(ss["chime_hz"])
+	var jingle := PackedFloat32Array(ss.get("jingle_hz", []))
+	var bells := jingle.size() >= 1 and jingle.size() <= 4
+	for n in jingle:
+		bells = bells and n >= 200.0 and n <= 2000.0
+	check(bells, "dome jingle: data jingle_hz is 1-4 bell-range notes (got %s)" % [jingle])
+	check(jingle.size() == 3 and jingle[jingle.size() - 1] < jingle[0] and jingle[0] < hz, "dome jingle: four notes in all with the chime, falling to a low end")
+	check(int(ss.get("heart_full_day", 0)) == 7, "dome jingle: the low end is a heartbeat by shift 7 (data heart_full_day)")
+	check(StampSound.heart_blend(1, 7) == 0.0 and StampSound.heart_blend(7, 7) == 1.0 and StampSound.heart_blend(9, 7) == 1.0, "dome jingle: heart 0 on shift 1, 1 from shift 7 on")
+	check(is_equal_approx(StampSound.heart_blend(4, 7), 0.5) and StampSound.heart_blend(3, 7) < StampSound.heart_blend(4, 7), "dome jingle: the heartbeat grows shift by shift (shift 4 = half)")
+	check(StampSound.heart_blend(5, 1) == 0.0 and StampSound.heart_blend(5, 0) == 0.0 and StampSound.heart_blend(0, 7) == 0.0, "dome jingle: heart_full_day <= 1 never turns, and day 0 is a bell")
+	var rate := StampSound.MIX_RATE
+	var one := StampSound.stamp_samples(rate, "approve", hz)
+	var deny := StampSound.stamp_samples(rate, "deny", hz)
+	var same_len := true
+	var bounded := true
+	for h in [0.0, 0.5, 1.0]:
+		var smp := StampSound.jingle_samples(rate, "approve", hz, jingle, h)
+		same_len = same_len and smp.size() == one.size()
+		for v in smp:
+			bounded = bounded and absf(v) <= 1.0
+	check(same_len, "dome jingle: an approval is the one-note approval's length whatever the heart (one sound at a time)")
+	check(bounded, "dome jingle: samples stay within [-1, 1]")
+	var headroom := true
+	for h in [0.0, 0.5, 1.0]:
+		headroom = headroom and _peak(StampSound.jingle_samples(rate, "approve", hz, jingle, h), rate, 0.0, 2.0) < 0.95
+	check(headroom, "dome jingle: never pressed into the clamp (peak < 0.95 at every heart)")
+	check(StampSound.jingle_samples(rate, "deny", hz, jingle, 1.0) == deny, "dome jingle: a denial is just the thunk")
+	check(StampSound.jingle_samples(rate, "approve", 0.0, jingle, 1.0) == deny, "dome jingle: chime_hz 0 (a death) = no jingle, just the thunk")
+	check(StampSound.jingle_samples(rate, "maybe", hz, jingle, 0.0).is_empty(), "dome jingle: an unknown verdict is silent")
+	check(StampSound.jingle_samples(rate, "approve", hz, PackedFloat32Array(), 1.0) == one, "dome jingle: no notes = the one-note approval")
+	var full := StampSound.jingle_samples(rate, "approve", hz, jingle, 0.0)
+	check(full == StampSound.jingle_samples(rate, "approve", hz, jingle, 0.0), "dome jingle: samples are deterministic")
+	var second := int((StampSound.CHIME_DELAY + StampSound.JINGLE_STEP) * rate)
+	check(full.slice(0, second) == one.slice(0, second), "dome jingle: thunk and chime first, unchanged")
+	# Each note on its own (the jingle with it minus the jingle without it) rings at its pitch, in order.
+	var notes_ok := true
+	for k in jingle.size():
+		var with_k := StampSound.jingle_samples(rate, "approve", hz, jingle.slice(0, k + 1), 0.0)
+		var without := StampSound.jingle_samples(rate, "approve", hz, jingle.slice(0, k), 0.0)
+		var note := _diff(with_k, without)
+		var at := StampSound.CHIME_DELAY + StampSound.JINGLE_STEP * (k + 1)
+		var want := 2.0 * jingle[k] * 0.2
+		var got := _crossings(note, rate, at + 0.002, at + 0.202)
+		notes_ok = notes_ok and _check_soft(absf(got - want) <= want * 0.06 and _peak(note, rate, 0.0, at - 0.001) == 0.0 and _peak(note, rate, at, at + 0.05) > 0.1, "jingle note %d: %d crossings, want ~%d, starts at %.2f s" % [k + 1, got, roundi(want), at])
+	check(notes_ok, "dome jingle: each note rings at its pitch, one after another")
+	check(_peak(full, rate, one.size() / rate - 0.02, one.size() / rate) < 0.01, "dome jingle: every note has died away by the end (no click)")
+	# The low end: heart 0 = a bell at the last note's pitch, heart 1 = a heartbeat lub-dub at the
+	# heartbeat's own pitch with no bell left, heart 0.5 = both, each half as loud.
+	var rest := jingle.slice(0, jingle.size() - 1)
+	var at_low := StampSound.CHIME_DELAY + StampSound.JINGLE_STEP * jingle.size()
+	var base := StampSound.jingle_samples(rate, "approve", hz, rest, 0.0)
+	var bell := _diff(StampSound.jingle_samples(rate, "approve", hz, jingle, 0.0), base)
+	var heart := _diff(StampSound.jingle_samples(rate, "approve", hz, jingle, 1.0), base)
+	var half := _diff(StampSound.jingle_samples(rate, "approve", hz, jingle, 0.5), base)
+	var bell_x := _crossings(bell, rate, at_low + 0.002, at_low + 0.102)
+	var heart_x := _crossings(heart, rate, at_low + 0.002, at_low + 0.102)
+	var lub_want := 2.0 * Heartbeat.LUB_HZ * 0.1
+	check(absf(bell_x - 2.0 * jingle[jingle.size() - 1] * 0.1) <= 4.0, "dome jingle: on shift 1 the low end is a bell (%d crossings)" % bell_x)
+	check(absf(heart_x - lub_want) <= 3.0, "dome jingle: on shift 7 the low end is a heartbeat's lub at Heartbeat.LUB_HZ (%d crossings, want ~%d)" % [heart_x, roundi(lub_want)])
+	check(_peak(heart, rate, at_low, at_low + 0.05) > _peak(bell, rate, at_low, at_low + 0.05), "dome jingle: the heartbeat thumps louder than the bell it replaces")
+	var dub_at := at_low + StampSound.HEART_DUB_S
+	check(_peak(heart, rate, dub_at, dub_at + 0.03) > 0.3 and _peak(heart, rate, dub_at - 0.02, dub_at - 0.001) < _peak(heart, rate, dub_at, dub_at + 0.03), "dome jingle: the heartbeat has its dub")
+	var half_ok := true
+	for i in range(int(at_low * rate), int((at_low + 0.3) * rate)):
+		half_ok = half_ok and absf(half[i] - 0.5 * (bell[i] + heart[i])) < 0.002
+	check(half_ok, "dome jingle: halfway (shift 4) the low end is half bell, half heartbeat")
+
+
+func _test_desk_dome_jingle() -> void:
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	var ss: Dictionary = content["shifts"]["stamp_sound"]
+	var jingle := PackedFloat32Array(ss["jingle_hz"])
+	var snd: StampSound = desk._stamp_sound
+	check(desk._jingle_hz == jingle and desk._heart_full_day == int(ss["heart_full_day"]), "desk dome jingle: notes and heart_full_day come from data")
+	var one_len := StampSound.stamp_samples(StampSound.MIX_RATE, "approve", float(ss["chime_hz"])).size()
+	var denials := 0
+	for target: int in [1, 4, 7]:
+		_desk_to_day(desk, 7, target)
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size() and (desk.sim.approval_kills(desk.sim.cases[desk.case_index]) or desk.sim.is_concluded(desk.sim.cases[desk.case_index])):
+			if desk.sim.is_concluded(desk.sim.cases[desk.case_index]):
+				desk._conclude_current()
+			else:
+				desk._stamp("deny")
+		check(desk.case_index < desk.sim.cases.size(), "desk dome jingle: day %d has a file whose approval kills nobody" % target)
+		desk._stamp("approve")
+		await process_frame
+		var want_h := StampSound.heart_blend(target, 7)
+		check(snd.last_verdict == "approve" and snd.last_jingle == jingle and is_equal_approx(snd.last_heart, want_h), "desk dome jingle: day %d an approval rings the jingle, low end %.2f heartbeat (got %.2f)" % [target, want_h, snd.last_heart])
+		check(snd._frames.size() == one_len, "desk dome jingle: day %d one sound's length, never longer" % target)
+		desk._stamp_sound.stop()
+		while desk.case_index < desk.sim.cases.size() and desk.sim.is_concluded(desk.sim.cases[desk.case_index]):
+			desk._conclude_current()
+		if desk.case_index >= desk.sim.cases.size():
+			continue
+		desk._stamp("deny")
+		await process_frame
+		denials += 1
+		check(snd.last_verdict == "deny" and snd.last_jingle.is_empty() and snd.last_heart == 0.0, "desk dome jingle: day %d a denial rings no jingle" % target)
+		desk._stamp_sound.stop()
+	desk.queue_free()
+	await process_frame
+
 func _test_desk_stamp_sound() -> void:
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	var desk := packed.instantiate()
@@ -5112,6 +5233,7 @@ func _test_desk_death() -> void:
 	var mira_dead_seen := false
 	var marks_ok := true
 	var chime_ok := true
+	var no_jingle_ok := true  # dome jingle (2026-12-13): added check, a death rings none of the jingle
 	var flat_ok := true
 	var flat_any := false
 	var others_ok := true
@@ -5155,6 +5277,7 @@ func _test_desk_death() -> void:
 				if not ok:
 					detail = "day %d file %d mark '%s'" % [desk.sim.day, desk.case_index, desk._stamp_mark.text]
 				chime_ok = chime_ok and is_zero_approx(desk._stamp_sound.last_chime_hz)
+				no_jingle_ok = no_jingle_ok and desk._stamp_sound.last_jingle.is_empty() and desk._stamp_sound.last_heart == 0.0
 				var want_flat: bool = desk.sim.heartbeat_active()
 				flat_ok = flat_ok and (desk._heartbeat.flatlines == flat_before + (1 if want_flat else 0))
 				flat_any = flat_any or want_flat
@@ -5171,6 +5294,7 @@ func _test_desk_death() -> void:
 	check(mark_fits, "death UI: the dead mark (even at its slam scale) is no wider than the stamped file at 1280x720")
 	check(marks_ok, "death UI: the killing approval inks the dead mark (today's retired label) in grey (%s)" % detail)
 	check(chime_ok, "death UI: a death gets the thunk but no approval chime")
+	check(no_jingle_ok, "death UI: a death rings none of the dome jingle (no notes, no heartbeat low end)")
 	check(flat_ok and flat_any, "death UI: the heartbeat flatlines on a death from the heartbeat level on, and only then")
 	check(mira_dead_seen, "death UI: when Mira's last years go, her face greys on the stamped file and in the Glass")
 	check(others_ok, "death UI: other approvals keep APPROVED, colour, chime and no flatline")
