@@ -62,6 +62,7 @@ const RECAL_TYPE_PER_CHAR := GameSkin.RECAL_TYPE_PER_CHAR
 const RECAL_ROW_GAP := GameSkin.RECAL_ROW_GAP
 ## The intro/directive/summary card. Tall enough for the intro plus three recalibrated labels.
 const OVERLAY_SIZE := Vector2(760, 440)
+const EMBLEM_LINE_FONT := 28  ## the ending text's blank line under the title, where the image sits (~33 px); larger breaks the protected 1280x720 worst-case ending fit
 const ROLL_MIN_H := 120.0  ## the ending card's roll call takes the room the ending text leaves, at least this
 const ROLL_FONT := GameSkin.ROLL_FONT
 const ROLL_COLUMNS := 2  ## 2 since Ending polish (d): "Name of District 7  -  55.0 Years of Life taken  -  Dead" wrapped in 3
@@ -98,6 +99,11 @@ const KEY_GLASS := KEY_G
 
 var sim: ShiftSim
 var case_index := 0
+## False until the clerk first touches the shift's first file (hover on the card or its price, or a stamp incl.
+## its A/D hotkey; the stamp buttons take no focus). On the
+## years/truth days (ShiftSim.reveal_from_level() != "") file 1 shows yesterday's words until then, so the reveal
+## is something the player does ("Reveal swap in place"). Reset at every shift start (and so on Start over).
+var _file_touched := false
 
 var _bg: ColorRect
 var _title: Label
@@ -146,6 +152,9 @@ var _roll_payoff: RichTextLabel  ## ending card only: one line per answered dire
 var _roll_named: RichTextLabel  ## ending card only: the named citizen(s), last, never scrolled away (test hook)
 var _roll_tween: Tween  ## scrolls a long roll call up once (test hook)
 var _ending_sky: EndingSky  ## ending card only: the final sky behind the roll call, as the Planet score left it (test hook)
+var _ending_emblem: EndingEmblem  ## ending card only: the ending's wordless image under its title (data endings[].emblem; test hook)
+var _sealed_room: SealedRoom  ## directive card only: the Board's dark sealed room with its blinking light (test hook)
+var _type_tween: Tween  ## the directive typing in over the sealed room (test hook)
 var _sky_tween: Tween  ## THE ending tween: the final sky, then the roll-call reveal (test hook)
 var _reveal_marks: Array[int] = []  ## _roll_text.visible_characters after each dead name (test hook)
 var _reveal_named_dead := false  ## Mira's line is a death: the reveal flatlines on it
@@ -160,7 +169,11 @@ var _title_screen: TitleScreen
 var crt: CrtOverlay  ## the full-screen CRT/dither pass (null when GameSkin.CRT_ON is false)
 var _heartbeat: Heartbeat
 var _stamp_sound: StampSound
+var _lounge: LoungeMusic  ## the lounge loop under every shift; its tempo is ShiftSim.tempo_bpm()
+var _interlude: Interlude  ## the wordless robot interlude behind the summary card (data/shifts.json interlude)
 var _chime_hz := 0.0  ## data/shifts.json stamp_sound.chime_hz, read once with the volume
+var _jingle_hz := PackedFloat32Array()  ## stamp_sound.jingle_hz: the dome jingle after the chime
+var _heart_full_day := 0  ## stamp_sound.heart_full_day: the shift the jingle's low note is a heartbeat
 var _flat_hz := 0.0  ## data/calibration.json heartbeat.flatline_hz / _s / _gain, read once
 var _flat_s := 0.0
 var _flat_gain := 0.0
@@ -271,7 +284,7 @@ func _build_ui() -> void:
 	_glass_portrait.offset_top = -GLASS_PORTRAIT_SIZE.y / 2.0
 	_glass_portrait.offset_bottom = GLASS_PORTRAIT_SIZE.y / 2.0
 	_glass_view.add_child(_glass_portrait)
-	_glass_btn = _button("Look into the City View", _peek)
+	_glass_btn = _button("", _peek)  # words set at shift start (ShiftSim.glass_button_label)
 	right.add_child(_glass_btn)
 
 	# The bottom row: first, right under the file column, what the last stamp did (ShiftSim.consequence_line)
@@ -298,6 +311,11 @@ func _build_ui() -> void:
 	_dim.color = Color(0.1, 0.1, 0.14, 0.55)
 	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_dim)
+	# The wordless interlude between shifts (summary card only): outside the dome, over the dim, under the card.
+	_interlude = Interlude.new()
+	_interlude.smog_col = C_SMOG
+	_interlude.setup(Content.load_all()["shifts"].get("interlude", {}))
+	add_child(_interlude)
 	_overlay = PanelContainer.new()
 	_overlay.anchor_left = 0.5
 	_overlay.anchor_top = 0.5
@@ -314,6 +332,12 @@ func _build_ui() -> void:
 	_ending_sky.bleed = MARGIN - OVERLAY_BORDER
 	_ending_sky.visible = false
 	_overlay.add_child(_ending_sky)
+	# The Board's sealed room (directive card only), drawn over the card's whole box, border included.
+	_sealed_room = SealedRoom.new()
+	_sealed_room.bleed = MARGIN
+	_sealed_room.corner = OVERLAY_CORNER
+	_sealed_room.visible = false
+	_overlay.add_child(_sealed_room)
 	var ov := VBoxContainer.new()
 	ov.add_theme_constant_override("separation", GAP)
 	_overlay.add_child(ov)
@@ -345,7 +369,21 @@ func _build_ui() -> void:
 	ov.add_child(_roll_named)
 	_overlay_text = _rich(20)
 	_overlay_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# Lay the whole text out before typing it in, so centred lines never shift as characters appear (QA 12-13).
+	_overlay_text.visible_characters_behavior = TextServer.VC_CHARS_AFTER_SHAPING
+	# A click or tap on a directive still typing in shows it whole (it never chooses anything).
+	_overlay_text.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and is_typing():
+			finish_typing())
 	ov.add_child(_overlay_text)
+	# The ending's wordless image, drawn in the blank line under the ending title (no layout room taken).
+	_ending_emblem = EndingEmblem.new()
+	_ending_emblem.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ending_emblem.visible = false
+	_overlay_text.add_child(_ending_emblem)
+	_overlay_text.draw.connect(func() -> void:  # re-placed whenever the text is re-laid out (only when shown)
+		if _ending_emblem.visible:
+			_ending_emblem.queue_redraw())
 	_recal_box = VBoxContainer.new()
 	_recal_box.add_theme_constant_override("separation", 4)
 	_recal_box.visible = false
@@ -430,11 +468,17 @@ func _build_file_slot() -> void:
 	var ss: Dictionary = Content.load_all()["shifts"].get("stamp_sound", {})
 	_stamp_sound = StampSound.new(float(ss.get("volume_db", -8.0)))
 	_chime_hz = float(ss.get("chime_hz", 0.0))
+	_jingle_hz = PackedFloat32Array(ss.get("jingle_hz", []))
+	_heart_full_day = int(ss.get("heart_full_day", 0))
 	add_child(_stamp_sound)
+	var tempo: Dictionary = Content.load_all()["calibration"].get("tempo", {})
+	_lounge = LoungeMusic.new(float(tempo.get("volume_db", -16.0)))
+	add_child(_lounge)
 	_file_portrait = _portrait(PORTRAIT_SIZE)
 	_file_card = _panel(_card_row(_file_text, _file_portrait))
 	_file_card.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_file_card.mouse_entered.connect(_tilt_card.bind(true))
+	_file_card.mouse_entered.connect(_touch_file)
 	_file_card.mouse_exited.connect(_untilt_if_left)
 	_shake.add_child(_file_card)
 	_ghost_text = _rich(20)
@@ -578,7 +622,7 @@ func _tick_years(c: Dictionary, verdict: String, old_text: String) -> void:
 		_tick_tween.kill()
 	var from := sim.years_left(c)
 	var to := sim.years_after(c, verdict)
-	var seg := YEARS_SEP + _years_bb(c)
+	var seg := YEARS_SEP + _years_bb(c)  # today's words: _stamp swapped them in before this file was read
 	var at := old_text.find(seg)
 	if is_equal_approx(from, to) or at < 0:
 		return
@@ -606,22 +650,23 @@ func _tick_years(c: Dictionary, verdict: String, old_text: String) -> void:
 ## The file's years line as BBCode: escaped, and in citation red while sim.pips_red (before level "years",
 ## approving would leave the citizen under the protect threshold).
 ## Pips are drawn as shapes (PipShapes), tinted like the text around them.
-func _years_bb(c: Dictionary) -> String:
-	var line := PipShapes.to_bb(_bb_escape(sim.years_line(c)), _pip_tint(c))
-	if sim.pips_red(c):
+## level = "" means today's level (as in ShiftSim); the reveal passes only ShiftSim.reveal_from_level().
+func _years_bb(c: Dictionary, level := "") -> String:
+	var line := PipShapes.to_bb(_bb_escape(sim.years_line(c, -1.0, level)), _pip_tint(c, level))
+	if sim.pips_red(c, level):
 		return "[color=#%s]%s[/color]" % [C_CITATION.to_html(false), line]
 	return line
 
 
 ## The pip shapes' tint: citation red on a red file, else the file's ink.
-func _pip_tint(c: Dictionary) -> Color:
-	return C_CITATION if sim.pips_red(c) else C_INK
+func _pip_tint(c: Dictionary, level := "") -> Color:
+	return C_CITATION if sim.pips_red(c, level) else C_INK
 
 
 ## After the price, in small muted type (the years line has no room at 1280x720): what a hollow pip means (data/calibration.json pip_legend), on
 ## every file that shows one; its leading "o" is shown as the ring shape (PipShapes). Empty once the years are a number or when the file shows no hollow pip.
-func _pip_legend(c: Dictionary) -> String:
-	if sim.years_as_number() or not sim.years_line(c).contains(ShiftSim.PIP_STAKE):
+func _pip_legend(c: Dictionary, level := "") -> String:
+	if sim.years_as_number(level) or not sim.years_line(c, -1.0, level).contains(ShiftSim.PIP_STAKE):
 		return ""
 	var legend := String(sim.content["calibration"].get("pip_legend", ""))
 	if legend == "":
@@ -630,7 +675,7 @@ func _pip_legend(c: Dictionary) -> String:
 	# player 12-10: same shape and colour so the two match at a glance); the words stay small and muted (narrative).
 	var ring := ""
 	if legend.begins_with(ShiftSim.PIP_STAKE):
-		ring = PipShapes.tag(ShiftSim.PIP_STAKE, _pip_tint(c))
+		ring = PipShapes.tag(ShiftSim.PIP_STAKE, _pip_tint(c, level))
 		if ring == ShiftSim.PIP_STAKE:
 			ring = ""  # shape not cached (tag's fallback): keep the old small muted letter instead
 		else:
@@ -858,6 +903,9 @@ func handle_key(keycode: Key) -> bool:
 	if _overlay.visible:
 		var buttons := _overlay_buttons.get_children()
 		if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
+			if is_typing():  # Enter on a directive still typing in shows it whole; it presses nothing, so it returns false
+				finish_typing()
+				return false
 			return buttons.size() == 1 and _press(buttons[0])
 		var n := int(keycode) - int(KEY_1)
 		if keycode >= KEY_KP_1 and keycode <= KEY_KP_9:
@@ -898,9 +946,13 @@ func _set_overlay_full(on: bool) -> void:
 	_roll_payoff.visible = on
 	_roll_named.visible = on
 	_ending_sky.visible = on
+	_ending_emblem.visible = false  # only _show_ending shows it, once it knows the ending
+	_ending_emblem.self_modulate.a = 1.0
 	# Full card: the ending text takes what it needs and the roll call the rest; else the text fills the card.
 	_overlay_text.fit_content = on
 	_overlay_text.size_flags_vertical = Control.SIZE_SHRINK_BEGIN if on else Control.SIZE_EXPAND_FILL
+	_set_sealed(false)  # every card opens pastel; only _show_directive seals it again
+	_interlude.close()  # every card opens over the dimmed desk; only _show_summary opens the outside behind it
 	if not on:
 		if _roll_tween:
 			_roll_tween.kill()
@@ -927,6 +979,7 @@ func _show_intro() -> void:
 	_stop_tilt()
 	var shift := sim.start_shift()
 	case_index = 0
+	_file_touched = false
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
 	_update_glass_button()
 	_refresh_glass("")
@@ -963,6 +1016,7 @@ func _begin_cases() -> void:
 	_hide_recalibration()
 	_overlay.visible = false
 	_dim.visible = false
+	_lounge.start_loop()  # the music starts with the first shift's files and runs until Clock out
 	_show_case()
 
 
@@ -971,24 +1025,8 @@ func _show_case() -> void:
 		_show_directive()
 		return
 	var c: Dictionary = sim.cases[case_index]
-	var req: Dictionary = c["request"]
-	var price := sim.price_text(req)
 	var concluded := sim.is_concluded(c)
-	if sim.heartbeat_active() and not concluded:  # no heartbeat to hear on a file whose years are spent
-		price = "[url=price]%s[/url]" % _bb_escape(price)
-	else:
-		price = _bb_escape(price)
-	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
-	var note := sim.request_note(c)
-	# A file with the citizen's own words drops the spacer line above the request, so the note costs no height.
-	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _years_bb(c), "" if note != "" else "\n"]
-	txt += "Requests: [b]%s[/b]\nPrice: %s%s" % [_bb_escape(String(req["label"])), price, _pip_legend(c)]
-	if note != "":
-		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)
-	var hint := sim.hint_for(case_index)
-	if hint != "":
-		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), _bb_escape(sim.hint_label()), _bb_escape(hint)]
-	_file_text.text = txt
+	_file_text.text = _file_bb(c, _file_level())
 	_file_portrait.visible = bool(c["named"])
 	_file_portrait.dead = concluded
 	if c["named"]:
@@ -1016,10 +1054,53 @@ func _show_case() -> void:
 			get_viewport_rect().size.x, get_viewport_rect().size.y])
 
 
+## The current file's text (BBCode) with its years, price and legend in `level`'s words ("" = today's).
+func _file_bb(c: Dictionary, level := "") -> String:
+	var req: Dictionary = c["request"]
+	var price := sim.price_text(req, level)
+	if sim.heartbeat_active() and not sim.is_concluded(c):  # no heartbeat to hear on a file whose years are spent
+		price = "[url=price]%s[/url]" % _bb_escape(price)
+	else:
+		price = _bb_escape(price)
+	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
+	var note := sim.request_note(c)
+	# A file with the citizen's own words drops the spacer line above the request, so the note costs no height.
+	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _years_bb(c, level), "" if note != "" else "\n"]
+	txt += "Requests: [b]%s[/b]\nPrice: %s%s" % [_bb_escape(String(req["label"])), price, _pip_legend(c, level)]
+	if note != "":
+		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)
+	var hint := sim.hint_for(case_index)
+	if hint != "":
+		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), _bb_escape(sim.hint_label()), _bb_escape(hint)]
+	return txt
+
+
+## The words the current file shows: yesterday's level on file 1 of a reveal day until it is touched, else today's ("").
+func _file_level() -> String:
+	if _file_touched or case_index != 0 or case_index >= sim.cases.size():
+		return ""
+	if sim.is_concluded(sim.cases[case_index]):
+		return ""  # a pre-stamped file 1 is never touched: its mark lands under today's words (review 12-12)
+	return sim.reveal_from_level()
+
+
+## The clerk touched the current file (hover on the card or its price, or a stamp; the stamp buttons take no
+## focus, so a stamp hotkey is the keyboard's touch and lands only after the swap): on file 1 of a reveal day its
+## words swap in place to today's. Once per shift; later files always show today's words.
+func _touch_file() -> void:
+	if _file_touched or _overlay.visible:  # a hover under a card (intro, directive) is not a touch
+		return
+	var was := _file_level()
+	_file_touched = true
+	if was != "" and case_index < sim.cases.size():
+		_file_text.text = _file_bb(sim.cases[case_index])
+
+
 ## Hover or click on the file's price (a [url=price] link from calibration "years" on).
 func _inspect_price(meta: Variant, how := "hover") -> bool:
 	if String(meta) != "price" or case_index >= sim.cases.size() or not sim.heartbeat_active():
 		return false
+	_touch_file()
 	var req: Dictionary = sim.cases[case_index]["request"]
 	var beats := int(sim.content["calibration"]["heartbeat"].get("beats", 3))
 	var started := _heartbeat.play(sim.heartbeat_bpm(float(req["years_cost"])), beats)
@@ -1038,6 +1119,7 @@ func _conclude_current() -> void:
 	if _overlay.visible or case_index >= sim.cases.size() or not sim.is_concluded(sim.cases[case_index]):
 		return
 	var c: Dictionary = sim.cases[case_index]
+	_touch_file()  # belt: the departing file always reads today's words
 	var old_text := String(_file_text.text)
 	_show_consequence(sim.consequence_line(sim.conclude(c)))  # nobody stamped it: clears the line
 	_play_stamp("concluded", old_text, 1.0, true)
@@ -1060,6 +1142,7 @@ func _stamp(verdict: String) -> void:
 	# Her years are already spent: the file came pre-stamped and nobody can stamp it again (slice 1b).
 	if sim.is_concluded(c):
 		return
+	_touch_file()  # a stamp hotkey with no hover/focus still lands under today's words
 	var old_text := String(_file_text.text)
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
 	var entry := sim.decide(c, verdict)
@@ -1067,7 +1150,7 @@ func _stamp(verdict: String) -> void:
 	if not _heartbeat.is_flatlining():
 		_heartbeat.stop()  # the next price beats at its own pace; a flatline plays out
 	# A death gets no approval chime: the thunk, then (once the heartbeat exists) the flatline.
-	_stamp_sound.play_stamp(verdict, 0.0 if dies else _chime_hz)
+	_stamp_sound.play_stamp(verdict, 0.0 if dies else _chime_hz, _jingle_hz, StampSound.heart_blend(sim.day, _heart_full_day))
 	if dies and sim.heartbeat_active():
 		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
 	_play_stamp(verdict, old_text, old_wear, dies)
@@ -1107,11 +1190,10 @@ func _peek() -> void:
 		_update_status()
 
 
-## The Glass button's words: "Look into the Glass (1 left)  (G)", the count from ShiftSim.glass_peeks_left_label
-## (data/glass.json peeks_left), "(0 left)" once the shift's one peek is spent.
+## The Glass button's words from data/glass.json via ShiftSim.glass_button_label:
+## "Look into the Glass: 1 look today  (G)", then "...: looked today  (G)" once the shift's one peek is spent.
 func _update_glass_button() -> void:
-	var left := sim.glass_peeks_left_label()
-	_glass_btn.text = "Look into the %s%s  (G)" % [sim.glass_noun(), " " + left if left != "" else ""]
+	_glass_btn.text = sim.glass_button_label()
 
 
 ## A Glass line with its "Yesterday: " cue when it is about last shift's stamp (ShiftSim.glass_yesterday_cue).
@@ -1162,8 +1244,9 @@ func _show_directive() -> void:
 	if not last.is_empty():
 		var slip := sim.citation(last)
 		if not slip.is_empty():
-			txt = "[color=#%s]%s[/color]\n\n%s" % [C_CITATION.to_html(false), _citation_bbcode(slip, sim.cases.size()), txt]
+			txt = "[color=#%s]%s[/color]\n\n%s" % [GameSkin.SEALED_CITATION.to_html(false), _citation_bbcode(slip, sim.cases.size()), txt]
 	_overlay_text.text = txt
+	_set_sealed(true)
 	_clear_overlay_buttons()
 	var opts: Array = d.get("options", [])
 	# Directive labels are long: stack them so three options fit the card's width.
@@ -1174,6 +1257,45 @@ func _show_directive() -> void:
 		_overlay_buttons.add_child(_button(key_tag + sim.option_label(opts[i]), func(): _directive_chosen(oid)))
 	_overlay.visible = true
 	_dim.visible = true
+
+
+## The directive card's sealed room: dark panel, light ink, one blinking light, and the text typed in from the
+## first character (SEALED_TYPE_PER_CHAR each, capped at SEALED_TYPE_MAX). Off restores the pastel card at
+## once: ink back, every character shown, the typing stopped. The option buttons work throughout.
+func _set_sealed(on: bool) -> void:
+	_sealed_room.visible = on
+	GameSkin.set_rich_ink(_overlay_text, GameSkin.SEALED_INK if on else C_INK)
+	if _type_tween:
+		_type_tween.kill()
+		_type_tween = null
+	_overlay_text.visible_characters = -1
+	if not on:
+		return
+	var n := _overlay_text.get_total_character_count()
+	if n <= 0:
+		return
+	_overlay_text.visible_ratio = 0.0
+	_type_tween = create_tween()
+	_type_tween.tween_property(_overlay_text, "visible_ratio", 1.0, type_time(n))
+	_type_tween.tween_callback(func() -> void: _overlay_text.visible_characters = -1)
+
+
+## How long a sealed-room text of n characters takes to type in.
+static func type_time(n: int) -> float:
+	return minf(maxf(n, 0) * GameSkin.SEALED_TYPE_PER_CHAR, GameSkin.SEALED_TYPE_MAX)
+
+
+## True while the directive is still typing in.
+func is_typing() -> bool:
+	return _type_tween != null and _type_tween.is_valid() and _type_tween.is_running()
+
+
+## Shows the whole directive at once (a click, a tap or Enter while it types).
+func finish_typing() -> void:
+	if _type_tween:
+		_type_tween.kill()
+		_type_tween = null
+	_overlay_text.visible_characters = -1
 
 
 func _directive_chosen(option_id: String) -> void:
@@ -1196,6 +1318,7 @@ func _show_summary() -> void:
 	if not named.is_empty():
 		txt += "\n\n[i]%s[/i]" % _bb_escape("\n".join(named))
 	_overlay_text.text = txt + "[/center]"
+	_interlude.open(sim.smog())  # between shifts, the robot sweeps outside behind the card
 	_clear_overlay_buttons()
 	if sim.is_finished():
 		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_ending))
@@ -1212,10 +1335,12 @@ static func _bb_escape(t: String) -> String:
 
 
 func _show_ending() -> void:
+	_lounge.stop()  # the ending's sky, names and heartbeats play in silence
 	_set_overlay_full(true)
 	_show_roll_call(sim.roll_call())
 	var e := sim.ending()
-	var txt := "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(String(e["title"])), _bb_escape(String(e["text"]))]
+	# The blank line under the title is EMBLEM_LINE_FONT tall: the ending's image (EndingEmblem) is drawn in it.
+	var txt := "[center][b]%s[/b]\n[font_size=%d] [/font_size]\n%s[/center]" % [_bb_escape(String(e["title"])), EMBLEM_LINE_FONT, _bb_escape(String(e["text"]))]
 	# "Your choices": what the clerk did, so the ending reads as a consequence (data/endings.json recap).
 	var lines := sim.recap()
 	lines.append_array(sim.flag_recap())
@@ -1223,6 +1348,8 @@ func _show_ending() -> void:
 		var title := String(sim.content["endings"].get("recap", {}).get("title", ""))
 		txt += "\n[center][color=#%s][font_size=%d]%s%s[/font_size][/color][/center]" % [C_RECAP.to_html(false), RECAP_FONT, ("[b]%s[/b]\n" % _bb_escape(title)) if title != "" else "", _bb_escape("\n".join(lines))]
 	_overlay_text.text = txt
+	_ending_emblem.kind = String(e.get("emblem", ""))
+	_ending_emblem.visible = EndingEmblem.KINDS.has(_ending_emblem.kind)
 	_clear_overlay_buttons()
 	_ending_button = _button(START_OVER_TEXT, func():
 		if _reveal_skippable():  # during the reveal the button reads "Skip" and shows the card at once
@@ -1266,7 +1393,7 @@ func _show_final_sky() -> void:
 ## the roll call's title, each DEAD name with one soft beat, the living and "And {n} others", the payoffs,
 ## Mira (flatline if she is dead), REVEAL_SILENCE, then the ending title and text.
 func _add_reveal(tw: Tween) -> void:
-	for t: Control in [_roll_payoff, _roll_named, _overlay_text]:
+	for t: Control in [_roll_payoff, _roll_named, _overlay_text, _ending_emblem]:
 		t.self_modulate.a = 0.0
 	var step := _reveal_dead_step()
 	_set_skip_label(true)  # from the first frame: the sky alone is part of the reveal
@@ -1282,6 +1409,7 @@ func _add_reveal(tw: Tween) -> void:
 	tw.tween_property(_roll_named, "self_modulate:a", 1.0, REVEAL_FADE)
 	tw.tween_interval(REVEAL_SILENCE)
 	tw.tween_property(_overlay_text, "self_modulate:a", 1.0, REVEAL_FADE)
+	tw.parallel().tween_property(_ending_emblem, "self_modulate:a", 1.0, REVEAL_FADE)  # with its title
 	tw.tween_callback(_set_skip_label.bind(false))
 	tw.tween_callback(SmokeTrace.say.bind("ending revealed"))
 
@@ -1361,6 +1489,7 @@ func _finish_reveal() -> void:
 	for t: Control in _ending_words():
 		t.modulate.a = 1.0
 		t.self_modulate.a = 1.0
+	_ending_emblem.self_modulate.a = 1.0
 	_roll_text.visible_characters = -1
 	_set_skip_label(false)
 	if not _heartbeat.is_flatlining():
@@ -1469,6 +1598,8 @@ func _update_status() -> void:
 	# The shift and the files still waiting (ShiftSim.status_line): the sky in the Glass panel shows the
 	# planet, the heartbeat is heard on the price.
 	_status.text = sim.status_line()
+	# Every score change passes here (stamp, Glass, directive, new shift): the loop's next phrase plays at it.
+	_lounge.bpm = sim.tempo_bpm()
 
 
 # --- Test contract (docs/TEST_CONTRACT.md) ---------------------------------------------------------

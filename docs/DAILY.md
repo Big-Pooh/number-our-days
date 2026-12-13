@@ -2,6 +2,31 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-13 — merged dev → main (2247 tests passing; web smoke not re-run today: today's changes are UI/audio drawn and synthesised in code; the deferred tempo-music browser-hitch check is still open)
+
+### For the owner (playtest #2)
+- Still READY for playtest #2 (the panel's 12-12 call stands); today's build adds mood, no rule changes. Please also note: did you notice the robot sweeping outside behind the end-of-shift card, and what was it doing? Can you hear the music speed up?
+- Known, queued next: on days 5/7 file 1's words jump to today's words in one frame when you move onto it (may look like a glitch; a type-in is next run); the music keeps playing behind the outside scene (a duck is queued); the spent City View button reads "looked today" (-> "seen today").
+- Held for your verdict (panel, all accept): the Milestone 1 ideas that would change the stamp check (ID card, discrepancy rule, shift timer), and the "one shift where the interface lies" (first candidate for the backlog reorganisation).
+- Still yours: clerk stake (docs/CLERK_STAKE.md), backlog reorganisation, Rubber Stamp "denied 0" rule.
+
+### Changelog (what a tester will notice, since the 12-12 merge)
+- Days 5 and 7: file 1 shows yesterday's words until you touch it, then today's (a stamp never lands under yesterday's words).
+- City View button: "Look into the City View: 1 look today  (G)"; the citation line names district: "Cited: {name}, District {district}."
+- Every approval rings a falling four-note chime whose low note turns into a heartbeat by shift 7.
+- Board directives arrive on a dark sealed-room card with one blinking red light, typing out (Enter or a click shows it at once).
+- Each ending has a small wordless picture under its title.
+- A quiet synthesised lounge loop plays under every shift, quickening from 70 BPM as your clock and citizens' years are spent; silent for the ending.
+- Between shifts, behind the end-of-shift card: outside the dome a small robot (a tray on two wheels with a broom) sweeps dust heaps; more heaps and a darker sky the dirtier the air, a seedling in clean air.
+
+### Panel summary (2026-12-13; full notes docs/panel/2026-12-13.md)
+- Designer: ship; duck the music under the interlude; status bar hidden under the summary is fine.
+- First-time player: the reveal swap jump reads as a bug (type it in); the robot is easy to miss (start it mid-sweep); shifts 2-4 still repeat.
+- Balance: no risk; tempo medians deny-all ~87, obedient ~97, approve-all ~104 (subtle gap); heaps 2-8 spread well; keep numbers for playtest #2.
+- Narrative: ship; "looked today" -> "seen today"; robot IP holds (never a cube, boot or pot, never pick up the seedling).
+- GTM: sealed-room card and robot sweep are clippable; reveal swap, late heartbeat and ending images are do-not-show; trailers from shifts 1-3 only.
+- Streamliner: P1 hold rule-check-changing Milestone 1 items; P2 "Panel polish 12-13" (two runs); P3 interface-lies shift waits for the reorganisation. ALL ACCEPTED by touched agents (conditions in the items).
+
 ## 2026-12-12 — merged dev → main (2056 tests passing; web: last smoke OK on 12-11 00:16Z (copy run); not re-run since: later changes are tests, audio shutdown and a display-only sim helper; no 12-11 daily merge: that day's evening runs hit the shutdown hang, now fixed)
 
 ### For the owner (playtest #2)

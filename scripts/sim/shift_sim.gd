@@ -260,7 +260,7 @@ func shift_summary() -> Array[String]:
 	return out
 
 
-## The end-of-shift card's cited-file line (data/shifts.json summary.cited_file, {name}): the latest UNNAMED
+## The end-of-shift card's cited-file line (data/shifts.json summary.cited_file, {name}, {district}): the latest UNNAMED
 ## file cited this shift, so a wrong stamp has a face (Playtest pass day 3, candidate 2). "" when none was
 ## cited, only a named citizen's was (she has her own line), or the key is missing/empty. Pure, no rng.
 func cited_summary_line() -> String:
@@ -270,7 +270,7 @@ func cited_summary_line() -> String:
 	for i in range(history.size() - 1, -1, -1):
 		var h: Dictionary = history[i]
 		if int(h["day"]) == day and bool(h.get("cited", false)) and not bool(h.get("named", false)):
-			return tpl.replace("{name}", String(h["name"]))
+			return tpl.replace("{name}", String(h["name"])).replace("{district}", str(int(h.get("district", 0))))
 	return ""
 
 
@@ -607,6 +607,30 @@ func heartbeat_bpm(years_cost: float) -> float:
 	return clampf(base + float(hb.get("bpm_per_year", 0)) * maxf(years_cost, 0.0), base, float(hb.get("bpm_max", base)))
 
 
+## The lounge music's tempo (data/calibration.json tempo): bpm_base on a fresh run, rising by bpm_per_clock_lost
+## for every point of the clerk's own clock already gone (START_CLOCK - clock) and by bpm_per_year_spent for
+## every year the clerk's approvals have taken from citizens (years_spent), capped at bpm_max. Never below
+## bpm_base, never falls during a run (neither input ever goes back). 0 when the data has no tempo. Pure, no rng.
+func tempo_bpm() -> float:
+	var t: Dictionary = content.get("calibration", {}).get("tempo", {})
+	if t.is_empty():
+		return 0.0
+	var base := float(t.get("bpm_base", 70))
+	var lost := maxf(float(START_CLOCK - int(scores["clock"])), 0.0)
+	var bpm := base + float(t.get("bpm_per_clock_lost", 0)) * lost + float(t.get("bpm_per_year_spent", 0)) * years_spent()
+	return clampf(bpm, base, maxf(float(t.get("bpm_max", base)), base))
+
+
+## Years the clerk's approvals have taken from citizens this run (sum of years_before - years_after over
+## approved history entries; concluded files and denials take none). Pure.
+func years_spent() -> float:
+	var total := 0.0
+	for e: Dictionary in history:
+		if String(e.get("verdict", "")) == "approve":
+			total += maxf(float(e.get("years_before", 0.0)) - float(e.get("years_after", 0.0)), 0.0)
+	return total
+
+
 func _named_start_years(citizen_id: String) -> float:
 	for n: Dictionary in content["citizens"]["named"]:
 		if n["id"] == citizen_id:
@@ -701,11 +725,29 @@ func glass_peeks_left() -> int:
 	return 0 if peeked_this_shift else 1
 
 
-## The Glass button's count (data/glass.json peeks_left, {n} = glass_peeks_left()), e.g. "(1 left)";
-## "" when the key is missing or empty. Pure, no rng.
+## The Glass button's count: data/glass.json peeks_left ({n} = glass_peeks_left()) while a look is left,
+## e.g. "1 look today"; peeks_spent once it is spent, e.g. "looked today" (missing or empty = peeks_left
+## with {n} = 0); "" when peeks_left is missing or empty. Pure, no rng.
 func glass_peeks_left_label() -> String:
-	var tpl := String(content.get("glass", {}).get("peeks_left", ""))
-	return tpl.replace("{n}", str(glass_peeks_left())) if tpl != "" else ""
+	var g: Dictionary = content.get("glass", {})
+	var tpl := String(g.get("peeks_left", ""))
+	if tpl == "":
+		return ""
+	var spent := String(g.get("peeks_spent", ""))
+	if glass_peeks_left() == 0 and spent != "":
+		return spent
+	return tpl.replace("{n}", str(glass_peeks_left()))
+
+
+## The Glass button's words (data/glass.json button, {glass} = glass_noun(), {left} = glass_peeks_left_label()),
+## e.g. "Look into the Glass: 1 look today  (G)". With no count, or no button template, the bare
+## "Look into the Glass  (G)". Pure, no rng.
+func glass_button_label() -> String:
+	var left := glass_peeks_left_label()
+	var tpl := String(content.get("glass", {}).get("button", ""))
+	if left == "" or tpl == "":
+		return "Look into the %s  (G)" % glass_noun()
+	return tpl.replace("{glass}", glass_noun()).replace("{left}", left)
 
 
 func peek_glass() -> bool:

@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- Between shifts, the end-of-shift card opens over the outside of the dome: a small robot (a tray on two wheels with a broom) sweeps dust heaps along the grey ground below the card for about 22 s, then rests. The sky is the City View's sky colour; dirtier air means more heaps and a darker ground, and with clean air a seedling waits where it stops. No extra key press: Next shift ends it.
+- Tempo music: a quiet synthesised lounge loop plays under every shift from the first file. It starts at 70 BPM and quickens as the clerk's own clock runs down and as approvals take citizens' years (about 88 BPM by the end for a clerk who denies everything, about 105 for one who approves everything). It changes tempo at the end of a phrase and goes silent for the ending.
+- Each ending now has its own small wordless picture under its title (a seedling in the robot's tray, an empty tray, a screen with a sun, a screen of static, a stamp, a chair), fading in with the title.
+- Board directives now arrive from a sealed room: a dark card with one blinking red light, the directive typing itself out (Enter or a click shows it at once).
+- The dome jingle: every approval now rings a falling four-note chime, and shift by shift its lowest note turns into a heartbeat (a bell on shift 1, half on shift 4, a full lub-dub by shift 7). A death still rings nothing.
+- Clearer copy: the Glass button now invites a look ("Look into the Glass: 1 look today  (G)", then "looked today") instead of counting a resource in double brackets, and the end-of-shift card says "Cited: {name}, District {district}." so two strangers with the same name are told apart.
+- The reveal is now something you do: on shifts 5 and 7 the first file still shows yesterday's words (Vitality pips, Comfort Credits) until you hover it, hover its price or stamp it; then they change in place to today's. A stamp never lands under the old words.
 - Under the hood: the game rules can now give a file's words at an earlier calibration level (groundwork for the reveal swapping a label under your cursor on days 5 and 7; nothing looks different yet).
 - Tests: the check that a sound voice hands its generator to the safe-release list when it leaves the scene now tests the behaviour (play, remove, inspect) instead of matching the source text.
 - Safer sound shutdown: a sound generator is now released only once the audio server has really let go of its playback (and never sooner than 1 s), and the game's quit path is tested by actually closing the window and pressing Quit.

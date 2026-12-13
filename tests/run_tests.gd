@@ -63,6 +63,7 @@ func _run() -> void:
 	_test_heartbeat_sim()
 	await _test_desk_heartbeat()
 	_test_reveal_swap()
+	await _test_desk_reveal_swap()
 	_test_web_export_config()
 	_test_smoke_trace()
 	_test_smoke_trace_stamp()
@@ -88,6 +89,15 @@ func _run() -> void:
 	_test_test_sh_error_grep()
 	_test_stamp_sound()
 	await _test_desk_stamp_sound()
+	_test_dome_jingle()
+	await _test_desk_dome_jingle()
+	_test_tempo_bpm()
+	_test_lounge_music()
+	await _test_desk_tempo_music()
+	_test_interlude_scene()
+	await _test_desk_interlude()
+	_test_sealed_room_pure()
+	await _test_desk_sealed_room()
 	await _test_desk_shake()
 	await _test_desk_hover_tilt()
 	await _test_desk_pip_legend()
@@ -130,6 +140,8 @@ func _run() -> void:
 	await _test_desk_payoffs()
 	_test_ending_sky_pure()
 	await _test_desk_ending_sky()
+	_test_ending_emblem_pure()
+	await _test_desk_ending_emblem()
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
@@ -1717,6 +1729,107 @@ func _test_reveal_swap() -> void:
 	check(not s3.years_as_number() and s3.years_as_number("years") and s3.years_line(c1, -1.0, "years").begins_with("Years left "), "reveal: on day 1 an explicit 'years' level shows the number")
 
 
+## Reveal swap in place, desk half (2026-12-12): on the reveal days file 1 shows yesterday's words until the
+## clerk touches it (card hover, price hover, or a stamp), then swaps in place; a stamp never lands under
+## yesterday's words; later files and other days show today's; the touched flag resets every shift start.
+func _desk_to_day(desk: Control, seed: int, target: int) -> void:
+	desk.sim = ShiftSim.new(content, seed)
+	desk._show_intro()
+	while desk.sim.day < target:
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			if desk.sim.is_concluded(desk.sim.cases[desk.case_index]):
+				desk._conclude_current()
+			else:
+				desk._stamp("deny")
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+		if desk.sim.day < target:
+			desk._show_intro()
+
+
+func _test_desk_reveal_swap() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	for target: int in [5, 7]:
+		# 1) Untouched file 1 shows yesterday's words; a card hover swaps them in place to today's.
+		_desk_to_day(desk, 7, target)
+		check(desk.sim.day == target and desk.sim.reveal_from_level() != "", "reveal desk: reached reveal day %d (day %d)" % [target, desk.sim.day])
+		desk._begin_cases()
+		var c: Dictionary = desk.sim.cases[0]
+		var lvl: String = desk.sim.reveal_from_level()
+		var old_line: String = desk.sim.years_line(c, -1.0, lvl)
+		var new_line: String = desk.sim.years_line(c)
+		check(old_line != new_line, "reveal desk: day %d yesterday's and today's years lines differ" % target)
+		check(desk.shown_years()["line"] == old_line and not desk.shown_file().contains(desk.sim.price_text(c["request"])) and desk.shown_file().contains("Price: " + desk.sim.price_text(c["request"], lvl)), "reveal desk: day %d untouched file 1 shows yesterday's years and price" % target)
+		var portrait_before: bool = desk._file_portrait.visible
+		desk._file_card.mouse_entered.emit()
+		check(desk.shown_years()["line"] == new_line and desk.shown_file().contains("Price: " + desk.sim.price_text(c["request"])), "reveal desk: day %d a card hover swaps file 1 to today's years and price in place" % target)
+		check(desk.case_index == 0 and desk._file_portrait.visible == portrait_before, "reveal desk: the swap keeps the same file (no new card)")
+		desk._file_card.mouse_entered.emit()
+		check(desk.shown_years()["line"] == new_line, "reveal desk: a second hover keeps today's words")
+		desk._stamp("deny")
+		var c2: Dictionary = desk.sim.cases[1]
+		check(desk.shown_years()["line"] == desk.sim.years_line(c2), "reveal desk: day %d file 2 shows today's words untouched" % target)
+		# 2) Stamp hotkey with no hover: the stamp lands under today's words (the departing file reads today's).
+		_desk_to_day(desk, 7, target)
+		desk._begin_cases()
+		c = desk.sim.cases[0]
+		check(desk.shown_years()["line"] == old_line, "reveal desk: day %d Start over shows yesterday's words again (flag reset)" % target)
+		var ev := InputEventKey.new()
+		ev.keycode = desk.KEY_DENY
+		ev.pressed = true
+		desk._unhandled_key_input(ev)
+		check(desk.case_index == 1 and desk.ghost_years()["line"] == new_line, "reveal desk: day %d a stamp hotkey with no hover lands under today's words (ghost '%s')" % [target, desk.ghost_years()["line"]])
+		# 3) Price hover alone also swaps.
+		_desk_to_day(desk, 7, target)
+		desk._begin_cases()
+		check(desk.shown_years()["line"] == old_line, "reveal desk: day %d untouched again before the price hover" % target)
+		desk._file_text.meta_hover_started.emit("price")
+		check(desk.shown_years()["line"] == new_line, "reveal desk: day %d hovering the price swaps the words" % target)
+		desk._heartbeat.stop()
+		# 4) The next shift starts untouched (flag reset at every shift start); no hover under the intro card.
+		desk._file_touched = true
+		desk._show_intro()
+		check(not desk._file_touched, "reveal desk: every shift start resets the touched flag")
+	# A hover while a card covers the desk is not a touch.
+	_desk_to_day(desk, 7, 5)
+	desk._file_card.mouse_entered.emit()
+	check(not desk._file_touched, "reveal desk: a hover under the intro card is not a touch")
+	desk._begin_cases()
+	check(desk.shown_years()["line"] == desk.sim.years_line(desk.sim.cases[0], -1.0, desk.sim.reveal_from_level()), "reveal desk: after the intro the file still waits at yesterday's words")
+	# Review 12-12 (code reviewer + QA): a pre-stamped (concluded) file 1 on a reveal day shows today's words,
+	# so its mark never lands under yesterday's. Forced: Mira's file moved to slot 0 with her years spent.
+	_desk_to_day(desk, 7, 5)
+	var mi := -1
+	for i in desk.sim.cases.size():
+		if bool(desk.sim.cases[i]["named"]):
+			mi = i
+	check(mi >= 0, "reveal desk: day 5 has a named file to force pre-stamped")
+	if mi >= 0:
+		var mc: Dictionary = desk.sim.cases[mi]
+		desk.sim.cases[mi] = desk.sim.cases[0]
+		desk.sim.cases[0] = mc
+		desk.sim.named_years[String(mc["citizen"])] = 0.0
+		desk._begin_cases()
+		check(desk.sim.is_concluded(mc) and desk.shown_years()["line"] == desk.sim.years_line(mc), "reveal desk: a pre-stamped file 1 shows today's words")
+		desk._conclude_current()
+		check(desk.case_index == 1 and desk.ghost_years()["line"] == desk.sim.years_line(mc), "reveal desk: a pre-stamped file 1 leaves under today's words")
+	# Non-reveal day: file 1 shows today's words untouched.
+	_desk_to_day(desk, 7, 6)
+	desk._begin_cases()
+	check(desk.sim.reveal_from_level() == "" and desk.shown_years()["line"] == desk.sim.years_line(desk.sim.cases[0]), "reveal desk: day 6 file 1 shows today's words untouched")
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
 ## Web export check (2026-12-03): the preset the daily export uses, and the export staying out of
 ## the per-run suite. The export itself runs in tools/export_web.sh (daily only, may SKIP).
 func _test_web_export_config() -> void:
@@ -3047,6 +3160,125 @@ func _test_stamp_sound() -> void:
 	check(Heartbeat.MIX_RATE == ToneVoice.MIX_RATE and StampSound.MIX_RATE == ToneVoice.MIX_RATE, "sound helper: one mix rate")
 
 
+func _diff(a: PackedFloat32Array, b: PackedFloat32Array) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(mini(a.size(), b.size()))
+	for i in out.size():
+		out[i] = a[i] - b[i]
+	return out
+
+
+## The dome jingle, rest (2026-12-13): on an approval the chime is followed by the rest of the jingle
+## (data/shifts.json stamp_sound.jingle_hz), and its low end turns from a bell into a heartbeat by
+## heart_full_day (7). Every approval stays the one-note approval's length (fast stamping, one sound).
+func _test_dome_jingle() -> void:
+	var ss: Dictionary = content["shifts"]["stamp_sound"]
+	var hz := float(ss["chime_hz"])
+	var jingle := PackedFloat32Array(ss.get("jingle_hz", []))
+	var bells := jingle.size() >= 1 and jingle.size() <= 4
+	for n in jingle:
+		bells = bells and n >= 200.0 and n <= 2000.0
+	check(bells, "dome jingle: data jingle_hz is 1-4 bell-range notes (got %s)" % [jingle])
+	check(jingle.size() == 3 and jingle[jingle.size() - 1] < jingle[0] and jingle[0] < hz, "dome jingle: four notes in all with the chime, falling to a low end")
+	check(int(ss.get("heart_full_day", 0)) == 7, "dome jingle: the low end is a heartbeat by shift 7 (data heart_full_day)")
+	check(StampSound.heart_blend(1, 7) == 0.0 and StampSound.heart_blend(7, 7) == 1.0 and StampSound.heart_blend(9, 7) == 1.0, "dome jingle: heart 0 on shift 1, 1 from shift 7 on")
+	check(is_equal_approx(StampSound.heart_blend(4, 7), 0.5) and StampSound.heart_blend(3, 7) < StampSound.heart_blend(4, 7), "dome jingle: the heartbeat grows shift by shift (shift 4 = half)")
+	check(StampSound.heart_blend(5, 1) == 0.0 and StampSound.heart_blend(5, 0) == 0.0 and StampSound.heart_blend(0, 7) == 0.0, "dome jingle: heart_full_day <= 1 never turns, and day 0 is a bell")
+	var rate := StampSound.MIX_RATE
+	var one := StampSound.stamp_samples(rate, "approve", hz)
+	var deny := StampSound.stamp_samples(rate, "deny", hz)
+	var same_len := true
+	var bounded := true
+	for h in [0.0, 0.5, 1.0]:
+		var smp := StampSound.jingle_samples(rate, "approve", hz, jingle, h)
+		same_len = same_len and smp.size() == one.size()
+		for v in smp:
+			bounded = bounded and absf(v) <= 1.0
+	check(same_len, "dome jingle: an approval is the one-note approval's length whatever the heart (one sound at a time)")
+	check(bounded, "dome jingle: samples stay within [-1, 1]")
+	var headroom := true
+	for h in [0.0, 0.5, 1.0]:
+		headroom = headroom and _peak(StampSound.jingle_samples(rate, "approve", hz, jingle, h), rate, 0.0, 2.0) < 0.95
+	check(headroom, "dome jingle: never pressed into the clamp (peak < 0.95 at every heart)")
+	check(StampSound.jingle_samples(rate, "deny", hz, jingle, 1.0) == deny, "dome jingle: a denial is just the thunk")
+	check(StampSound.jingle_samples(rate, "approve", 0.0, jingle, 1.0) == deny, "dome jingle: chime_hz 0 (a death) = no jingle, just the thunk")
+	check(StampSound.jingle_samples(rate, "maybe", hz, jingle, 0.0).is_empty(), "dome jingle: an unknown verdict is silent")
+	check(StampSound.jingle_samples(rate, "approve", hz, PackedFloat32Array(), 1.0) == one, "dome jingle: no notes = the one-note approval")
+	var full := StampSound.jingle_samples(rate, "approve", hz, jingle, 0.0)
+	check(full == StampSound.jingle_samples(rate, "approve", hz, jingle, 0.0), "dome jingle: samples are deterministic")
+	var second := int((StampSound.CHIME_DELAY + StampSound.JINGLE_STEP) * rate)
+	check(full.slice(0, second) == one.slice(0, second), "dome jingle: thunk and chime first, unchanged")
+	# Each note on its own (the jingle with it minus the jingle without it) rings at its pitch, in order.
+	var notes_ok := true
+	for k in jingle.size():
+		var with_k := StampSound.jingle_samples(rate, "approve", hz, jingle.slice(0, k + 1), 0.0)
+		var without := StampSound.jingle_samples(rate, "approve", hz, jingle.slice(0, k), 0.0)
+		var note := _diff(with_k, without)
+		var at := StampSound.CHIME_DELAY + StampSound.JINGLE_STEP * (k + 1)
+		var want := 2.0 * jingle[k] * 0.2
+		var got := _crossings(note, rate, at + 0.002, at + 0.202)
+		notes_ok = notes_ok and _check_soft(absf(got - want) <= want * 0.06 and _peak(note, rate, 0.0, at - 0.001) == 0.0 and _peak(note, rate, at, at + 0.05) > 0.1, "jingle note %d: %d crossings, want ~%d, starts at %.2f s" % [k + 1, got, roundi(want), at])
+	check(notes_ok, "dome jingle: each note rings at its pitch, one after another")
+	check(_peak(full, rate, one.size() / rate - 0.02, one.size() / rate) < 0.01, "dome jingle: every note has died away by the end (no click)")
+	# The low end: heart 0 = a bell at the last note's pitch, heart 1 = a heartbeat lub-dub at the
+	# heartbeat's own pitch with no bell left, heart 0.5 = both, each half as loud.
+	var rest := jingle.slice(0, jingle.size() - 1)
+	var at_low := StampSound.CHIME_DELAY + StampSound.JINGLE_STEP * jingle.size()
+	var base := StampSound.jingle_samples(rate, "approve", hz, rest, 0.0)
+	var bell := _diff(StampSound.jingle_samples(rate, "approve", hz, jingle, 0.0), base)
+	var heart := _diff(StampSound.jingle_samples(rate, "approve", hz, jingle, 1.0), base)
+	var half := _diff(StampSound.jingle_samples(rate, "approve", hz, jingle, 0.5), base)
+	var bell_x := _crossings(bell, rate, at_low + 0.002, at_low + 0.102)
+	var heart_x := _crossings(heart, rate, at_low + 0.002, at_low + 0.102)
+	var lub_want := 2.0 * Heartbeat.LUB_HZ * 0.1
+	check(absf(bell_x - 2.0 * jingle[jingle.size() - 1] * 0.1) <= 4.0, "dome jingle: on shift 1 the low end is a bell (%d crossings)" % bell_x)
+	check(absf(heart_x - lub_want) <= 3.0, "dome jingle: on shift 7 the low end is a heartbeat's lub at Heartbeat.LUB_HZ (%d crossings, want ~%d)" % [heart_x, roundi(lub_want)])
+	check(_peak(heart, rate, at_low, at_low + 0.05) > _peak(bell, rate, at_low, at_low + 0.05), "dome jingle: the heartbeat thumps louder than the bell it replaces")
+	var dub_at := at_low + StampSound.HEART_DUB_S
+	check(_peak(heart, rate, dub_at, dub_at + 0.03) > 0.3 and _peak(heart, rate, dub_at - 0.02, dub_at - 0.001) < _peak(heart, rate, dub_at, dub_at + 0.03), "dome jingle: the heartbeat has its dub")
+	var half_ok := true
+	for i in range(int(at_low * rate), int((at_low + 0.3) * rate)):
+		half_ok = half_ok and absf(half[i] - 0.5 * (bell[i] + heart[i])) < 0.002
+	check(half_ok, "dome jingle: halfway (shift 4) the low end is half bell, half heartbeat")
+
+
+func _test_desk_dome_jingle() -> void:
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	var ss: Dictionary = content["shifts"]["stamp_sound"]
+	var jingle := PackedFloat32Array(ss["jingle_hz"])
+	var snd: StampSound = desk._stamp_sound
+	check(desk._jingle_hz == jingle and desk._heart_full_day == int(ss["heart_full_day"]), "desk dome jingle: notes and heart_full_day come from data")
+	var one_len := StampSound.stamp_samples(StampSound.MIX_RATE, "approve", float(ss["chime_hz"])).size()
+	var denials := 0
+	for target: int in [1, 4, 7]:
+		_desk_to_day(desk, 7, target)
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size() and (desk.sim.approval_kills(desk.sim.cases[desk.case_index]) or desk.sim.is_concluded(desk.sim.cases[desk.case_index])):
+			if desk.sim.is_concluded(desk.sim.cases[desk.case_index]):
+				desk._conclude_current()
+			else:
+				desk._stamp("deny")
+		check(desk.case_index < desk.sim.cases.size(), "desk dome jingle: day %d has a file whose approval kills nobody" % target)
+		desk._stamp("approve")
+		await process_frame
+		var want_h := StampSound.heart_blend(target, 7)
+		check(snd.last_verdict == "approve" and snd.last_jingle == jingle and is_equal_approx(snd.last_heart, want_h), "desk dome jingle: day %d an approval rings the jingle, low end %.2f heartbeat (got %.2f)" % [target, want_h, snd.last_heart])
+		check(snd._frames.size() == one_len, "desk dome jingle: day %d one sound's length, never longer" % target)
+		desk._stamp_sound.stop()
+		while desk.case_index < desk.sim.cases.size() and desk.sim.is_concluded(desk.sim.cases[desk.case_index]):
+			desk._conclude_current()
+		if desk.case_index >= desk.sim.cases.size():
+			continue
+		desk._stamp("deny")
+		await process_frame
+		denials += 1
+		check(snd.last_verdict == "deny" and snd.last_jingle.is_empty() and snd.last_heart == 0.0, "desk dome jingle: day %d a denial rings no jingle" % target)
+		desk._stamp_sound.stop()
+	desk.queue_free()
+	await process_frame
+
 func _test_desk_stamp_sound() -> void:
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	var desk := packed.instantiate()
@@ -3391,8 +3623,12 @@ func _test_desk_shift_summary() -> void:
 ## (summary.cited_file), and the Glass button says how many looks are left (glass.json peeks_left).
 func _test_cited_summary_line() -> void:
 	var tpl := String(content["shifts"].get("summary", {}).get("cited_file", ""))
-	check(tpl == "On your record: {name}.", "summary.cited_file is the exact line with {name} (%s)" % tpl)
-	check(String(content["glass"].get("peeks_left", "")) == "({n} left)", "glass.json peeks_left is the exact '({n} left)'")
+	# INTENT CHANGE 2026-12-13 (Glass button and citation copy, daily panel 12-12): was "On your record: {name}." and
+	# "({n} left)"; still exact pins, now with the district (duplicate names) and the invitation wording.
+	check(tpl == "Cited: {name}, District {district}.", "summary.cited_file is the exact line with {name} and {district} (%s)" % tpl)
+	check(String(content["glass"].get("peeks_left", "")) == "{n} look today", "glass.json peeks_left is the exact '{n} look today'")
+	check(String(content["glass"].get("peeks_spent", "")) == "looked today", "glass.json peeks_spent is the exact 'looked today'")
+	check(String(content["glass"].get("button", "")) == "Look into the {glass}: {left}  (G)", "glass.json button is the exact 'Look into the {glass}: {left}  (G)'")
 	# A clean shift names nobody; before any decision too.
 	var clean := ShiftSim.new(Content.load_all(), 77)
 	clean.start_shift()
@@ -3410,6 +3646,7 @@ func _test_cited_summary_line() -> void:
 		sim.start_shift()
 		fresh_ok = fresh_ok and _check_soft(sim.cited_summary_line() == "", "day %d: a new shift starts with no cited line" % sim.day)
 		var last_wrong := ""
+		var last_district := 0
 		var mira_wrong := false
 		for c: Dictionary in sim.cases:
 			var correct := Rules.correct_verdict(c, sim.shift["rules"])
@@ -3420,11 +3657,12 @@ func _test_cited_summary_line() -> void:
 			elif d % 2 == 0:
 				sim.decide(c, wrong)
 				last_wrong = String(c["name"])
+				last_district = int(c["district"])
 			else:
 				sim.decide(c, correct)
 		if last_wrong != "":
 			seen += 1
-			latest_ok = latest_ok and _check_soft(sim.cited_summary_line() == tpl.replace("{name}", last_wrong), "day %d: names the latest cited stranger (%s)" % [sim.day, sim.cited_summary_line()])
+			latest_ok = latest_ok and _check_soft(sim.cited_summary_line() == tpl.replace("{name}", last_wrong).replace("{district}", str(last_district)) and last_district >= 1 and not sim.cited_summary_line().contains("{"), "day %d: names the latest cited stranger (%s)" % [sim.day, sim.cited_summary_line()])
 		elif mira_wrong:
 			mira_ok = mira_ok and _check_soft(sim.cited_summary_line() == "", "day %d: only Mira cited -> no cited line" % sim.day)
 		sim.choose_directive("comply")
@@ -3449,6 +3687,15 @@ func _test_cited_summary_line() -> void:
 	for c: Dictionary in bare.cases:
 		bare.decide(c, "deny" if Rules.correct_verdict(c, bare.shift["rules"]) == "approve" else "approve")
 	check(bare.cited_summary_line() == "" and bare.glass_peeks_left_label() == "", "missing cited_file / peeks_left: no line, no count")
+	check(bare.glass_button_label() == "Look into the %s  (G)" % bare.glass_noun(), "missing peeks_left: the bare button words, no count (%s)" % bare.glass_button_label())
+	# Missing peeks_spent: the spent count falls back to peeks_left with {n} = 0; missing button: the bare words.
+	var nospent_content: Dictionary = Content.load_all().duplicate(true)
+	(nospent_content["glass"] as Dictionary).erase("peeks_spent")
+	(nospent_content["glass"] as Dictionary).erase("button")
+	var ns := ShiftSim.new(nospent_content, 77)
+	ns.start_shift()
+	ns.peek_glass()
+	check(ns.glass_peeks_left_label() == "0 look today" and ns.glass_button_label() == "Look into the %s  (G)" % ns.glass_noun(), "missing peeks_spent / button: '0 look today', bare button words")
 	# Peeks left: 1, then 0 after the one peek, back to 1 next shift.
 	var p := ShiftSim.new(Content.load_all(), 77)
 	p.start_shift()
@@ -3460,7 +3707,21 @@ func _test_cited_summary_line() -> void:
 	p.choose_directive("comply")
 	p.end_shift()
 	p.start_shift()
-	check(one == "(1 left)" and zero == "(0 left)" and p.glass_peeks_left_label() == "(1 left)", "peeks left: (1 left) -> (0 left) after the peek -> (1 left) next shift")
+	check(one == "1 look today" and zero == "looked today" and p.glass_peeks_left_label() == "1 look today", "peeks left: 1 look today -> looked today after the peek -> 1 look today next shift")
+	# Two generated citizens with the same name in one shift: the cited line tells them apart by district.
+	var dup := ShiftSim.new(Content.load_all(), 77)
+	dup.start_shift()
+	var strangers: Array = dup.cases.filter(func(k: Dictionary) -> bool: return not bool(k["named"]))
+	var twin_a: Dictionary = strangers[0]
+	var twin_b: Dictionary = strangers[1]
+	twin_b["name"] = String(twin_a["name"])
+	twin_a["district"] = 2
+	twin_b["district"] = 6
+	dup.decide(twin_a, "deny" if Rules.correct_verdict(twin_a, dup.shift["rules"]) == "approve" else "approve")
+	var line_a := dup.cited_summary_line()
+	dup.decide(twin_b, "deny" if Rules.correct_verdict(twin_b, dup.shift["rules"]) == "approve" else "approve")
+	var line_b := dup.cited_summary_line()
+	check(line_a == "Cited: %s, District 2." % twin_a["name"] and line_b == "Cited: %s, District 6." % twin_a["name"] and line_a != line_b, "same-named strangers: the cited line tells them apart by district (%s / %s)" % [line_a, line_b])
 
 
 func _test_desk_cited_and_peeks_left() -> void:
@@ -3471,7 +3732,7 @@ func _test_desk_cited_and_peeks_left() -> void:
 	desk._title_screen.begin_button.pressed.emit()
 	await process_frame
 	# QA: the placeholder label set at build time is replaced before the desk shows.
-	check(String(desk._glass_btn.text).ends_with("(1 left)  (G)"), "after Begin the Glass button already shows the count (%s)" % desk._glass_btn.text)
+	check(String(desk._glass_btn.text).ends_with(": 1 look today  (G)"), "after Begin the Glass button already shows the count (%s)" % desk._glass_btn.text)
 	var btn_ok := true
 	var fits := true
 	var card_ok := true
@@ -3481,10 +3742,10 @@ func _test_desk_cited_and_peeks_left() -> void:
 		desk._show_intro()
 		await process_frame
 		var col: Control = desk._glass_btn.get_parent()
-		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s (1 left)  (G)" % sim.glass_noun(), "day %d: Glass button '%s'" % [sim.day, desk._glass_btn.text])
+		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s: 1 look today  (G)" % sim.glass_noun() and String(desk._glass_btn.text).count("(") == 1, "day %d: Glass button '%s'" % [sim.day, desk._glass_btn.text])
 		desk._peek()
 		await process_frame
-		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s (0 left)  (G)" % sim.glass_noun() and desk._glass_btn.disabled, "day %d: after the peek the button says (0 left) and is off" % sim.day)
+		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s: looked today  (G)" % sim.glass_noun() and desk._glass_btn.disabled, "day %d: after the peek the button says looked today and is off" % sim.day)
 		fits = fits and _check_soft(desk._glass_btn.get_combined_minimum_size().x <= col.size.x, "day %d: Glass button text fits its column" % sim.day)
 		# Wrong verdicts on every file: the summary names the latest cited stranger, before Mira's line.
 		for c: Dictionary in sim.cases:
@@ -3499,7 +3760,7 @@ func _test_desk_cited_and_peeks_left() -> void:
 		var named := sim.named_summary_lines()
 		card_ok = card_ok and _check_soft(cited != "" and txt.contains(cited) and (named.is_empty() or txt.find(cited) < txt.find(named[0])), "day %d: summary shows '%s' before Mira's line" % [sim.day, cited])
 		fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: summary with the cited line fits without scrolling" % sim.day)
-	check(btn_ok, "Glass button reads (1 left) at every shift start and (0 left) after the peek")
+	check(btn_ok, "Glass button reads '1 look today' (one bracket group) at every shift start and 'looked today' after the peek")
 	check(card_ok, "every shift summary names the latest cited stranger, before Mira's line")
 	check(fits, "Glass button and the summary with a cited line fit at every shift (1280x720)")
 	# Worst case: the longest generated-name length plus 3 letters as the cited name, with Mira's most worn line.
@@ -3526,7 +3787,7 @@ func _test_desk_cited_and_peeks_left() -> void:
 	_skip_reveal(desk)
 	desk.handle_key(KEY_ENTER)
 	await process_frame
-	check(String(desk._glass_btn.text).contains("(1 left)"), "Start over: the Glass button says (1 left) again")
+	check(String(desk._glass_btn.text).ends_with(": 1 look today  (G)"), "Start over: the Glass button says 1 look today again")
 	desk.queue_free()
 	await process_frame
 
@@ -4751,17 +5012,24 @@ func _test_desk_visible_years() -> void:
 	var approvals := 0
 	var denials := 0
 	var detail := ""
+	var reveals := 0
 	for day in SLICE_DAYS:
 		desk._show_intro()
 		desk._begin_cases()
 		while desk.case_index < desk.sim.cases.size():
 			var c: Dictionary = desk.sim.cases[desk.case_index]
 			var line: String = desk.sim.years_line(c)
-			# INTENT CHANGE (Test contract slice 1, 2026-12-10): the years line is read through
-			# desk.shown_years() (exact equality, stricter than contains), not the glyph text.
-			if desk.shown_years()["line"] != line:
+			# INTENT CHANGE (Reveal swap in place, desk half, 2026-12-12; the item allows migrating this check): on
+			# a reveal day (reveal_from_level() != "") file 1 shows YESTERDAY's years line until first touched, so
+			# the untouched file is compared with that level's line; every other file with today's. Same exact
+			# comparison via desk.shown_years(); stricter: both reveal days must have been seen (reveals == 2).
+			var reveal_lvl: String = desk.sim.reveal_from_level() if desk.case_index == 0 else ""
+			if reveal_lvl != "":
+				reveals += 1
+			var shown_line: String = desk.sim.years_line(c, -1.0, reveal_lvl)
+			if desk.shown_years()["line"] != shown_line:
 				shown = false
-				detail = "day %d file %d lacks '%s'" % [desk.sim.day, desk.case_index + 1, line]
+				detail = "day %d file %d lacks '%s'" % [desk.sim.day, desk.case_index + 1, shown_line]
 			var note: String = desk.sim.request_note(c)
 			if bool(c["named"]):
 				# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_file() (the displayed text has the escapes undone, so the note is matched as the player reads it instead of in its escaped [lb] form); same comparison.
@@ -4780,7 +5048,7 @@ func _test_desk_visible_years() -> void:
 				kept = kept and ghost == line
 		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 		desk._directive_chosen(d["options"][0]["id"])
-	check(shown, "years UI: every file on every shift shows its years line (%s)" % detail)
+	check(shown and reveals == 2, "years UI: every file on every shift shows its years line (%s; %d reveal files)" % [detail, reveals])
 	# Fast stamping: a second approval inside TICK_TIME shows the second file's count, not the first's.
 	desk.sim = ShiftSim.new(content, 9)
 	desk._show_intro()
@@ -4974,6 +5242,7 @@ func _test_desk_death() -> void:
 	var mira_dead_seen := false
 	var marks_ok := true
 	var chime_ok := true
+	var no_jingle_ok := true  # dome jingle (2026-12-13): added check, a death rings none of the jingle
 	var flat_ok := true
 	var flat_any := false
 	var others_ok := true
@@ -5017,6 +5286,7 @@ func _test_desk_death() -> void:
 				if not ok:
 					detail = "day %d file %d mark '%s'" % [desk.sim.day, desk.case_index, desk._stamp_mark.text]
 				chime_ok = chime_ok and is_zero_approx(desk._stamp_sound.last_chime_hz)
+				no_jingle_ok = no_jingle_ok and desk._stamp_sound.last_jingle.is_empty() and desk._stamp_sound.last_heart == 0.0
 				var want_flat: bool = desk.sim.heartbeat_active()
 				flat_ok = flat_ok and (desk._heartbeat.flatlines == flat_before + (1 if want_flat else 0))
 				flat_any = flat_any or want_flat
@@ -5033,6 +5303,7 @@ func _test_desk_death() -> void:
 	check(mark_fits, "death UI: the dead mark (even at its slam scale) is no wider than the stamped file at 1280x720")
 	check(marks_ok, "death UI: the killing approval inks the dead mark (today's retired label) in grey (%s)" % detail)
 	check(chime_ok, "death UI: a death gets the thunk but no approval chime")
+	check(no_jingle_ok, "death UI: a death rings none of the dome jingle (no notes, no heartbeat low end)")
 	check(flat_ok and flat_any, "death UI: the heartbeat flatlines on a death from the heartbeat level on, and only then")
 	check(mira_dead_seen, "death UI: when Mira's last years go, her face greys on the stamped file and in the Glass")
 	check(others_ok, "death UI: other approvals keep APPROVED, colour, chime and no flatline")
@@ -6800,6 +7071,7 @@ func _test_desk_pip_legend() -> void:
 	var without := 0
 	var rings := 0
 	var ring_bad := 0
+	var reveal_legend := 0
 	var style_tags := RegEx.create_from_string("\\[/?(font_size|color)[^\\]]*\\]")
 	var ok := true
 	var detail := ""
@@ -6814,12 +7086,19 @@ func _test_desk_pip_legend() -> void:
 			# the pip shapes read back as glyphs and the size/colour tags removed. Stricter: the ring checks below.
 			var raw := String(desk._file_text.text)
 			var txt := style_tags.sub(PipShapes.to_glyphs(raw), "", true)
-			var line: String = desk.sim.years_line(c)
-			var want: bool = not desk.sim.years_as_number() and line.contains(ShiftSim.PIP_STAKE)
+			# INTENT CHANGE (Reveal swap in place, desk half, 2026-12-12; the item allows migrating this check):
+			# "never once the years are a number" now means the number the file SHOWS: an untouched file 1 on a reveal
+			# day shows yesterday's level (day 5: pips + legend under 'retired'), so want/line/tint use that level.
+			# Same comparisons; stricter: the day-5 reveal file must carry the legend (reveal_legend == 1).
+			var lvl: String = desk.sim.reveal_from_level() if desk.case_index == 0 else ""
+			var line: String = desk.sim.years_line(c, -1.0, lvl)
+			var want: bool = not desk.sim.years_as_number(lvl) and line.contains(ShiftSim.PIP_STAKE)
+			if lvl != "" and want:
+				reveal_legend += 1
 			var has := txt.contains(legend)
 			if want:
 				# The legend's ring is the same shape, size and tint as the Vitality ring, never the letter "o".
-				var ring := PipShapes.tag(ShiftSim.PIP_STAKE, desk._pip_tint(c))
+				var ring := PipShapes.tag(ShiftSim.PIP_STAKE, desk._pip_tint(c, lvl))
 				var p_at := raw.find("Price: ")
 				var r_at := raw.find(ring, p_at)
 				rings += 1
@@ -6842,7 +7121,7 @@ func _test_desk_pip_legend() -> void:
 			desk._stamp("deny")
 		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 		desk._directive_chosen(d["options"][0]["id"])
-	check(ok and with_legend > 0 and without > 0, "pip legend: shown on the Price line of every file with a hollow pip, never once the years are a number (%d with, %d without) %s" % [with_legend, without, detail])
+	check(ok and with_legend > 0 and without > 0 and reveal_legend == 1, "pip legend: shown on the Price line of every file with a hollow pip, never once the years are a number (%d with, %d without, %d on a reveal file) %s" % [with_legend, without, reveal_legend, detail])
 	check(rings == with_legend and ring_bad == 0, "pip legend: its ring is the Vitality ring's shape, size and tint, before the small muted words, never the letter (%d of %d bad)" % [ring_bad, rings])
 	desk._stop_shake()
 	desk.queue_free()
@@ -7012,5 +7291,476 @@ func _test_desk_crt() -> void:
 	# The title screen and the ending card sit under it too: the layer is a child of the desk root, not of a panel.
 	check(not (desk._overlay as Node).is_ancestor_of(crt) and not (desk._title_screen == null or (desk._title_screen as Node).is_ancestor_of(crt)),
 		"crt: not inside the overlay card or the title screen")
+	desk.queue_free()
+	await process_frame
+
+
+# ---------- Board directives: the sealed room (2026-12-13) ----------
+
+func _test_sealed_room_pure() -> void:
+	check(SealedRoom.lit_at(0.0) and SealedRoom.lit_at(GameSkin.SEALED_BLINK_ON * 0.5), "sealed room: the light is on at the start of its cycle")
+	check(not SealedRoom.lit_at(GameSkin.SEALED_BLINK_ON + 0.01) and not SealedRoom.lit_at(GameSkin.SEALED_BLINK_PERIOD - 0.01), "sealed room: the light is off for the rest of its cycle")
+	check(SealedRoom.lit_at(GameSkin.SEALED_BLINK_PERIOD) and SealedRoom.lit_at(GameSkin.SEALED_BLINK_PERIOD * 3.0 + 0.01), "sealed room: the light blinks again every period")
+	check(GameSkin.SEALED_BLINK_ON > 0.0 and GameSkin.SEALED_BLINK_ON < GameSkin.SEALED_BLINK_PERIOD, "sealed room: the light is both on and off in a cycle (it blinks)")
+	check(_contrast(GameSkin.SEALED_INK, GameSkin.SEALED_BG) >= 7.0, "sealed room: directive ink on the dark room >= 7:1 (%.1f)" % _contrast(GameSkin.SEALED_INK, GameSkin.SEALED_BG))
+	check(_contrast(GameSkin.SEALED_CITATION, GameSkin.SEALED_BG) >= 4.5, "sealed room: the citation red on the dark room >= 4.5:1 (%.1f)" % _contrast(GameSkin.SEALED_CITATION, GameSkin.SEALED_BG))
+	check(GameSkin.SEALED_BG.get_luminance() < 0.15, "sealed room: the room is dark")
+	var desk_script: GDScript = load("res://scripts/ui/desk.gd")
+	check(is_equal_approx(desk_script.type_time(10), 10 * GameSkin.SEALED_TYPE_PER_CHAR), "sealed room: a short directive types at SEALED_TYPE_PER_CHAR per character")
+	check(is_equal_approx(desk_script.type_time(100000), GameSkin.SEALED_TYPE_MAX) and desk_script.type_time(0) == 0.0, "sealed room: typing never takes longer than SEALED_TYPE_MAX")
+
+
+func _test_desk_sealed_room() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	var pastel: StyleBoxFlat = desk._overlay.get_theme_stylebox("panel")
+	desk._show_intro()
+	check(not desk._sealed_room.visible and desk._overlay_text.get_theme_color("default_color") == desk.C_INK, "sealed room: the intro card is the pastel card")
+	desk._begin_cases()
+	while desk.case_index < desk.sim.cases.size() - 1:
+		desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+	var last: Dictionary = desk.sim.cases[desk.case_index]
+	desk._stamp("deny" if Rules.correct_verdict(last, desk.sim.shift["rules"]) == "approve" else "approve")  # a citation on the card too
+	check(desk._overlay.visible and desk._sealed_room.visible and desk._sealed_room.is_visible_in_tree(), "sealed room: the directive card is the sealed room")
+	check(desk._overlay_text.get_theme_color("default_color") == GameSkin.SEALED_INK, "sealed room: the directive is in light ink")
+	check(String(desk._overlay_text.text).contains("[color=#%s]" % GameSkin.SEALED_CITATION.to_html(false)) and not String(desk._overlay_text.text).contains("[color=#%s]" % desk.C_CITATION.to_html(false)), "sealed room: the repeated citation uses the lifted red")
+	check(desk._overlay.get_theme_stylebox("panel") == pastel, "sealed room: the card's own box is untouched (the room paints over it)")
+	check(desk._sealed_room.bleed == float(desk.MARGIN) and desk._sealed_room.corner == float(desk.OVERLAY_CORNER), "sealed room: the room covers the whole card, border included")
+	var lc: Vector2 = desk._sealed_room.light_centre()
+	check(lc.y - SealedRoom.LIGHT_R * 2.2 >= -desk._sealed_room.bleed and lc.y + SealedRoom.LIGHT_R * 2.2 <= 0.0 and is_equal_approx(lc.x, desk._sealed_room.size.x * 0.5), "sealed room: one light at the top centre, inside the card's top margin (never over the words)")
+	check(desk._sealed_room.is_processing(), "sealed room: the light blinks while the room is shown")
+	check(desk._sealed_room.is_lit(), "sealed room: the light is on when the room opens")
+	check(desk._overlay_text.visible_characters_behavior == TextServer.VC_CHARS_AFTER_SHAPING, "sealed room: the text is laid out whole before it types in (centred lines never shift)")
+	# Typed out: the text starts hidden and types in, but the card's words are all there (contract) and the options work.
+	var full: String = desk.shown_card()
+	check(desk.is_typing() and desk._overlay_text.visible_ratio < 0.5, "sealed room: the directive starts typing in (ratio %.2f)" % desk._overlay_text.visible_ratio)
+	check(full.contains("Directive from the Board") and full.contains(String(content["shifts"]["citation_slip"]["title"])), "sealed room: shown_card() reads the whole directive while it types")
+	var opts: Array = desk._overlay_buttons.get_children()
+	check(opts.size() > 1, "sealed room: the directive offers options (not vacuous)")
+	for b: Button in opts:
+		check(not b.disabled and b.is_visible_in_tree(), "sealed room: option '%s' can be pressed while the text types" % b.text)
+	var day: int = desk.sim.day
+	var chosen_before: int = desk.sim.directive_log.size()
+	check(not desk.handle_key(KEY_ENTER), "sealed room: Enter while typing presses no button (returns false)")
+	check(not desk.is_typing() and desk._overlay_text.visible_characters == -1, "sealed room: Enter shows the whole directive at once")
+	check(desk._sealed_room.visible and desk.sim.day == day and desk.sim.directive_log.size() == chosen_before and not desk.sim.directive_done and desk._overlay_buttons.get_child_count() == opts.size(), "sealed room: Enter picks no option")
+	check(not desk.handle_key(KEY_ENTER), "sealed room: a second Enter does nothing (several options)")
+	# Typing finishes by itself within SEALED_TYPE_MAX.
+	desk._show_directive()
+	check(desk.is_typing(), "sealed room: the card types again when shown again")
+	desk._type_tween.custom_step(GameSkin.SEALED_TYPE_MAX + 0.01)  # deterministic, no wall-clock wait (code reviewer 12-13)
+	check(not desk.is_typing() and desk._overlay_text.visible_characters == -1, "sealed room: typing ends by itself, every character shown")
+	# A click on the words finishes it too.
+	desk._show_directive()
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	desk._overlay_text.gui_input.emit(click)
+	check(not desk.is_typing() and desk._overlay_text.visible_characters == -1 and desk._sealed_room.visible, "sealed room: a click on the words shows them whole and chooses nothing")
+	# A key pick while typing chooses, and the summary is the pastel card again, fully shown.
+	desk._show_directive()
+	check(desk.handle_key(KEY_1), "sealed room: key 1 picks the first option while typing")
+	check(not desk._sealed_room.visible and not desk.is_typing() and desk._overlay_text.visible_characters == -1, "sealed room: the summary card is not sealed and shows all its words")
+	check(desk._overlay_text.get_theme_color("default_color") == desk.C_INK, "sealed room: the summary is back in desk ink")
+	check(not desk._sealed_room.is_processing(), "sealed room: the light stops when the room is hidden")
+	desk.queue_free()
+	await process_frame
+
+
+## Ending screens (2026-12-13): every ending names a wordless image (data endings[].emblem) that the code can
+## draw; the drawings are all different, inside their box, and readable on the card (>= 3:1, non-text).
+## Measured on GameSkin.BG: the image sits in the ending text near the card's bottom, below where the final
+## sky's tint has faded out (EndingSky.FADE of the card height); the desk test checks that position.
+func _test_ending_emblem_pure() -> void:
+	var kinds_used: Array[String] = []
+	var all_known := true
+	for e: Dictionary in content["endings"]["endings"]:
+		var k := String(e.get("emblem", ""))
+		all_known = all_known and _check_soft(EndingEmblem.KINDS.has(k) and not EndingEmblem.unit_shapes(k).is_empty(), "ending %s: emblem '%s' is one the code draws" % [e["id"], k])
+		kinds_used.append(k)
+	check(all_known, "ending screens: every ending has a wordless image")
+	var distinct := true
+	for i in kinds_used.size():
+		distinct = distinct and kinds_used.find(kinds_used[i]) == i
+	check(distinct, "ending screens: no two endings share an image")
+	var sigs: Array[String] = []
+	var inside := true
+	var readable := true
+	var box := Rect2(10, 20, 30, 30)
+	for k: String in EndingEmblem.KINDS:
+		var shapes := EndingEmblem.emblem_shapes(k, box)
+		var sig := ""
+		for sh: Dictionary in shapes:
+			sig += String(sh["name"]) + ";"
+			inside = inside and _check_soft((sh["points"] as PackedVector2Array).size() >= 3, "emblem %s/%s: a polygon" % [k, sh["name"]])
+			for pt: Vector2 in sh["points"]:
+				inside = inside and _check_soft(box.grow(0.001).has_point(pt), "emblem %s/%s: inside its box" % [k, sh["name"]])
+			readable = readable and _check_soft(_contrast(sh["color"], GameSkin.BG) >= 3.0, "emblem %s/%s: >= 3:1 on the card (%.1f)" % [k, sh["name"], _contrast(sh["color"], GameSkin.BG)])
+		sigs.append(sig)
+	check(inside, "ending screens: every drawing stays inside its box")
+	check(readable, "ending screens: every shape >= 3:1 on the card")
+	var unique := true
+	for i in sigs.size():
+		unique = unique and sigs.find(sigs[i]) == i
+	check(unique, "ending screens: the drawings all differ")
+	check(EndingEmblem.unit_shapes("").is_empty() and EndingEmblem.unit_shapes("no_such_kind").is_empty(), "ending screens: an unknown image draws nothing")
+
+
+## Ending screens on the desk: the image sits in the blank line under the ending title (title, image, text),
+## fades in with the title, and shows only on the ending card. Every ending at 1280x720.
+func _test_desk_ending_emblem() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var em: EndingEmblem = desk._ending_emblem
+	check(em != null and not em.visible and em.get_parent() == desk._overlay_text and em.mouse_filter == Control.MOUSE_FILTER_IGNORE, "ending image: hidden on the intro card, inside the ending text, never takes the mouse")
+	var placed := true
+	for e: Dictionary in content["endings"]["endings"]:
+		var s3 := play(9, "approve_all", _all("refuse"), true)
+		s3.flags = {}
+		for cond: Dictionary in e["conditions"]:
+			if cond.has("flag"):
+				s3.flags[cond["flag"]] = true
+			else:
+				s3.scores[cond["score"]] = int(cond["value"]) + (1 if String(cond["op"]).begins_with(">") else -1)
+		if (e["conditions"] as Array).is_empty():
+			s3.scores["compliance"] = 0
+		desk.sim = s3
+		desk._show_ending()
+		placed = placed and _check_soft(s3.ending()["id"] == e["id"] and em.visible and em.kind == String(e["emblem"]), "ending %s: its image '%s' shown" % [e["id"], e["emblem"]])
+		placed = placed and _check_soft(is_zero_approx(em.self_modulate.a) and is_zero_approx(desk._overlay_text.self_modulate.a), "ending %s: the image waits with the title" % e["id"])
+		await process_frame
+		await process_frame
+		var t: RichTextLabel = desk._overlay_text
+		var r := em.emblem_rect()
+		var line_top := float(t.get_line_offset(1))
+		var text_top := float(t.get_line_offset(2))
+		placed = placed and _check_soft(r.size.y >= float(desk.EMBLEM_LINE_FONT) and r.size.y <= EndingEmblem.MAX_SIDE, "ending %s: the image has a visible size (%s)" % [e["id"], r])
+		placed = placed and _check_soft(r.position.y >= line_top - 0.5 and r.end.y <= text_top + 0.5, "ending %s: the image sits in the blank line, clear of the title and the text (%s, line %.0f..%.0f)" % [e["id"], r, line_top, text_top])
+		placed = placed and _check_soft(absf(r.get_center().x - em.size.x / 2.0) < 1.0 and em.size.is_equal_approx(t.size), "ending %s: the image is centred on the card" % e["id"])
+		var ov_rect: Rect2 = desk._overlay.get_global_rect()
+		placed = placed and _check_soft(em.global_position.y + r.position.y >= ov_rect.position.y + ov_rect.size.y * EndingSky.FADE, "ending %s: the image sits below the final sky's tint (contrast is on the card colour)" % e["id"])
+		placed = placed and _check_soft(t.get_line_count() >= 3 and String(t.get_parsed_text()).split("\n")[1].strip_edges() == "" and String(t.get_parsed_text()).split("\n")[2].begins_with(String(e["text"]).substr(0, 12)), "ending %s: the line under the title is blank" % e["id"])
+		_skip_reveal(desk)
+		placed = placed and _check_soft(is_equal_approx(em.self_modulate.a, 1.0), "ending %s: a skipped reveal shows the image" % e["id"])
+	check(placed, "ending screens: every ending's image under its title, revealed with it, at 1280x720")
+	# The full reveal (no skip): the image fades in with the title.
+	desk._show_ending()
+	desk._sky_tween.custom_step(desk._reveal_total() + 0.1)
+	check(is_equal_approx(em.self_modulate.a, 1.0) and is_equal_approx(desk._overlay_text.self_modulate.a, 1.0), "ending image: in by the end of the reveal, with the title")
+	# An unknown image in data: no image, the card still works.
+	var sim_x: ShiftSim = desk.sim
+	var ending_x: Dictionary = sim_x.ending()
+	var keep := String(ending_x.get("emblem", ""))
+	ending_x["emblem"] = "no_such_kind"
+	desk._show_ending()
+	check(not em.visible, "ending image: an unknown image is not shown")
+	ending_x["emblem"] = keep
+	# Start over: no image on the next cards.
+	desk._show_ending()
+	desk._finish_reveal()
+	check(desk.handle_key(KEY_ENTER), "ending image: Enter starts over")
+	await process_frame
+	check(not em.visible and is_equal_approx(em.self_modulate.a, 1.0), "ending image: none on the intro card after Start over")
+	desk._show_ending()
+	await process_frame
+	desk._show_summary()
+	check(not em.visible, "ending image: none on a summary card after an ending card")
+	frame.queue_free()
+	await process_frame
+
+
+# ---------- Tempo music (2026-12-13): the lounge loop and its BPM mapping ----------
+
+## A full run with one verdict policy ("approve", "deny" or "rules"), directive option 0 every shift;
+## returns ShiftSim.tempo_bpm() after every shift (index 0 = after shift 1).
+func _tempo_run(seed: int, policy: String) -> Array[float]:
+	var sim := ShiftSim.new(content, seed)
+	var out: Array[float] = []
+	while not sim.is_finished():
+		sim.start_shift()
+		for c: Dictionary in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)
+				continue
+			var v := policy
+			if policy == "rules":
+				v = Rules.correct_verdict(c, sim.shift.get("rules", []))
+			sim.decide(c, v)
+		var d := Content.directive_by_id(content, String(sim.shift.get("directive", "")))
+		if not d.is_empty():
+			sim.choose_directive(String(d["options"][0]["id"]))
+		sim.end_shift()
+		out.append(sim.tempo_bpm())
+	return out
+
+
+func _test_tempo_bpm() -> void:
+	var t: Dictionary = content["calibration"].get("tempo", {})
+	var base := float(t.get("bpm_base", 0))
+	var per_clock := float(t.get("bpm_per_clock_lost", 0))
+	var per_year := float(t.get("bpm_per_year_spent", 0))
+	var top := float(t.get("bpm_max", 0))
+	check(base == 70.0 and per_clock > 0.0 and per_year > 0.0 and top > base, "tempo: data has bpm_base 70, rises with clock and years, capped above the base")
+	var sim := ShiftSim.new(content, 3)
+	check(sim.tempo_bpm() == base, "tempo: a fresh run plays at bpm_base (70)")
+	var rng_state := sim.rng.state
+	sim.start_shift()
+	rng_state = sim.rng.state
+	var before := sim.tempo_bpm()
+	check(sim.rng.state == rng_state, "tempo: reading the tempo draws no rng")
+	# A denial takes no years; an approval raises the tempo by exactly per_year * the years it took.
+	var deny_c: Dictionary = sim.cases[0]
+	sim.decide(deny_c, "deny")
+	check(sim.tempo_bpm() == before and sim.years_spent() == 0.0, "tempo: a denial leaves the tempo")
+	var app_c: Dictionary = sim.cases[1]
+	var took := sim.years_left(app_c) - sim.years_after(app_c, "approve")
+	sim.decide(app_c, "approve")
+	check(took > 0.0 and is_equal_approx(sim.years_spent(), took) and is_equal_approx(sim.tempo_bpm(), before + per_year * took), "tempo: an approval raises it by bpm_per_year_spent x the years it took (%.2f -> %.2f)" % [before, sim.tempo_bpm()])
+	var mid := sim.tempo_bpm()
+	sim.end_shift()
+	check(is_equal_approx(sim.tempo_bpm(), mid + per_clock), "tempo: one point of the clerk's clock gone = +bpm_per_clock_lost")
+	# Concluded files take no years.
+	var e := {"verdict": "concluded", "years_before": 9.0, "years_after": 0.0}
+	sim.history.append(e)
+	check(is_equal_approx(sim.tempo_bpm(), mid + per_clock), "tempo: a concluded file takes no years")
+	sim.history.erase(e)
+	# Capped at bpm_max; never below bpm_base.
+	sim.scores["clock"] = 0
+	sim.history.append({"verdict": "approve", "years_before": 900.0, "years_after": 0.0})
+	check(sim.tempo_bpm() == top, "tempo: capped at bpm_max")
+	var low := ShiftSim.new(content, 3)
+	low.scores["clock"] = ShiftSim.START_CLOCK + 5
+	check(low.tempo_bpm() == base, "tempo: never below bpm_base")
+	var no_data := content.duplicate(true)
+	no_data["calibration"].erase("tempo")
+	check(ShiftSim.new(no_data, 3).tempo_bpm() == 0.0, "tempo: no tempo data = 0 (no music)")
+	# Whole runs: never falls, deterministic, and the more the clerk approves the faster the end.
+	var rising := true
+	var ordered := true
+	var same := true
+	var finals := {}
+	for seed in range(1, 21):
+		var runs := {}
+		for policy in ["approve", "rules", "deny"]:
+			var r := _tempo_run(seed, policy)
+			runs[policy] = r
+			var prev := base
+			for v in r:
+				rising = rising and v >= prev and v <= top
+				prev = v
+		same = same and _tempo_run(seed, "rules") == runs["rules"]
+		# Design intent, not a balance figure: the more a clerk approves, the faster the run ends (ties allowed).
+		ordered = ordered and runs["deny"][-1] <= runs["rules"][-1] and runs["rules"][-1] <= runs["approve"][-1] and runs["deny"][-1] < runs["approve"][-1]
+		for policy in runs:
+			finals[policy] = maxf(float(finals.get(policy, 0.0)), float(runs[policy][-1]))
+	check(rising, "tempo: 20 seeds x 3 policies: the tempo never falls during a run and stays under bpm_max")
+	check(same, "tempo: the same seed and play give the same tempo, shift by shift")
+	check(ordered, "tempo: 20 seeds: deny-all <= rules <= approve-all at the end, deny-all < approve-all")
+	# "Never falls" rests on the data: nothing ever gives the clerk's clock back (QA 12-13).
+	var no_gain := true
+	for d: Dictionary in content["directives"]["directives"]:
+		for o: Dictionary in d.get("options", []):
+			no_gain = no_gain and int(o.get("deltas", {}).get("clock", 0)) <= 0
+	check(no_gain, "tempo: no directive option gives clock back (the tempo can only rise)")
+	print("tempo: highest final BPM over 20 seeds: approve-all %.1f, rules %.1f, deny-all %.1f" % [finals["approve"], finals["rules"], finals["deny"]])
+
+
+func _test_lounge_music() -> void:
+	var rate := LoungeMusic.MIX_RATE
+	check(LoungeMusic.snap_bpm(70.0) == 70 and LoungeMusic.snap_bpm(70.9) == 70 and LoungeMusic.snap_bpm(71.1) == 72 and LoungeMusic.snap_bpm(109.6) == 110, "lounge: the loop plays at BPM_STEP (2) steps")
+	check(LoungeMusic.phrase_length(rate, 70.0) == roundi(8 * 60.0 / 70.0 * rate), "lounge: a phrase is two bars of 4/4 (8 beats) at its BPM")
+	check(LoungeMusic.phrase_length(rate, 29.0) == 0 and LoungeMusic.phrase_length(rate, 241.0) == 0 and LoungeMusic.phrase_samples(rate, 0.0).is_empty(), "lounge: a BPM out of range plays nothing")
+	var slow := LoungeMusic.phrase_samples(rate, 70.0)
+	var fast := LoungeMusic.phrase_samples(rate, 110.0)
+	check(slow.size() == LoungeMusic.phrase_length(rate, 70.0) and fast.size() == LoungeMusic.phrase_length(rate, 110.0) and fast.size() < slow.size(), "lounge: a faster tempo is a shorter phrase")
+	check(slow == LoungeMusic.phrase_samples(rate, 70.0), "lounge: samples are deterministic")
+	check(_peak(slow, rate, 0.0, 99.0) < 0.95 and _peak(fast, rate, 0.0, 99.0) < 0.95 and _peak(slow, rate, 0.0, 99.0) > 0.1, "lounge: audible and never pressed into the clamp (peak < 0.95)")
+	# Seamless loop: the jump from the phrase's last sample to its first is no bigger than any step inside it.
+	var seam_ok := true
+	for smp: PackedFloat32Array in [slow, fast]:
+		var step := 0.0
+		for i in range(1, smp.size()):
+			step = maxf(step, absf(smp[i] - smp[i - 1]))
+		seam_ok = seam_ok and absf(smp[0] - smp[smp.size() - 1]) <= step
+	check(seam_ok, "lounge: the phrase loops without a click at the seam")
+	# The beat follows the tempo: a bass note on beat 3 of bar 1 (silence-free onset), at 2 beats in.
+	var b3 := 2.0 * 60.0 / 110.0
+	check(_peak(fast, rate, b3, b3 + 0.03) > _peak(fast, rate, b3 - 0.03, b3 - 0.001), "lounge: a bass note lands on beat 3 at the tempo")
+	var low := 9999.0
+	for hz in LoungeMusic.BASS_HZ:
+		low = minf(low, float(hz))
+	check(low >= 1.4 * Heartbeat.DUB_HZ, "lounge: the bass sits well above the heartbeat's thump (no fake pulse)")
+	var frames := LoungeMusic.phrase_frames(70)
+	check(frames.size() == slow.size() and frames[100] == Vector2(slow[100], slow[100]) and LoungeMusic.phrase_frames(70) == frames, "lounge: stereo frames of the phrase, cached per BPM")
+	for b in [80, 90, 100, 110]:
+		LoungeMusic.phrase_frames(b)
+	check(LoungeMusic._cache.size() <= LoungeMusic.CACHE_MAX and LoungeMusic._cache.has(110), "lounge: at most CACHE_MAX phrases stay built")
+
+
+func _test_desk_tempo_music() -> void:
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	var lounge: LoungeMusic = desk._lounge
+	var t: Dictionary = content["calibration"]["tempo"]
+	check(lounge != null and lounge.is_in_group(ToneVoice.GROUP) and desk.is_ancestor_of(lounge), "desk tempo: the desk owns one lounge voice (quit path silences it)")
+	check(is_equal_approx(lounge._player.volume_db, float(t["volume_db"])), "desk tempo: volume from data")
+	check(not lounge.looping and not lounge.is_sounding(), "desk tempo: the start screen and the first card are silent")
+	desk._begin_cases()
+	check(lounge.looping and lounge.is_sounding() and lounge.phrase_bpm == 70 and lounge.phrases == 1, "desk tempo: the loop starts with the first files, at 70 BPM")
+	var c: Dictionary = desk.sim.cases[desk.case_index]
+	var kills: bool = desk.sim.approval_kills(c) or desk.sim.is_concluded(c)
+	desk._stamp("deny" if kills else "approve")
+	await process_frame
+	check(lounge.bpm == desk.sim.tempo_bpm() and (kills or lounge.bpm > 70.0), "desk tempo: a stamp sets the tempo from the sim (%.2f)" % lounge.bpm)
+	check(lounge.phrase_bpm == 70 and lounge.phrases == 1, "desk tempo: the phrase playing keeps its tempo (no jump mid-bar)")
+	# The phrase is all in the generator: the next one is queued at the new tempo.
+	desk.sim.scores["clock"] = ShiftSim.START_CLOCK - 5
+	desk._update_status()
+	lounge._pos = lounge._frames.size()
+	await process_frame
+	check(lounge.phrases == 2 and lounge.phrase_bpm == LoungeMusic.snap_bpm(desk.sim.tempo_bpm()) and lounge.phrase_bpm >= 80 and lounge.looping, "desk tempo: the next phrase plays at the new tempo (%d BPM)" % lounge.phrase_bpm)
+	# A stall (hidden web tab) longer than MAX_LAG ends the sound in ToneVoice: the loop starts afresh, never dies.
+	lounge._pos = 0
+	lounge._left = -2.0
+	await process_frame
+	await process_frame
+	check(lounge.looping and lounge.is_processing() and lounge.is_sounding() and lounge.phrases == 3, "desk tempo: after a long stall the loop starts again (no silent rest of the run)")
+	desk._show_ending()
+	check(not lounge.looping and not lounge.is_sounding(), "desk tempo: Clock out silences the music for the ending")
+	lounge._pos = lounge._frames.size()
+	await process_frame
+	check(lounge.phrases == 3, "desk tempo: a stopped loop queues nothing")
+	desk.sim = ShiftSim.new(content, 5)
+	desk._show_intro()
+	check(lounge.bpm == 70.0 and not lounge.looping, "desk tempo: a new run starts back at 70, silent until Begin")
+	desk._begin_cases()
+	check(lounge.looping and lounge.phrase_bpm == 70, "desk tempo: Begin plays it again at 70")
+	ToneVoice.quitting = true
+	lounge._pos = lounge._frames.size()
+	await process_frame
+	check(not lounge.looping, "desk tempo: no new phrase while the game quits")
+	ToneVoice.quitting = false
+	desk.queue_free()
+	await process_frame
+
+
+## Backlog "Wordless robot interlude between shifts" (2026-12-13): the scene, pure given progress and smog.
+func _test_interlude_scene() -> void:
+	var cfg: Dictionary = content["shifts"].get("interlude", {})
+	check(float(cfg.get("seconds", 0)) >= 20.0 and float(cfg.get("seconds", 0)) <= 30.0, "interlude: 20-30 s long (data)")
+	var il := Interlude.new()
+	il.setup(cfg)
+	il.size = Vector2(1280, 720)
+	check(il.enabled() and il.heaps_min >= 1 and il.heaps_max > il.heaps_min, "interlude: data read (heaps grow with smog)")
+	il.smog = 0.0
+	var clean_heaps := il.heap_count()
+	il.smog = 1.0
+	check(il.heap_count() > clean_heaps and il.heap_count() == il.heaps_max and clean_heaps == il.heaps_min, "interlude: more dust heaps the dirtier the air (%d -> %d)" % [clean_heaps, il.heap_count()])
+	il.smog = 0.0
+	var clean_sky: Color = il.scene_shapes()[0]["color"]
+	var clean_ground := il.ground_colour()
+	check(il.shows_seedling(), "interlude: clean air, a seedling waits where the robot stops")
+	il.smog = 1.0
+	check(il.scene_shapes()[0]["color"] == EndingSky.sky_colour(1.0, il.smog_col) and clean_sky == EndingSky.sky_colour(0.0, il.smog_col) and clean_sky != il.scene_shapes()[0]["color"], "interlude: the sky is the Glass's sky colour at the planet's smog")
+	check(il.ground_colour() != clean_ground and not il.shows_seedling(), "interlude: smog darkens the ground and takes the seedling")
+	# Sweeping: at the start every heap is whole, at the end every heap is gone, and the robot moved right.
+	il.smog = 0.5
+	il.progress = 0.0
+	var x0 := il.robot_x()
+	var whole := true
+	for i in il.heap_count():
+		whole = whole and is_equal_approx(il.heap_left(i), 1.0)
+	il.progress = 1.0
+	var swept := true
+	for i in il.heap_count():
+		swept = swept and il.heap_left(i) == 0.0 and il.heap_x(i) < Interlude.ROBOT_TO and il.heap_x(i) > 0.0
+	check(whole and swept and il.robot_x() > x0, "interlude: the robot sweeps every heap away, left to right")
+	il.progress = 0.0
+	var tray_on := true
+	for sh: Dictionary in il.scene_shapes():
+		if String(sh["name"]) in ["tray", "wheel_l", "wheel_r"]:
+			for v: Vector2 in sh["points"]:
+				tray_on = tray_on and v.x >= 0.0 and v.x <= 1280.0
+	check(tray_on, "interlude: the robot is whole on screen from the first frame (a quick reader sees it)")
+	il.progress = 0.5
+	var mid := 0
+	for i in il.heap_count():
+		mid += 1 if il.heap_left(i) == 0.0 else 0
+	check(mid > 0 and mid < il.heap_count(), "interlude: halfway, some heaps are swept and some wait (%d of %d)" % [mid, il.heap_count()])
+	# Shapes only, all on screen, the robot abstract (tray, wheels, broom; never a body or eyes).
+	var names: Array[String] = []
+	var on_screen := true
+	for sh: Dictionary in il.scene_shapes():
+		names.append(String(sh["name"]))
+		for v: Vector2 in sh["points"]:
+			on_screen = on_screen and v.y >= 0.0 and v.y <= 720.0
+	check(names.has("tray") and names.has("wheel_l") and names.has("wheel_r") and names.has("broom_head") and names.has("broom_handle"), "interlude: the robot is a tray on two wheels with a broom")
+	var abstract := true
+	for n in names:
+		abstract = abstract and not (n.contains("eye") or n.contains("face") or n.contains("head_") or n.contains("body") or n.contains("tread"))
+	check(abstract and on_screen, "interlude: no body, face, eyes or treads; nothing drawn off the top or bottom")
+	il.progress = 0.3
+	check(il.scene_shapes() == il.scene_shapes(), "interlude: the scene is deterministic")
+	var off := Interlude.new()
+	off.setup({"seconds": 0})
+	check(not off.enabled(), "interlude: seconds 0 in data turns it off")
+	il.free()
+	off.free()
+
+
+func _test_desk_interlude() -> void:
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	var il: Interlude = desk._interlude
+	desk._show_intro()
+	check(il != null and not il.is_open and not il.visible, "desk interlude: not behind the intro card")
+	desk._begin_cases()
+	check(not il.visible, "desk interlude: not up during a shift")
+	var day: int = desk.sim.day
+	while desk.case_index < desk.sim.cases.size():
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		desk._stamp(Rules.correct_verdict(c, desk.sim.shift["rules"]))
+	check(not il.visible, "desk interlude: not behind the directive card")
+	var dir := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+	desk._directive_chosen(dir["options"][0]["id"])
+	check(il.is_open and il.visible and is_equal_approx(il.progress, 0.0), "desk interlude: the summary card opens on the outside, the robot at the left")
+	check(is_equal_approx(il.smog, desk.sim.smog()), "desk interlude: the scene is the planet's smog")
+	check(il.get_index() > desk._dim.get_index() and il.get_index() < desk._overlay.get_index() and il.mouse_filter == Control.MOUSE_FILTER_IGNORE, "desk interlude: over the dimmed desk, under the card, clicks go to the card")
+	await process_frame
+	var card := Rect2(desk._overlay.global_position, desk._overlay.size)
+	var line_y: float = il.size.y * Interlude.GROUND_Y
+	check(line_y > card.end.y and il.size.y - line_y >= 80.0, "desk interlude: the ground strip shows below the summary card (%.0f px)" % (il.size.y - line_y))
+	var robot_below := true
+	for sh: Dictionary in il.scene_shapes():
+		if String(sh["name"]) in ["tray", "wheel_l", "wheel_r", "broom_head", "broom_handle", "seedling_stem", "seedling_leaf"] or String(sh["name"]).begins_with("heap_"):
+			for v: Vector2 in sh["points"]:
+				robot_below = robot_below and v.y > card.end.y
+	check(robot_below, "desk interlude: the robot and the heaps are never hidden by the card")
+	il._tween.custom_step(il.seconds + 0.1)
+	check(is_equal_approx(il.progress, 1.0) and il.visible, "desk interlude: after %.0f s the robot rests, still in view" % il.seconds)
+	check(desk.handle_key(KEY_ENTER) and desk.sim.day == day + 1 and not il.visible, "desk interlude: Enter on the summary still starts the next shift at once and ends it")
+	# The tallest summary (cited stranger + Mira's lines): the card keeps its fixed size, so the strip stays clear.
+	desk.sim = play(9, "approve_all", _all("comply"), true)
+	desk._show_summary()
+	await process_frame
+	var tall := Rect2(desk._overlay.global_position, desk._overlay.size)
+	check(il.visible and tall.end.y < il.size.y * Interlude.GROUND_Y, "desk interlude: the last-shift summary card (%.0f px tall) stays above the ground" % tall.size.y)
+	desk._show_ending()
+	check(not il.visible and not il.is_open, "desk interlude: Clock out hides it behind the ending")
+	desk._show_intro()
+	check(not il.visible, "desk interlude: Start over leaves it hidden")
+	il.setup({"seconds": 0})
+	desk._show_summary()
+	check(not il.visible and not il.is_open, "desk interlude: seconds 0 in data shows the plain dimmed desk")
 	desk.queue_free()
 	await process_frame
