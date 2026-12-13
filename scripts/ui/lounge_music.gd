@@ -5,13 +5,17 @@ extends ToneVoice
 ## The one variable is `bpm`: the desk sets it from ShiftSim.tempo_bpm() (70 on a fresh run, rising as the
 ## clerk's clock and the citizens' years fall); the loop picks it up at its next phrase, so it never jumps
 ## mid-bar. A desk node like the heartbeat, not an autoload (project.godot is protected; the desk owns every
-## sound). phrase_samples() is pure for tests; phrases are cached per whole BPM (the loop only ever changes tempo
-## at a stamp, a directive or a new shift, so few are built in a run).
+## sound). phrase_samples() is pure for tests. The loop plays at BPM_STEP steps and keeps CACHE_MAX phrases built.
+## Known (QA 12-13, cosmetic): the seam fold puts a phrase's own tail on its start, so the first phrase after a
+## start or a tempo change opens with a faint chord tail that was never struck.
 
 const BEATS := 8  ## two bars of 4/4
 const MIN_BPM := 30
 const MAX_BPM := 240
 const SWING := 0.66  ## the chord stabs land on the swung "and" of beats 2 and 4
+const BPM_STEP := 2  ## the loop plays at whole multiples of this (fewer phrases to build: web hitch, cache size)
+const CACHE_MAX := 3  ## phrases kept built (the one playing, the last one, the next one)
+const STABS: Array[int] = [1, 3]  ## beats (0-based) whose swung "and" gets a chord
 const TAIL_S := 1.2  ## seconds a note may ring past the phrase end; folded back onto its start (seamless loop)
 const BASS_GAIN := 0.3
 const BASS_DECAY := 0.3
@@ -22,7 +26,7 @@ const TICK_GAIN := 0.03
 const TICK_DECAY := 0.015
 ## Bar 1: Dm9 without its root over D then A; bar 2: G13 shell over G then D. The bass sits near 100 Hz,
 ## well above the heartbeat's lub (Heartbeat.LUB_HZ 52 Hz), so the music never reads as a pulse.
-const BASS_HZ := [146.83, 110.0, 98.0, 146.83]  ## beats 1 and 3 of each bar
+const BASS_HZ: Array[float] = [146.83, 110.0, 98.0, 146.83]  ## beats 1 and 3 of each bar
 const CHORDS := [
 	[174.61, 220.0, 261.63, 329.63],
 	[174.61, 246.94, 329.63],
@@ -32,7 +36,7 @@ var bpm := 0.0  ## the one variable: the desk sets it; the next phrase plays at 
 var looping := false
 var phrases := 0  ## test hook: phrases queued
 var phrase_bpm := 0  ## test hook: the whole BPM of the phrase last queued
-static var _cache := {}  ## int bpm -> PackedVector2Array
+static var _cache: Dictionary[int, PackedVector2Array] = {}  ## snapped bpm -> frames, at most CACHE_MAX
 
 
 func _init(volume_db := -16.0) -> void:
@@ -64,10 +68,16 @@ func _process(delta: float) -> void:
 		if quitting or not _queue_phrase():
 			looping = false
 	super(delta)
+	# ToneVoice ends a sound the mixer stopped pulling for MAX_LAG (web tab hidden, long stall): start afresh
+	# rather than leave `looping` set on a dead voice, which would keep the run silent (QA + code review 12-13).
+	if looping and not is_processing():
+		_left = 0.0
+		if quitting or not _queue_phrase():
+			looping = false
 
 
 func _queue_phrase() -> bool:
-	var b := roundi(bpm)
+	var b := snap_bpm(bpm)
 	var frames := phrase_frames(b)
 	if frames.is_empty():
 		return false
@@ -86,6 +96,11 @@ func _queue_phrase() -> bool:
 	return true
 
 
+## `p_bpm` rounded to the nearest multiple of BPM_STEP (the tempo the loop actually plays). Pure.
+static func snap_bpm(p_bpm: float) -> int:
+	return BPM_STEP * roundi(p_bpm / BPM_STEP)
+
+
 ## The phrase at `whole_bpm` as stereo frames, built once per BPM. Empty out of [MIN_BPM, MAX_BPM].
 static func phrase_frames(whole_bpm: int) -> PackedVector2Array:
 	if _cache.has(whole_bpm):
@@ -96,6 +111,8 @@ static func phrase_frames(whole_bpm: int) -> PackedVector2Array:
 	for i in mono.size():
 		frames[i] = Vector2(mono[i], mono[i])
 	if not frames.is_empty():
+		while _cache.size() >= CACHE_MAX:
+			_cache.erase(_cache.keys()[0])  # oldest first (insertion order)
 		_cache[whole_bpm] = frames
 	return frames
 
@@ -126,7 +143,7 @@ static func phrase_samples(mix_rate: float, p_bpm: float) -> PackedFloat32Array:
 		var bar_at := bar * 4 * beat
 		add_tone(buf, mix_rate, int(bar_at * mix_rate), BASS_HZ[bar * 2], BASS_GAIN, BASS_DECAY)
 		add_tone(buf, mix_rate, int((bar_at + 2 * beat) * mix_rate), BASS_HZ[bar * 2 + 1], BASS_GAIN, BASS_DECAY)
-		for stab in [1, 3]:
+		for stab in STABS:
 			var at := int((bar_at + (stab + SWING) * beat) * mix_rate)
 			for hz in CHORDS[bar]:
 				add_tone(buf, mix_rate, at, hz, KEY_GAIN, KEY_DECAY)

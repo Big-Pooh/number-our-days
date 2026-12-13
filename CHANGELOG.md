@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Tempo music: a quiet synthesised lounge loop plays under every shift from the first file. It starts at 70 BPM and quickens as the clerk's own clock runs down and as approvals take citizens' years (about 88 BPM by the end for a clerk who denies everything, about 105 for one who approves everything). It changes tempo at the end of a phrase and goes silent for the ending.
 - Each ending now has its own small wordless picture under its title (a seedling in the robot's tray, an empty tray, a screen with a sun, a screen of static, a stamp, a chair), fading in with the title.
 - Board directives now arrive from a sealed room: a dark card with one blinking red light, the directive typing itself out (Enter or a click shows it at once).
 - The dome jingle: every approval now rings a falling four-note chime, and shift by shift its lowest note turns into a heartbeat (a bell on shift 1, half on shift 4, a full lub-dub by shift 7). A death still rings nothing.
