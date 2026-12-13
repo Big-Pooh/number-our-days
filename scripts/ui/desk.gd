@@ -59,6 +59,7 @@ const YEARS_SEP := "   -   "  ## between Wellness and the years line on a file
 const RECAL_START := GameSkin.RECAL_START
 const RECAL_STRIKE := GameSkin.RECAL_STRIKE
 const RECAL_TYPE_PER_CHAR := GameSkin.RECAL_TYPE_PER_CHAR
+const SWAP_TYPE_MAX := 1.5  ## the reveal swap's type-in never takes longer (first-time player: Enter in ~2 s)
 const RECAL_ROW_GAP := GameSkin.RECAL_ROW_GAP
 ## The intro/directive/summary card. Tall enough for the intro plus three recalibrated labels.
 const OVERLAY_SIZE := Vector2(760, 440)
@@ -165,7 +166,7 @@ var _ending_button: Button  ## the ending card's only button: "Skip" during the 
 var _overlay_buttons: BoxContainer
 var _recal_box: VBoxContainer
 var _recal_tween: Tween
-var _swap_tween: Tween  ## the reveal swap's new words typing in on file 1 (test hook)
+var _swap_tween: Tween  ## the reveal swap's new words typing in on file 1
 var _swap_from := -1  ## where the swapped words start (visible_characters) in the last swap; -1 = none (test hook)
 var _title_screen: TitleScreen
 var crt: CrtOverlay  ## the full-screen CRT/dither pass (null when GameSkin.CRT_ON is false)
@@ -457,6 +458,7 @@ func _build_file_slot() -> void:
 	_shake.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_file_slot.add_child(_shake)
 	_file_text = _rich(20)
+	_file_text.visible_characters_behavior = TextServer.VC_CHARS_AFTER_SHAPING  # the swap types in without re-wrapping lines
 	_file_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# From calibration "years" the price is a link: hovering or clicking it plays a heartbeat.
 	_file_text.meta_hover_started.connect(_inspect_price)
@@ -870,13 +872,18 @@ func _show_recalibration(changes: Array[Dictionary]) -> void:
 ## each, ending fully shown (visible_characters -1). Hides the rest at once; appends to `tw` when given (the
 ## recalibration rows' sequence), else makes its own tween. Shared by the recalibration rows and the reveal swap.
 ## `label` is a Label or a RichTextLabel (both have visible_characters and get_total_character_count).
-func _type_in(label: Control, from_char: int, tw: Tween = null) -> Tween:
+## `max_time` > 0 caps the whole typing (the reveal swap: the words after the change type in too).
+func _type_in(label: Control, from_char: int, tw: Tween = null, max_time := 0.0) -> Tween:
+	assert(label is Label or label is RichTextLabel, "_type_in: a Label or RichTextLabel")
 	var n := int(label.call("get_total_character_count"))
 	if tw == null:
 		tw = create_tween()
 	from_char = clampi(from_char, 0, n)
 	label.set("visible_characters", from_char)
-	tw.tween_property(label, "visible_characters", n, RECAL_TYPE_PER_CHAR * (n - from_char)).from(from_char)
+	var secs := RECAL_TYPE_PER_CHAR * (n - from_char)
+	if max_time > 0.0:
+		secs = minf(secs, max_time)
+	tw.tween_property(label, "visible_characters", n, secs).from(from_char)
 	tw.tween_callback(func() -> void: label.set("visible_characters", -1))
 	return tw
 
@@ -1136,7 +1143,7 @@ func _touch_file() -> void:
 		_stop_swap_type()
 		_swap_from = at
 		if at < _file_text.get_total_character_count():
-			_swap_tween = _type_in(_file_text, at)
+			_swap_tween = _type_in(_file_text, at, null, SWAP_TYPE_MAX)
 
 
 ## Hover or click on the file's price (a [url=price] link from calibration "years" on).
