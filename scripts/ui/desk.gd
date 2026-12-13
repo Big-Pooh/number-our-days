@@ -151,6 +151,7 @@ var _roll_payoff: RichTextLabel  ## ending card only: one line per answered dire
 var _roll_named: RichTextLabel  ## ending card only: the named citizen(s), last, never scrolled away (test hook)
 var _roll_tween: Tween  ## scrolls a long roll call up once (test hook)
 var _ending_sky: EndingSky  ## ending card only: the final sky behind the roll call, as the Planet score left it (test hook)
+var _ending_emblem: EndingEmblem  ## ending card only: the ending's wordless image under its title (data endings[].emblem; test hook)
 var _sealed_room: SealedRoom  ## directive card only: the Board's dark sealed room with its blinking light (test hook)
 var _type_tween: Tween  ## the directive typing in over the sealed room (test hook)
 var _sky_tween: Tween  ## THE ending tween: the final sky, then the roll-call reveal (test hook)
@@ -367,6 +368,12 @@ func _build_ui() -> void:
 		if ev is InputEventMouseButton and ev.pressed and is_typing():
 			finish_typing())
 	ov.add_child(_overlay_text)
+	# The ending's wordless image, drawn in the blank line under the ending title (no layout room taken).
+	_ending_emblem = EndingEmblem.new()
+	_ending_emblem.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ending_emblem.visible = false
+	_overlay_text.add_child(_ending_emblem)
+	_overlay_text.draw.connect(_ending_emblem.queue_redraw)  # re-placed whenever the text is re-laid out
 	_recal_box = VBoxContainer.new()
 	_recal_box.add_theme_constant_override("separation", 4)
 	_recal_box.visible = false
@@ -926,6 +933,8 @@ func _set_overlay_full(on: bool) -> void:
 	_roll_payoff.visible = on
 	_roll_named.visible = on
 	_ending_sky.visible = on
+	_ending_emblem.visible = false  # only _show_ending shows it, once it knows the ending
+	_ending_emblem.self_modulate.a = 1.0
 	# Full card: the ending text takes what it needs and the roll call the rest; else the text fills the card.
 	_overlay_text.fit_content = on
 	_overlay_text.size_flags_vertical = Control.SIZE_SHRINK_BEGIN if on else Control.SIZE_EXPAND_FILL
@@ -1321,6 +1330,8 @@ func _show_ending() -> void:
 		var title := String(sim.content["endings"].get("recap", {}).get("title", ""))
 		txt += "\n[center][color=#%s][font_size=%d]%s%s[/font_size][/color][/center]" % [C_RECAP.to_html(false), RECAP_FONT, ("[b]%s[/b]\n" % _bb_escape(title)) if title != "" else "", _bb_escape("\n".join(lines))]
 	_overlay_text.text = txt
+	_ending_emblem.kind = String(e.get("emblem", ""))
+	_ending_emblem.visible = EndingEmblem.KINDS.has(_ending_emblem.kind)
 	_clear_overlay_buttons()
 	_ending_button = _button(START_OVER_TEXT, func():
 		if _reveal_skippable():  # during the reveal the button reads "Skip" and shows the card at once
@@ -1364,7 +1375,7 @@ func _show_final_sky() -> void:
 ## the roll call's title, each DEAD name with one soft beat, the living and "And {n} others", the payoffs,
 ## Mira (flatline if she is dead), REVEAL_SILENCE, then the ending title and text.
 func _add_reveal(tw: Tween) -> void:
-	for t: Control in [_roll_payoff, _roll_named, _overlay_text]:
+	for t: Control in [_roll_payoff, _roll_named, _overlay_text, _ending_emblem]:
 		t.self_modulate.a = 0.0
 	var step := _reveal_dead_step()
 	_set_skip_label(true)  # from the first frame: the sky alone is part of the reveal
@@ -1380,6 +1391,7 @@ func _add_reveal(tw: Tween) -> void:
 	tw.tween_property(_roll_named, "self_modulate:a", 1.0, REVEAL_FADE)
 	tw.tween_interval(REVEAL_SILENCE)
 	tw.tween_property(_overlay_text, "self_modulate:a", 1.0, REVEAL_FADE)
+	tw.parallel().tween_property(_ending_emblem, "self_modulate:a", 1.0, REVEAL_FADE)  # with its title
 	tw.tween_callback(_set_skip_label.bind(false))
 	tw.tween_callback(SmokeTrace.say.bind("ending revealed"))
 
@@ -1459,6 +1471,7 @@ func _finish_reveal() -> void:
 	for t: Control in _ending_words():
 		t.modulate.a = 1.0
 		t.self_modulate.a = 1.0
+	_ending_emblem.self_modulate.a = 1.0
 	_roll_text.visible_characters = -1
 	_set_skip_label(false)
 	if not _heartbeat.is_flatlining():

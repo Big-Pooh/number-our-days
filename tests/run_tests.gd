@@ -135,6 +135,8 @@ func _run() -> void:
 	await _test_desk_payoffs()
 	_test_ending_sky_pure()
 	await _test_desk_ending_sky()
+	_test_ending_emblem_pure()
+	await _test_desk_ending_emblem()
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
@@ -7359,4 +7361,108 @@ func _test_desk_sealed_room() -> void:
 	check(desk._overlay_text.get_theme_color("default_color") == desk.C_INK, "sealed room: the summary is back in desk ink")
 	check(not desk._sealed_room.is_processing(), "sealed room: the light stops when the room is hidden")
 	desk.queue_free()
+	await process_frame
+
+
+## Ending screens (2026-12-13): every ending names a wordless image (data endings[].emblem) that the code can
+## draw; the drawings are all different, inside their box, and readable on the card (>= 3:1, non-text).
+func _test_ending_emblem_pure() -> void:
+	var kinds_used: Array[String] = []
+	var all_known := true
+	for e: Dictionary in content["endings"]["endings"]:
+		var k := String(e.get("emblem", ""))
+		all_known = all_known and _check_soft(EndingEmblem.KINDS.has(k) and not EndingEmblem.unit_shapes(k).is_empty(), "ending %s: emblem '%s' is one the code draws" % [e["id"], k])
+		kinds_used.append(k)
+	check(all_known, "ending screens: every ending has a wordless image")
+	var distinct := true
+	for i in kinds_used.size():
+		distinct = distinct and kinds_used.find(kinds_used[i]) == i
+	check(distinct, "ending screens: no two endings share an image")
+	var sigs: Array[String] = []
+	var inside := true
+	var readable := true
+	var box := Rect2(10, 20, 30, 30)
+	for k: String in EndingEmblem.KINDS:
+		var shapes := EndingEmblem.emblem_shapes(k, box)
+		var sig := ""
+		for sh: Dictionary in shapes:
+			sig += String(sh["name"]) + ";"
+			inside = inside and _check_soft((sh["points"] as PackedVector2Array).size() >= 3, "emblem %s/%s: a polygon" % [k, sh["name"]])
+			for pt: Vector2 in sh["points"]:
+				inside = inside and _check_soft(box.grow(0.001).has_point(pt), "emblem %s/%s: inside its box" % [k, sh["name"]])
+			readable = readable and _check_soft(_contrast(sh["color"], GameSkin.BG) >= 3.0, "emblem %s/%s: >= 3:1 on the card (%.1f)" % [k, sh["name"], _contrast(sh["color"], GameSkin.BG)])
+		sigs.append(sig)
+	check(inside, "ending screens: every drawing stays inside its box")
+	check(readable, "ending screens: every shape >= 3:1 on the card")
+	var unique := true
+	for i in sigs.size():
+		unique = unique and sigs.find(sigs[i]) == i
+	check(unique, "ending screens: the drawings all differ")
+	check(EndingEmblem.unit_shapes("").is_empty() and EndingEmblem.unit_shapes("no_such_kind").is_empty(), "ending screens: an unknown image draws nothing")
+
+
+## Ending screens on the desk: the image sits in the blank line under the ending title (title, image, text),
+## fades in with the title, and shows only on the ending card. Every ending at 1280x720.
+func _test_desk_ending_emblem() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var em: EndingEmblem = desk._ending_emblem
+	check(em != null and not em.visible and em.get_parent() == desk._overlay_text and em.mouse_filter == Control.MOUSE_FILTER_IGNORE, "ending image: hidden on the intro card, inside the ending text, never takes the mouse")
+	var placed := true
+	for e: Dictionary in content["endings"]["endings"]:
+		var s3 := play(9, "approve_all", _all("refuse"), true)
+		s3.flags = {}
+		for cond: Dictionary in e["conditions"]:
+			if cond.has("flag"):
+				s3.flags[cond["flag"]] = true
+			else:
+				s3.scores[cond["score"]] = int(cond["value"]) + (1 if String(cond["op"]).begins_with(">") else -1)
+		if (e["conditions"] as Array).is_empty():
+			s3.scores["compliance"] = 0
+		desk.sim = s3
+		desk._show_ending()
+		placed = placed and _check_soft(s3.ending()["id"] == e["id"] and em.visible and em.kind == String(e["emblem"]), "ending %s: its image '%s' shown" % [e["id"], e["emblem"]])
+		placed = placed and _check_soft(is_zero_approx(em.self_modulate.a) and is_zero_approx(desk._overlay_text.self_modulate.a), "ending %s: the image waits with the title" % e["id"])
+		await process_frame
+		await process_frame
+		var t: RichTextLabel = desk._overlay_text
+		var r := em.emblem_rect()
+		var line_top := float(t.get_line_offset(1))
+		var text_top := float(t.get_line_offset(2))
+		placed = placed and _check_soft(r.size.x > 12.0 and r.size.y <= EndingEmblem.MAX_SIDE, "ending %s: the image has a visible size (%s)" % [e["id"], r])
+		placed = placed and _check_soft(r.position.y >= line_top - 0.5 and r.end.y <= text_top + 0.5, "ending %s: the image sits in the blank line, clear of the title and the text (%s, line %.0f..%.0f)" % [e["id"], r, line_top, text_top])
+		placed = placed and _check_soft(absf(r.get_center().x - em.size.x / 2.0) < 1.0 and em.size.is_equal_approx(t.size), "ending %s: the image is centred on the card" % e["id"])
+		placed = placed and _check_soft(t.get_line_count() >= 3 and String(t.get_parsed_text()).split("\n")[1].strip_edges() == "", "ending %s: the line under the title is blank" % e["id"])
+		_skip_reveal(desk)
+		placed = placed and _check_soft(is_equal_approx(em.self_modulate.a, 1.0), "ending %s: a skipped reveal shows the image" % e["id"])
+	check(placed, "ending screens: every ending's image under its title, revealed with it, at 1280x720")
+	# The full reveal (no skip): the image fades in with the title.
+	desk._show_ending()
+	desk._sky_tween.custom_step(desk._reveal_total() + 0.1)
+	check(is_equal_approx(em.self_modulate.a, 1.0) and is_equal_approx(desk._overlay_text.self_modulate.a, 1.0), "ending image: in by the end of the reveal, with the title")
+	# An unknown image in data: no image, the card still works.
+	var sim_x: ShiftSim = desk.sim
+	var ending_x: Dictionary = sim_x.ending()
+	var keep := String(ending_x.get("emblem", ""))
+	ending_x["emblem"] = "no_such_kind"
+	desk._show_ending()
+	check(not em.visible, "ending image: an unknown image is not shown")
+	ending_x["emblem"] = keep
+	# Start over: no image on the next cards.
+	desk._show_ending()
+	desk._finish_reveal()
+	check(desk.handle_key(KEY_ENTER), "ending image: Enter starts over")
+	await process_frame
+	check(not em.visible and is_equal_approx(em.self_modulate.a, 1.0), "ending image: none on the intro card after Start over")
+	desk._show_ending()
+	await process_frame
+	desk._show_summary()
+	check(not em.visible, "ending image: none on a summary card after an ending card")
+	frame.queue_free()
 	await process_frame
