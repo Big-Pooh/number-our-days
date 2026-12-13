@@ -170,6 +170,7 @@ var crt: CrtOverlay  ## the full-screen CRT/dither pass (null when GameSkin.CRT_
 var _heartbeat: Heartbeat
 var _stamp_sound: StampSound
 var _lounge: LoungeMusic  ## the lounge loop under every shift; its tempo is ShiftSim.tempo_bpm()
+var _interlude: Interlude  ## the wordless robot interlude behind the summary card (data/shifts.json interlude)
 var _chime_hz := 0.0  ## data/shifts.json stamp_sound.chime_hz, read once with the volume
 var _jingle_hz := PackedFloat32Array()  ## stamp_sound.jingle_hz: the dome jingle after the chime
 var _heart_full_day := 0  ## stamp_sound.heart_full_day: the shift the jingle's low note is a heartbeat
@@ -310,6 +311,11 @@ func _build_ui() -> void:
 	_dim.color = Color(0.1, 0.1, 0.14, 0.55)
 	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_dim)
+	# The wordless interlude between shifts (summary card only): outside the dome, over the dim, under the card.
+	_interlude = Interlude.new()
+	_interlude.smog_col = C_SMOG
+	_interlude.setup(Content.load_all()["shifts"].get("interlude", {}))
+	add_child(_interlude)
 	_overlay = PanelContainer.new()
 	_overlay.anchor_left = 0.5
 	_overlay.anchor_top = 0.5
@@ -946,6 +952,7 @@ func _set_overlay_full(on: bool) -> void:
 	_overlay_text.fit_content = on
 	_overlay_text.size_flags_vertical = Control.SIZE_SHRINK_BEGIN if on else Control.SIZE_EXPAND_FILL
 	_set_sealed(false)  # every card opens pastel; only _show_directive seals it again
+	_interlude.close()  # every card opens over the dimmed desk; only _show_summary opens the outside behind it
 	if not on:
 		if _roll_tween:
 			_roll_tween.kill()
@@ -1311,6 +1318,7 @@ func _show_summary() -> void:
 	if not named.is_empty():
 		txt += "\n\n[i]%s[/i]" % _bb_escape("\n".join(named))
 	_overlay_text.text = txt + "[/center]"
+	_interlude.open(sim.smog())  # between shifts, the robot sweeps outside behind the card
 	_clear_overlay_buttons()
 	if sim.is_finished():
 		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_ending))

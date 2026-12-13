@@ -94,6 +94,8 @@ func _run() -> void:
 	_test_tempo_bpm()
 	_test_lounge_music()
 	await _test_desk_tempo_music()
+	_test_interlude_scene()
+	await _test_desk_interlude()
 	_test_sealed_room_pure()
 	await _test_desk_sealed_room()
 	await _test_desk_shake()
@@ -7647,5 +7649,98 @@ func _test_desk_tempo_music() -> void:
 	await process_frame
 	check(not lounge.looping, "desk tempo: no new phrase while the game quits")
 	ToneVoice.quitting = false
+	desk.queue_free()
+	await process_frame
+
+
+## Backlog "Wordless robot interlude between shifts" (2026-12-13): the scene, pure given progress and smog.
+func _test_interlude_scene() -> void:
+	var cfg: Dictionary = content["shifts"].get("interlude", {})
+	check(float(cfg.get("seconds", 0)) >= 20.0 and float(cfg.get("seconds", 0)) <= 30.0, "interlude: 20-30 s long (data)")
+	var il := Interlude.new()
+	il.setup(cfg)
+	il.size = Vector2(1280, 720)
+	check(il.enabled() and il.heaps_min >= 1 and il.heaps_max > il.heaps_min, "interlude: data read (heaps grow with smog)")
+	il.smog = 0.0
+	var clean_heaps := il.heap_count()
+	il.smog = 1.0
+	check(il.heap_count() > clean_heaps and il.heap_count() == il.heaps_max and clean_heaps == il.heaps_min, "interlude: more dust heaps the dirtier the air (%d -> %d)" % [clean_heaps, il.heap_count()])
+	il.smog = 0.0
+	var clean_sky: Color = il.scene_shapes()[0]["color"]
+	var clean_ground := il.ground_colour()
+	check(il.shows_seedling(), "interlude: clean air, a seedling waits where the robot stops")
+	il.smog = 1.0
+	check(il.scene_shapes()[0]["color"] == EndingSky.sky_colour(1.0, il.smog_col) and clean_sky == EndingSky.sky_colour(0.0, il.smog_col) and clean_sky != il.scene_shapes()[0]["color"], "interlude: the sky is the Glass's sky colour at the planet's smog")
+	check(il.ground_colour() != clean_ground and not il.shows_seedling(), "interlude: smog darkens the ground and takes the seedling")
+	# Sweeping: at the start every heap is whole, at the end every heap is gone, and the robot moved right.
+	il.smog = 0.5
+	il.progress = 0.0
+	var x0 := il.robot_x()
+	var whole := true
+	for i in il.heap_count():
+		whole = whole and is_equal_approx(il.heap_left(i), 1.0)
+	il.progress = 1.0
+	var swept := true
+	for i in il.heap_count():
+		swept = swept and il.heap_left(i) == 0.0 and il.heap_x(i) < Interlude.ROBOT_TO and il.heap_x(i) > 0.0
+	check(whole and swept and il.robot_x() > x0 and x0 < 0.0, "interlude: the robot rolls in and sweeps every heap away")
+	il.progress = 0.5
+	var mid := 0
+	for i in il.heap_count():
+		mid += 1 if il.heap_left(i) == 0.0 else 0
+	check(mid > 0 and mid < il.heap_count(), "interlude: halfway, some heaps are swept and some wait (%d of %d)" % [mid, il.heap_count()])
+	# Shapes only, all on screen, the robot abstract (tray, wheels, broom; never a body or eyes).
+	var names: Array[String] = []
+	var on_screen := true
+	for sh: Dictionary in il.scene_shapes():
+		names.append(String(sh["name"]))
+		for v: Vector2 in sh["points"]:
+			on_screen = on_screen and v.y >= 0.0 and v.y <= 720.0
+	check(names.has("tray") and names.has("wheel_l") and names.has("wheel_r") and names.has("broom_head") and names.has("broom_handle"), "interlude: the robot is a tray on two wheels with a broom")
+	var abstract := true
+	for n in names:
+		abstract = abstract and not (n.contains("eye") or n.contains("face") or n.contains("head_") or n.contains("body") or n.contains("tread"))
+	check(abstract and on_screen, "interlude: no body, face, eyes or treads; nothing drawn off the top or bottom")
+	il.progress = 0.3
+	check(il.scene_shapes() == il.scene_shapes(), "interlude: the scene is deterministic")
+	var off := Interlude.new()
+	off.setup({"seconds": 0})
+	check(not off.enabled(), "interlude: seconds 0 in data turns it off")
+	il.free()
+	off.free()
+
+
+func _test_desk_interlude() -> void:
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	var il: Interlude = desk._interlude
+	desk._show_intro()
+	check(il != null and not il.is_open and not il.visible, "desk interlude: not behind the intro card")
+	desk._begin_cases()
+	check(not il.visible, "desk interlude: not up during a shift")
+	var day: int = desk.sim.day
+	while desk.case_index < desk.sim.cases.size():
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		desk._stamp(Rules.correct_verdict(c, desk.sim.shift["rules"]))
+	check(not il.visible, "desk interlude: not behind the directive card")
+	var dir := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+	desk._directive_chosen(dir["options"][0]["id"])
+	check(il.is_open and il.visible and is_equal_approx(il.progress, 0.0), "desk interlude: the summary card opens on the outside, the robot at the left")
+	check(is_equal_approx(il.smog, desk.sim.smog()), "desk interlude: the scene is the planet's smog")
+	check(il.get_index() > desk._dim.get_index() and il.get_index() < desk._overlay.get_index() and il.mouse_filter == Control.MOUSE_FILTER_IGNORE, "desk interlude: over the dimmed desk, under the card, clicks go to the card")
+	await process_frame
+	var card := Rect2(desk._overlay.global_position, desk._overlay.size)
+	var line_y: float = il.size.y * Interlude.GROUND_Y
+	check(line_y > card.end.y and il.size.y - line_y >= 80.0, "desk interlude: the ground strip shows below the summary card (%.0f px)" % (il.size.y - line_y))
+	var robot_below := true
+	for sh: Dictionary in il.scene_shapes():
+		if String(sh["name"]) in ["tray", "wheel_l", "wheel_r", "broom_head"] or String(sh["name"]).begins_with("heap_"):
+			for v: Vector2 in sh["points"]:
+				robot_below = robot_below and v.y > card.end.y
+	check(robot_below, "desk interlude: the robot and the heaps are never hidden by the card")
+	il._tween.custom_step(il.seconds + 0.1)
+	check(is_equal_approx(il.progress, 1.0) and il.visible, "desk interlude: after %.0f s the robot rests, still in view" % il.seconds)
+	check(desk.handle_key(KEY_ENTER) and desk.sim.day == day + 1 and not il.visible, "desk interlude: Enter on the summary still starts the next shift at once and ends it")
 	desk.queue_free()
 	await process_frame
