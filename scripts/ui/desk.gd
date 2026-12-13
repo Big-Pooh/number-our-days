@@ -166,6 +166,8 @@ var crt: CrtOverlay  ## the full-screen CRT/dither pass (null when GameSkin.CRT_
 var _heartbeat: Heartbeat
 var _stamp_sound: StampSound
 var _chime_hz := 0.0  ## data/shifts.json stamp_sound.chime_hz, read once with the volume
+var _jingle_hz := PackedFloat32Array()  ## stamp_sound.jingle_hz: the dome jingle after the chime
+var _heart_full_day := 0  ## stamp_sound.heart_full_day: the shift the jingle's low note is a heartbeat
 var _flat_hz := 0.0  ## data/calibration.json heartbeat.flatline_hz / _s / _gain, read once
 var _flat_s := 0.0
 var _flat_gain := 0.0
@@ -435,6 +437,8 @@ func _build_file_slot() -> void:
 	var ss: Dictionary = Content.load_all()["shifts"].get("stamp_sound", {})
 	_stamp_sound = StampSound.new(float(ss.get("volume_db", -8.0)))
 	_chime_hz = float(ss.get("chime_hz", 0.0))
+	_jingle_hz = PackedFloat32Array(ss.get("jingle_hz", []))
+	_heart_full_day = int(ss.get("heart_full_day", 0))
 	add_child(_stamp_sound)
 	_file_portrait = _portrait(PORTRAIT_SIZE)
 	_file_card = _panel(_card_row(_file_text, _file_portrait))
@@ -1104,7 +1108,7 @@ func _stamp(verdict: String) -> void:
 	if not _heartbeat.is_flatlining():
 		_heartbeat.stop()  # the next price beats at its own pace; a flatline plays out
 	# A death gets no approval chime: the thunk, then (once the heartbeat exists) the flatline.
-	_stamp_sound.play_stamp(verdict, 0.0 if dies else _chime_hz)
+	_stamp_sound.play_stamp(verdict, 0.0 if dies else _chime_hz, _jingle_hz, StampSound.heart_blend(sim.day, _heart_full_day))
 	if dies and sim.heartbeat_active():
 		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
 	_play_stamp(verdict, old_text, old_wear, dies)
