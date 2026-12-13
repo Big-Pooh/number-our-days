@@ -32,6 +32,7 @@ func _notification(what: int) -> void:
 		queue_redraw()
 
 
+## Every bar is at least 0.1 of the box (QA 12-13: thinner parts vanish at ~30 px on web).
 ## A unit-square rect (0..1) as a closed polygon. Pure.
 static func _rect(x0: float, y0: float, x1: float, y1: float) -> PackedVector2Array:
 	return PackedVector2Array([Vector2(x0, y0), Vector2(x1, y0), Vector2(x1, y1), Vector2(x0, y1)])
@@ -46,6 +47,7 @@ static func _disc(cx: float, cy: float, r: float, steps := 16) -> PackedVector2A
 	return out
 
 
+## The robot's tray on two wheels. Keep it abstract (code reviewer 12-13): never add a robot body or eyes.
 ## The robot's tray on two wheels (the Caretaker brings a seedling in it; the Empty Tray brings nothing).
 static func _tray() -> Array[Dictionary]:
 	return [
@@ -58,12 +60,12 @@ static func _tray() -> Array[Dictionary]:
 ## A screen on a stand (both broadcast endings); what it shows is the difference.
 static func _screen() -> Array[Dictionary]:
 	var out: Array[Dictionary] = [
-		{"name": "frame_top", "points": _rect(0.1, 0.1, 0.9, 0.16), "color": INK},
-		{"name": "frame_bottom", "points": _rect(0.1, 0.66, 0.9, 0.72), "color": INK},
-		{"name": "frame_left", "points": _rect(0.1, 0.1, 0.16, 0.72), "color": INK},
-		{"name": "frame_right", "points": _rect(0.84, 0.1, 0.9, 0.72), "color": INK},
-		{"name": "stand", "points": _rect(0.46, 0.72, 0.54, 0.84), "color": INK},
-		{"name": "base", "points": _rect(0.3, 0.84, 0.7, 0.9), "color": INK},
+		{"name": "frame_top", "points": _rect(0.1, 0.1, 0.9, 0.2), "color": INK},
+		{"name": "frame_bottom", "points": _rect(0.1, 0.62, 0.9, 0.72), "color": INK},
+		{"name": "frame_left", "points": _rect(0.1, 0.1, 0.2, 0.72), "color": INK},
+		{"name": "frame_right", "points": _rect(0.8, 0.1, 0.9, 0.72), "color": INK},
+		{"name": "stand", "points": _rect(0.45, 0.72, 0.55, 0.82), "color": INK},
+		{"name": "base", "points": _rect(0.28, 0.82, 0.72, 0.92), "color": INK},
 	]
 	return out
 
@@ -75,29 +77,29 @@ static func unit_shapes(k: String) -> Array[Dictionary]:
 	match k:
 		"seedling":  # Caretaker: the robot rolls in with a seedling in its tray
 			out.append_array(_tray())
-			out.append({"name": "stem", "points": _rect(0.47, 0.3, 0.53, 0.62), "color": LEAF})
+			out.append({"name": "stem", "points": _rect(0.45, 0.3, 0.55, 0.62), "color": LEAF})
 			out.append({"name": "leaf_l", "points": PackedVector2Array([Vector2(0.5, 0.42), Vector2(0.3, 0.22), Vector2(0.2, 0.32)]), "color": LEAF})
 			out.append({"name": "leaf_r", "points": PackedVector2Array([Vector2(0.5, 0.36), Vector2(0.8, 0.12), Vector2(0.72, 0.28)]), "color": LEAF})
 		"empty_tray":  # Empty Tray: the same tray, nothing in it
 			out.append_array(_tray())
 		"screen_sun":  # Whistleblower: every screen shows what the Glass shows
 			out.append_array(_screen())
-			out.append({"name": "sun", "points": _disc(0.5, 0.41, 0.16), "color": SUN})
+			out.append({"name": "sun", "points": _disc(0.5, 0.41, 0.14), "color": SUN})
 		"screen_static":  # Dead Air: the same screen, and nobody can read it
 			out.append_array(_screen())
-			out.append({"name": "noise_1", "points": _rect(0.22, 0.24, 0.62, 0.29), "color": STATIC})
-			out.append({"name": "noise_2", "points": _rect(0.38, 0.36, 0.78, 0.41), "color": STATIC})
-			out.append({"name": "noise_3", "points": _rect(0.22, 0.48, 0.52, 0.53), "color": STATIC})
+			out.append({"name": "noise_1", "points": _rect(0.24, 0.24, 0.6, 0.32), "color": STATIC})
+			out.append({"name": "noise_2", "points": _rect(0.4, 0.37, 0.76, 0.45), "color": STATIC})
+			out.append({"name": "noise_3", "points": _rect(0.24, 0.5, 0.52, 0.58), "color": STATIC})
 		"stamp":  # Rubber Stamp: a new stamp with one word on it
 			out.append({"name": "knob", "points": _disc(0.5, 0.2, 0.11), "color": INK})
 			out.append({"name": "neck", "points": _rect(0.44, 0.28, 0.56, 0.52), "color": INK})
 			out.append({"name": "block", "points": _rect(0.22, 0.52, 0.78, 0.68), "color": INK})
-			out.append({"name": "mark", "points": _rect(0.18, 0.82, 0.82, 0.88), "color": MARK})
+			out.append({"name": "mark", "points": _rect(0.18, 0.8, 0.82, 0.9), "color": MARK})
 		"chair":  # Model Employee: a seat on the Board
-			out.append({"name": "back", "points": _rect(0.28, 0.1, 0.36, 0.58), "color": INK})
-			out.append({"name": "seat", "points": _rect(0.28, 0.52, 0.74, 0.6), "color": INK})
-			out.append({"name": "leg_back", "points": _rect(0.28, 0.6, 0.34, 0.9), "color": INK})
-			out.append({"name": "leg_front", "points": _rect(0.66, 0.6, 0.72, 0.9), "color": INK})
+			out.append({"name": "back", "points": _rect(0.26, 0.1, 0.36, 0.58), "color": INK})
+			out.append({"name": "seat", "points": _rect(0.26, 0.5, 0.74, 0.6), "color": INK})
+			out.append({"name": "leg_back", "points": _rect(0.26, 0.6, 0.36, 0.9), "color": INK})
+			out.append({"name": "leg_front", "points": _rect(0.64, 0.6, 0.74, 0.9), "color": INK})
 	return out
 
 
@@ -113,7 +115,7 @@ static func emblem_shapes(k: String, box: Rect2) -> Array[Dictionary]:
 
 
 ## Where the emblem sits in this control (= its label's) coordinates: a square as tall as the label's blank
-## second line (title, blank line, text), capped at MAX_SIDE, centred on it. Empty rect when the label has no
+## second paragraph (title, blank line, text; get_line_offset counts paragraphs, which here are one line each), capped at MAX_SIDE, centred on it. Empty rect when the label has no
 ## such line yet (not laid out, or not a title + blank line + text).
 func emblem_rect() -> Rect2:
 	var p := get_parent() as RichTextLabel

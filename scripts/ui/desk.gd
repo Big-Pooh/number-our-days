@@ -62,6 +62,7 @@ const RECAL_TYPE_PER_CHAR := GameSkin.RECAL_TYPE_PER_CHAR
 const RECAL_ROW_GAP := GameSkin.RECAL_ROW_GAP
 ## The intro/directive/summary card. Tall enough for the intro plus three recalibrated labels.
 const OVERLAY_SIZE := Vector2(760, 440)
+const EMBLEM_LINE_FONT := 28  ## the ending text's blank line under the title, where the image sits (~33 px); larger breaks the protected 1280x720 worst-case ending fit
 const ROLL_MIN_H := 120.0  ## the ending card's roll call takes the room the ending text leaves, at least this
 const ROLL_FONT := GameSkin.ROLL_FONT
 const ROLL_COLUMNS := 2  ## 2 since Ending polish (d): "Name of District 7  -  55.0 Years of Life taken  -  Dead" wrapped in 3
@@ -373,7 +374,9 @@ func _build_ui() -> void:
 	_ending_emblem.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_ending_emblem.visible = false
 	_overlay_text.add_child(_ending_emblem)
-	_overlay_text.draw.connect(_ending_emblem.queue_redraw)  # re-placed whenever the text is re-laid out
+	_overlay_text.draw.connect(func() -> void:  # re-placed whenever the text is re-laid out (only when shown)
+		if _ending_emblem.visible:
+			_ending_emblem.queue_redraw())
 	_recal_box = VBoxContainer.new()
 	_recal_box.add_theme_constant_override("separation", 4)
 	_recal_box.visible = false
@@ -1322,7 +1325,8 @@ func _show_ending() -> void:
 	_set_overlay_full(true)
 	_show_roll_call(sim.roll_call())
 	var e := sim.ending()
-	var txt := "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(String(e["title"])), _bb_escape(String(e["text"]))]
+	# The blank line under the title is EMBLEM_LINE_FONT tall: the ending's image (EndingEmblem) is drawn in it.
+	var txt := "[center][b]%s[/b]\n[font_size=%d] [/font_size]\n%s[/center]" % [_bb_escape(String(e["title"])), EMBLEM_LINE_FONT, _bb_escape(String(e["text"]))]
 	# "Your choices": what the clerk did, so the ending reads as a consequence (data/endings.json recap).
 	var lines := sim.recap()
 	lines.append_array(sim.flag_recap())

@@ -7366,6 +7366,8 @@ func _test_desk_sealed_room() -> void:
 
 ## Ending screens (2026-12-13): every ending names a wordless image (data endings[].emblem) that the code can
 ## draw; the drawings are all different, inside their box, and readable on the card (>= 3:1, non-text).
+## Measured on GameSkin.BG: the image sits in the ending text near the card's bottom, below where the final
+## sky's tint has faded out (EndingSky.FADE of the card height); the desk test checks that position.
 func _test_ending_emblem_pure() -> void:
 	var kinds_used: Array[String] = []
 	var all_known := true
@@ -7435,10 +7437,12 @@ func _test_desk_ending_emblem() -> void:
 		var r := em.emblem_rect()
 		var line_top := float(t.get_line_offset(1))
 		var text_top := float(t.get_line_offset(2))
-		placed = placed and _check_soft(r.size.x > 12.0 and r.size.y <= EndingEmblem.MAX_SIDE, "ending %s: the image has a visible size (%s)" % [e["id"], r])
+		placed = placed and _check_soft(r.size.y >= float(desk.EMBLEM_LINE_FONT) and r.size.y <= EndingEmblem.MAX_SIDE, "ending %s: the image has a visible size (%s)" % [e["id"], r])
 		placed = placed and _check_soft(r.position.y >= line_top - 0.5 and r.end.y <= text_top + 0.5, "ending %s: the image sits in the blank line, clear of the title and the text (%s, line %.0f..%.0f)" % [e["id"], r, line_top, text_top])
 		placed = placed and _check_soft(absf(r.get_center().x - em.size.x / 2.0) < 1.0 and em.size.is_equal_approx(t.size), "ending %s: the image is centred on the card" % e["id"])
-		placed = placed and _check_soft(t.get_line_count() >= 3 and String(t.get_parsed_text()).split("\n")[1].strip_edges() == "", "ending %s: the line under the title is blank" % e["id"])
+		var ov_rect: Rect2 = desk._overlay.get_global_rect()
+		placed = placed and _check_soft(em.global_position.y + r.position.y >= ov_rect.position.y + ov_rect.size.y * EndingSky.FADE, "ending %s: the image sits below the final sky's tint (contrast is on the card colour)" % e["id"])
+		placed = placed and _check_soft(t.get_line_count() >= 3 and String(t.get_parsed_text()).split("\n")[1].strip_edges() == "" and String(t.get_parsed_text()).split("\n")[2].begins_with(String(e["text"]).substr(0, 12)), "ending %s: the line under the title is blank" % e["id"])
 		_skip_reveal(desk)
 		placed = placed and _check_soft(is_equal_approx(em.self_modulate.a, 1.0), "ending %s: a skipped reveal shows the image" % e["id"])
 	check(placed, "ending screens: every ending's image under its title, revealed with it, at 1280x720")

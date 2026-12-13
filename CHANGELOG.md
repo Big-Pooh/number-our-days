@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Each ending now has its own small wordless picture under its title (a seedling in the robot's tray, an empty tray, a screen with a sun, a screen of static, a stamp, a chair), fading in with the title.
 - Board directives now arrive from a sealed room: a dark card with one blinking red light, the directive typing itself out (Enter or a click shows it at once).
 - The dome jingle: every approval now rings a falling four-note chime, and shift by shift its lowest note turns into a heartbeat (a bell on shift 1, half on shift 4, a full lub-dub by shift 7). A death still rings nothing.
 - Clearer copy: the Glass button now invites a look ("Look into the Glass: 1 look today  (G)", then "looked today") instead of counting a resource in double brackets, and the end-of-shift card says "Cited: {name}, District {district}." so two strangers with the same name are told apart.
