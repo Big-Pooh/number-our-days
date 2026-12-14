@@ -12,7 +12,7 @@ const DIP_SHARE := 0.45  ## at flicker 1, this share of slots dip
 const DIP_DEPTH := 0.75  ## at flicker 1, a dip takes the light down this far
 const SHADE := GameSkin.ACCENT
 const BODY := GameSkin.RECAP
-const BULB := Color("#ffd98a")  ## = GameSkin.SUN_CLEAN
+const BULB := GameSkin.SUN_CLEAN
 
 var flicker := 0.0:
 	set(v):

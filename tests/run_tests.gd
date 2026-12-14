@@ -8087,7 +8087,8 @@ func _test_your_clock_sim() -> void:
 		low.end_shift()
 	low.start_shift()
 	low.scores["clock"] = 0
-	check(low.calibration_id() != "truth" or low.clock_label() == String(c["label"]).replace("{n}", "0"), "your clock: an empty clock reads 0")
+	check(low.calibration_id() == "truth" and low.clock_label() == String(c["label"]).replace("{n}", "0"), "your clock: an empty clock reads 0 on the truth shift")
+	check(content["calibration"]["levels"].any(func(l: Dictionary) -> bool: return l["id"] == c["from_level"]), "your clock: clock.from_level is a real calibration level (a typo would flicker forever)")
 	# Missing block: no number, a steady lamp, never a crash.
 	var bare_content := content.duplicate(true)
 	(bare_content["calibration"] as Dictionary).erase("clock")
@@ -8153,6 +8154,10 @@ func _test_desk_your_clock() -> void:
 	await process_frame
 	check(desk.shown_lamp_flicker() > 0.0 and is_equal_approx(desk.shown_lamp_flicker(), desk.sim.lamp_flicker()) and desk.shown_clock() == "", "desk clock: a Glass peek makes the lamp flicker, still no number")
 	check(desk._lamp.is_processing(), "desk clock: a flickering lamp animates")
+	var before_dir: float = desk.shown_lamp_flicker()
+	desk._directive_chosen("comply")
+	await process_frame
+	check(desk.shown_lamp_flicker() >= before_dir and is_equal_approx(desk.shown_lamp_flicker(), desk.sim.lamp_flicker()), "desk clock: after the directive the lamp follows the clock (%.2f)" % desk.shown_lamp_flicker())
 	_desk_to_day(desk, 7, 7)
 	desk._begin_cases()
 	await process_frame

@@ -625,12 +625,13 @@ func tempo_bpm() -> float:
 ## for an unknown level_id. Pure.
 func calibration_at_least(level_id: String) -> bool:
 	var levels: Array = content["calibration"]["levels"]
+	var cur_id := calibration_id()
 	var from_i := -1
 	var cur_i := -1
 	for i in levels.size():
 		if levels[i]["id"] == level_id:
 			from_i = i
-		if levels[i]["id"] == calibration_id():
+		if levels[i]["id"] == cur_id:
 			cur_i = i
 	return from_i >= 0 and cur_i >= from_i
 

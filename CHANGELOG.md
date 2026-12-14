@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Your clock: a small desk lamp by the title flickers harder as the clerk's own clock runs down; on the last (truth) shift it steadies and the clock shows as a number ("Your own years: n").
 - The Glass panel now shows a tiny wordless city behind its words: a pale dome over eight pastel towers on a strip of ground. As approvals raise the Planet score, the towers, dome and ground turn the smog colour and sink into the haze (still faintly visible); the Glass words keep their contrast.
 - The lounge music now sinks to a near-silence (-40 dB, over about a second) while the robot sweeps outside behind the end-of-shift card, and comes back quickly at the next shift; it never stops, so it picks up where it was. After the one Glass look of a shift, the button now reads "seen today".
 - On days 5 and 7 the first file's new words now type in when the clerk first touches it (under 1.5 s), instead of jumping in one frame; the name, age and wellness stay on the page, and a stamp mid-type shows the whole file at once.
