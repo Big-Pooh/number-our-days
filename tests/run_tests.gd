@@ -125,6 +125,7 @@ func _run() -> void:
 	_test_unnamed_death_dealing()
 	_test_cameo_child()
 	_test_cameo_roll_call()
+	await _test_cameo_summary()
 	await _test_citation_reserved_space()
 	await _test_worst_case_file_fit()
 	await _test_label_budget()
@@ -4299,6 +4300,110 @@ func _test_cameo_roll_call() -> void:
 	check(lines_bad == 0, "cameo history: the roll call still has one line per approved unnamed file (%d bad)" % lines_bad)
 
 
+## Second named citizen, slice 2b-i (2026-12-14 panel): her data (pinned age 9, small requests only) and the
+## end-of-shift line when you deny her (sim: exactly when her file was denied this shift; the desk: in
+## italics after Mira's line, and the card still fits in the worst case).
+func _test_cameo_summary() -> void:
+	const SEEDS := 120
+	var cams: Array = content["citizens"].get("cameos", [])
+	if cams.is_empty():
+		check(false, "cameo summary: data has a cameo")
+		return
+	var cam: Dictionary = cams[0]
+	var req_ids := {}
+	for r: Dictionary in content["requests"]["requests"]:
+		req_ids[String(r["id"])] = bool(r.get("gold", false))
+	var small: Array = cam.get("requests", [])
+	var small_ok := not small.is_empty()
+	for id in small:
+		small_ok = small_ok and req_ids.has(String(id)) and not bool(req_ids[String(id)]) and String(id) != "private_pod"
+	check(int(cam["age"]) == 9, "cameo summary: her age is pinned at 9 in data (12-14 panel)")
+	check(small_ok, "cameo summary: her small requests are known request ids, never Youth Cream, gold or the Private Pod")
+	var line := String(cam.get("summary_denied", ""))
+	check(line.contains("{name}") and not line.contains("[") and line.length() <= 90, "cameo summary: summary_denied names her, has no BBCode and stays one short line")
+	var expect := line.replace("{name}", String(cam["name"]))
+	var denied_ok := 0
+	var bad := 0
+	for sd in SEEDS:
+		var sim := ShiftSim.new(content, sd)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			var hers := false
+			var deny_her := (sd + d) % 2 == 0
+			for c in sim.cases:
+				if sim.is_concluded(c):
+					sim.conclude(c)
+					continue
+				var is_her := String(c.get("cameo", "")) != ""
+				hers = hers or is_her
+				sim.decide(c, ("deny" if deny_her else "approve") if is_her else Rules.correct_verdict(c, sim.shift["rules"]))
+			var got := sim.cameo_summary_lines()
+			if hers and deny_her:
+				if got == [expect]:
+					denied_ok += 1
+				else:
+					bad += 1
+			elif not got.is_empty():
+				bad += 1
+			sim.choose_directive(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"])
+			sim.end_shift()
+	print("  cameo summary: her deny line on %d shifts over %d seeds" % [denied_ok, SEEDS])
+	check(denied_ok > 0 and bad == 0, "cameo summary: the line shows exactly on shifts where her file was denied; approving her or her absence gives none (%d bad)" % bad)
+	# Desk: worst case on her shift: Mira on her most worn line, a cited stranger with a name 3 letters longer
+	# than any generated name, and Nell denied. Her line shows in italics after Mira's and the card fits.
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	var longest := 0
+	for f: String in content["citizens"]["first_names"]:
+		for l: String in content["citizens"]["last_names"]:
+			longest = maxi(longest, f.length() + 1 + l.length())
+	var found := false
+	for sd in 60:
+		var w := ShiftSim.new(Content.load_all(), sd)
+		for d in SLICE_DAYS:
+			w.start_shift()
+			var has_her := false
+			for c in w.cases:
+				has_her = has_her or String(c.get("cameo", "")) != ""
+			if not has_her or not w.cases.any(func(c: Dictionary) -> bool: return bool(c["named"])):
+				_play_shift(w, "", false, "comply")
+				continue
+			w.named_years["mira"] = 0.01
+			for c in w.cases:
+				if w.is_concluded(c):
+					w.conclude(c)
+					continue
+				var correct := Rules.correct_verdict(c, w.shift["rules"])
+				var v := "approve" if bool(c["named"]) else ("deny" if correct == "approve" else "approve")
+				if String(c.get("cameo", "")) != "":
+					v = "deny"
+				w.decide(c, v)
+			w.choose_directive("refuse")
+			w.end_shift()
+			for i in range(w.history.size() - 1, -1, -1):
+				if bool(w.history[i]["cited"]) and not bool(w.history[i]["named"]) and String(w.history[i].get("cameo", "")) == "":
+					w.history[i]["name"] = "W".repeat(longest + 3)
+					break
+			desk.sim = w
+			desk._show_summary()
+			await process_frame
+			var raw := String(desk._overlay_text.text)
+			var mira := w.named_summary_lines()
+			var nell := w.cameo_summary_lines()
+			check(nell == [expect] and mira.size() == 1 and raw.contains("[i]%s[/i]\n[i]%s[/i]" % [mira[0], nell[0]]), "cameo summary (desk): her line shows in its own italics right after Mira's (seed %d, shift %d)" % [sd, w.day])
+			check(w.cited_summary_line().contains("WWW") and desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "cameo summary (desk): the card fits with Mira's most worn line, a long cited name and her line (1280x720)")
+			found = true
+			break
+		if found:
+			break
+	check(found, "cameo summary (desk): found a shift with both Mira and her file")
+	desk.queue_free()
+	await process_frame
+
+
 func _test_cameo_child() -> void:
 	const SEEDS := 200
 	var cams: Array = content["citizens"].get("cameos", [])
@@ -4328,6 +4433,8 @@ func _test_cameo_child() -> void:
 	var others_moved := 0
 	var scores_moved := 0
 	var doomed_her := 0
+	var adult_req := 0
+	var never_req := 0
 	for sd in SEEDS:
 		var sim := ShiftSim.new(content, sd)
 		var twin := ShiftSim.new(bare, sd)
@@ -4346,9 +4453,18 @@ func _test_cameo_child() -> void:
 						others_moved += 1
 					continue
 				here += 1
-				if bool(c["named"]) or String(c["name"]) != String(cam["name"]) or int(c["district"]) != 7 or int(c["age"]) != int(cam["age"]) + d \
+				# MIGRATED (Second named citizen slice 2b-i, 2026-12-14 21:16Z run; streamliner 12-14 P1, designer +
+				# narrative + first-time player accept, QA + code reviewer signed this run): INTENT CHANGE, her age is
+				# pinned (was int(cam["age"]) + d: a child aged 9 -> 11 -> 15 in one week read as a bug). Same strictness
+				# (exact age); the request clause is ADDED (tightening): only the cameo's small requests.
+				if bool(c["named"]) or String(c["name"]) != String(cam["name"]) or int(c["district"]) != 7 or int(c["age"]) != int(cam["age"]) \
 						or Rules.correct_verdict(c, sim.shift["rules"]) != "deny":
 					bad_file += 1
+				# ADDED (slice 2b-i): a small request is preferred (the fallback keeps her >= 90% presence).
+				if cam.has("requests") and not (cam["requests"] as Array).has(String(c["request"]["id"])):
+					adult_req += 1
+					if (cam.get("never_requests", []) as Array).has(String(c["request"]["id"])):
+						never_req += 1
 				if CaseGen.doomed_years(c):
 					doomed_her += 1
 				var a := c.duplicate()
@@ -4385,7 +4501,16 @@ func _test_cameo_child() -> void:
 	check(doomed_her == 0, "cameo: her file is never the doomed one (a child never dies of a stamp while shifts deal one death; got %d)" % doomed_her)
 	check(due > 0 and shown * 10 >= due * 9, "cameo: she is on at least 90%% of the shifts whose rules include the District 7 rule (%d of %d)" % [shown, due])
 	check(wrong_day == 0 and twice == 0, "cameo: never on a shift without that rule, never twice in one shift (%d, %d)" % [wrong_day, twice])
-	check(bad_file == 0, "cameo: her file is unnamed, District 7, age %d + shift - 1 and a rule DENY (%d bad)" % [int(cam["age"]), bad_file])
+	check(bad_file == 0, "cameo: her file is unnamed, District 7, age %d on every shift (pinned) and a rule DENY (%d bad)" % [int(cam["age"]), bad_file])
+	print("  cameo: she carries a non-small request on %d of %d shifts, a never_requests one on %d (last resorts)" % [adult_req, shown, never_req])
+	check(never_req * 6 <= shown, "cameo: she carries Youth Cream or the Private Pod on at most 1 in 6 of her shifts (measured 49 of 368 on 12-14; the rest are shifts with no other free rule-DENY file) ; %d of %d)" % [never_req, shown])
+	check(shown > 0 and adult_req * 4 <= shown, "cameo: she carries one of her small requests on at least 3 in 4 of her shifts (%d of %d not)" % [adult_req, shown])
+	# The pick itself: a small-request file wins over an earlier District 7 file; none small -> the slice-1 pick.
+	var r_d7: Array = [{"id": "r_district7", "text": "", "field": "district", "op": "==", "value": 7}]
+	var mk := func(dist: int, req: String) -> Dictionary: return {"named": false, "district": dist, "request": {"id": req}}
+	var row: Array = [mk.call(7, "youth_cream"), mk.call(7, "sun_lamp")]
+	var row2: Array = [mk.call(3, "youth_cream"), mk.call(7, "private_pod")]
+	check(CaseGen._cameo_pick(row, r_d7, cam, {}, cam["requests"]) == 1 and CaseGen._cameo_pick(row2, r_d7, cam, {}, cam["requests"]) == -1 and CaseGen._cameo_pick(row2, r_d7, cam, {}, []) == 1, "cameo: _cameo_pick prefers her small requests and falls back to the District 7 file")
 	check(numbers_moved == 0 and others_moved == 0, "cameo: only her name, age and district differ from the cameo-free deal; every other file is identical (%d, %d)" % [numbers_moved, others_moved])
 	check(scores_moved == 0, "cameo: every seed ends on the same scores with or without her (%d moved)" % scores_moved)
 

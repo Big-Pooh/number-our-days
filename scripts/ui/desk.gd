@@ -1409,6 +1409,9 @@ func _show_summary() -> void:
 	var named := sim.named_summary_lines()
 	if not named.is_empty():
 		txt += "\n\n[i]%s[/i]" % _bb_escape("\n".join(named))
+	var cameo := sim.cameo_summary_lines()  # Nell Lark, when denied this shift: her own italic line after Mira's
+	if not cameo.is_empty():
+		txt += ("\n" if not named.is_empty() else "\n\n") + "[i]%s[/i]" % _bb_escape("\n".join(cameo))
 	_overlay_text.text = txt + "[/center]"
 	_interlude.open(sim.smog())  # between shifts, the robot sweeps outside behind the card
 	_lounge.duck(_interlude.is_open)  # outside the dome: (nearly) silence while the robot sweeps
