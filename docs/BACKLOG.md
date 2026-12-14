@@ -217,7 +217,8 @@ Goal: a first-time tester plays all 7 shifts in 25–40 minutes, understands wha
 - [ ] HELD until the owner's playtest #2 verdict (streamliner 12-13 P1; designer + balance accept: it changes the stamp rule-check the owner froze; balance: before unholding compare playtest #2 compliance and deny/approve counts with today's bot ranges): Shift timer: a soft clock on the desk; files left at the end are auto-denied with a compliance penalty. Tunable in data.
 
 ## Milestone 2 — The reveal (remaining)
-- [ ] Glass view drawn as a tiny 2D city (Polygon2D towers, dome arc) whose colours lerp to smog with Planet.
+- [x] Glass view drawn as a tiny 2D city (Polygon2D towers, dome arc) whose colours lerp to smog with Planet.
+  - 2026-12-14 (03:16Z run): scripts/ui/glass_city.gd (GlassCity) draws dome fill, 8 towers, rim band and ground with draw_colored_polygon from a pure static city_shapes() (DECISION: not Polygon2D nodes; same look, no extra nodes; do not 'fix' to Polygon2D); first child of desk._glass_view, smog set in _refresh_glass. Clean air: GameSkin.GLASS_TOWERS (title pastels minus the sky-blue one) + TITLE_GROUND; full smog: each part = SMOG lifted toward paper (HAZE_LIFT). Tests: geometry/dome/tiny panels, determinism, ink + 80% denied-line contrast never below min(4.5, bare sky) at 11 smog steps, desk wiring + redraw on Planet change. Deferred: anti-aliased dome edge (QA, cosmetic).
 - [ ] Your clock: show it only as the music tempo and a faint desk lamp flicker until calibration "truth", then as a number. If it hits 0, trigger a special ending stub ("The Empty Desk", in_slice false).
 
 ## Milestone 3 — World and heart (remaining)

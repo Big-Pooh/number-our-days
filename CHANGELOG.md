@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The Glass panel now shows a tiny wordless city behind its words: a pale dome over eight pastel towers on a strip of ground. As approvals raise the Planet score, the towers, dome and ground turn the smog colour and sink into the haze (still faintly visible); the Glass words keep their contrast.
 - The lounge music now sinks to a near-silence (-40 dB, over about a second) while the robot sweeps outside behind the end-of-shift card, and comes back quickly at the next shift; it never stops, so it picks up where it was. After the one Glass look of a shift, the button now reads "seen today".
 - On days 5 and 7 the first file's new words now type in when the clerk first touches it (under 1.5 s), instead of jumping in one frame; the name, age and wellness stay on the page, and a stamp mid-type shows the whole file at once.
 - Between shifts, the end-of-shift card opens over the outside of the dome: a small robot (a tray on two wheels with a broom) sweeps dust heaps along the grey ground below the card for about 22 s, then rests. The sky is the City View's sky colour; dirtier air means more heaps and a darker ground, and with clean air a seedling waits where it stops. No extra key press: Next shift ends it.

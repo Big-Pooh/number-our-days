@@ -136,6 +136,7 @@ var _deny: Button
 var _rules_text: RichTextLabel
 var _glass_btn: Button
 var _glass_view: ColorRect
+var _glass_city: GlassCity  # the tiny wordless city behind the Glass words (glass_city.gd); smog set in _refresh_glass
 var _glass_text: Label
 var _glass_denied: Label  # the latest unnamed denial's line, under the peek line (data/glass.json denied)
 var _status: Label
@@ -262,6 +263,10 @@ func _build_ui() -> void:
 	_glass_view.custom_minimum_size = Vector2(0, 200)
 	_glass_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right.add_child(_glass_view)
+	_glass_city = GlassCity.new()  # first child: drawn behind the words and the portrait
+	_glass_city.smog_col = C_SMOG
+	_glass_city.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_glass_view.add_child(_glass_city)
 	_glass_text = _label("", 16)
 	_glass_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_glass_text.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1262,6 +1267,7 @@ func _glass_cued(kind: String, line: String) -> String:
 func _refresh_glass(text: String, portrait_wear := -1.0, denied := "", portrait_dead := false) -> void:
 	var smog := sim.smog() if sim else 0.0
 	_glass_view.color = EndingSky.sky_colour(smog, C_SMOG)
+	_glass_city.smog = smog
 	_glass_text.text = text if text != "" else "(the %s is quiet)" % (sim.glass_noun() if sim else "City View")
 	_glass_portrait.visible = portrait_wear >= 0.0
 	_glass_portrait.dead = portrait_dead
