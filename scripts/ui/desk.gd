@@ -18,6 +18,7 @@ const RECAP_FONT := GameSkin.RECAP_FONT
 ## inner padding for panels. Change these, not individual containers.
 const MARGIN := 24
 const GAP := 16
+const WINDOW_CENTRE_X := 70.0  ## the wall window's centre, px right of the title line's centre
 const PAD := GameSkin.PAD
 const STAMP_SIZE := Vector2(240, 72)
 const STAMP_FONT := GameSkin.STAMP_FONT
@@ -59,6 +60,7 @@ const YEARS_SEP := "   -   "  ## between Wellness and the years line on a file
 const RECAL_START := GameSkin.RECAL_START
 const RECAL_STRIKE := GameSkin.RECAL_STRIKE
 const RECAL_TYPE_PER_CHAR := GameSkin.RECAL_TYPE_PER_CHAR
+const SWAP_TYPE_MAX := 1.5  ## the reveal swap's type-in never takes longer (first-time player: Enter in ~2 s)
 const RECAL_ROW_GAP := GameSkin.RECAL_ROW_GAP
 ## The intro/directive/summary card. Tall enough for the intro plus three recalibrated labels.
 const OVERLAY_SIZE := Vector2(760, 440)
@@ -107,6 +109,9 @@ var _file_touched := false
 
 var _bg: ColorRect
 var _title: Label
+var _window: DeskWindow  ## the wall window in the title line: the sky as smog left it when this shift began (desk_window.gd)
+var _lamp: DeskLamp  ## right end of the title: flickers as the clerk's clock runs down (ShiftSim.lamp_flicker)
+var _clock: Label  ## left of the lamp: the clerk's clock as a number from calibration "truth" (ShiftSim.clock_label)
 var _file_box: VBoxContainer
 var _file_slot: Control
 var _file_card: PanelContainer
@@ -135,6 +140,7 @@ var _deny: Button
 var _rules_text: RichTextLabel
 var _glass_btn: Button
 var _glass_view: ColorRect
+var _glass_city: GlassCity  # the tiny wordless city behind the Glass words (glass_city.gd); smog set in _refresh_glass
 var _glass_text: Label
 var _glass_denied: Label  # the latest unnamed denial's line, under the peek line (data/glass.json denied)
 var _status: Label
@@ -165,6 +171,8 @@ var _ending_button: Button  ## the ending card's only button: "Skip" during the 
 var _overlay_buttons: BoxContainer
 var _recal_box: VBoxContainer
 var _recal_tween: Tween
+var _swap_tween: Tween  ## the reveal swap's new words typing in on file 1
+var _swap_from := -1  ## where the swapped words start (visible_characters) in the last swap; -1 = none (test hook)
 var _title_screen: TitleScreen
 var crt: CrtOverlay  ## the full-screen CRT/dither pass (null when GameSkin.CRT_ON is false)
 var _heartbeat: Heartbeat
@@ -224,6 +232,33 @@ func _build_ui() -> void:
 
 	_title = _label("COMFORT BUREAU", 28)
 	col.add_child(_title)
+	# The clerk's own clock (backlog "Your clock"): a lamp at the title's right end flickers as it runs down;
+	# from calibration "truth" the lamp is steady and the number shows left of it. Children of the title,
+	# so the desk layout below does not move.
+	# The window behind the desk (Milestone 3): centred in the title line, a little right of centre so it stays
+	# clear of the title words and of the clock; its sky is set once per shift (_show_intro).
+	_window = DeskWindow.new()
+	_window.smog_col = C_SMOG
+	_window.set_anchors_preset(Control.PRESET_CENTER)
+	_window.offset_left = WINDOW_CENTRE_X - DeskWindow.SIZE.x / 2.0
+	_window.offset_right = WINDOW_CENTRE_X + DeskWindow.SIZE.x / 2.0
+	_window.offset_top = -DeskWindow.SIZE.y / 2.0
+	_window.offset_bottom = DeskWindow.SIZE.y / 2.0
+	_title.add_child(_window)
+	_lamp = DeskLamp.new()
+	_lamp.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	_lamp.offset_left = -DeskLamp.SIZE.x
+	_lamp.offset_top = -DeskLamp.SIZE.y / 2.0
+	_lamp.offset_bottom = DeskLamp.SIZE.y / 2.0
+	_title.add_child(_lamp)
+	_clock = _label("", 16)  # theme ink (no override: the skin keeps desk.gd's override count fixed)
+	_clock.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	_clock.offset_right = -DeskLamp.SIZE.x - GAP
+	_clock.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_clock.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_clock.visible = false
+	_title.add_child(_clock)
 
 	var row := HBoxContainer.new()
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -259,6 +294,10 @@ func _build_ui() -> void:
 	_glass_view.custom_minimum_size = Vector2(0, 200)
 	_glass_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right.add_child(_glass_view)
+	_glass_city = GlassCity.new()  # first child: drawn behind the words and the portrait
+	_glass_city.smog_col = C_SMOG
+	_glass_city.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_glass_view.add_child(_glass_city)
 	_glass_text = _label("", 16)
 	_glass_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_glass_text.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -455,6 +494,7 @@ func _build_file_slot() -> void:
 	_shake.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_file_slot.add_child(_shake)
 	_file_text = _rich(20)
+	_file_text.visible_characters_behavior = TextServer.VC_CHARS_AFTER_SHAPING  # the swap types in without re-wrapping lines
 	_file_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# From calibration "years" the price is a link: hovering or clicking it plays a heartbeat.
 	_file_text.meta_hover_started.connect(_inspect_price)
@@ -534,6 +574,7 @@ func _portrait(sz: Vector2) -> CitizenPortrait:
 ## Instant in the sim. old_wear < 0 means the file had no portrait. dead: the approval spent the last of
 ## the citizen's years, so the file is inked with stamp_mark("dead") in grey and the face greys out.
 func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := false) -> void:
+	_stop_swap_type()  # the stamp never lands on half-typed words
 	_stop_tilt()  # the ghost is drawn upright, so the card under it stands up too (also for "concluded")
 	if _ghost_tween:
 		_ghost_tween.kill()
@@ -849,7 +890,6 @@ func _show_recalibration(changes: Array[Dictionary]) -> void:
 		arrow.add_theme_color_override("font_color", C_SMOG)
 		arrow.modulate.a = 0.0
 		var neu := _label(String(ch["new"]), 20)
-		neu.visible_ratio = 0.0
 		row.add_child(old)
 		row.add_child(arrow)
 		row.add_child(neu)
@@ -859,9 +899,42 @@ func _show_recalibration(changes: Array[Dictionary]) -> void:
 			strike.position = Vector2(-2.0, old.size.y * 0.5 - 1.5)
 			strike.size = Vector2((old.size.x + 4.0) * t, 3.0), 0.0, 1.0, RECAL_STRIKE)
 		_recal_tween.tween_property(arrow, "modulate:a", 1.0, 0.15)
-		_recal_tween.tween_property(neu, "visible_ratio", 1.0, RECAL_TYPE_PER_CHAR * neu.text.length())
+		_type_in(neu, 0, _recal_tween)
 		_recal_tween.tween_interval(RECAL_ROW_GAP)
 	_recal_box.visible = true
+
+
+## Types a label's text in from character `from_char` (the ones before it stay shown) at RECAL_TYPE_PER_CHAR
+## each, ending fully shown (visible_characters -1). Hides the rest at once; appends to `tw` when given (the
+## recalibration rows' sequence), else makes its own tween. Shared by the recalibration rows and the reveal swap.
+## `label` is a Label or a RichTextLabel (both have visible_characters and get_total_character_count).
+## `max_time` > 0 caps the whole typing (the reveal swap: the words after the change type in too).
+func _type_in(label: Control, from_char: int, tw: Tween = null, max_time := 0.0) -> Tween:
+	assert(label is Label or label is RichTextLabel, "_type_in: a Label or RichTextLabel")
+	var n := int(label.call("get_total_character_count"))
+	if tw == null:
+		tw = create_tween()
+	from_char = clampi(from_char, 0, n)
+	label.set("visible_characters", from_char)
+	var secs := RECAL_TYPE_PER_CHAR * (n - from_char)
+	if max_time > 0.0:
+		secs = minf(secs, max_time)
+	tw.tween_property(label, "visible_characters", n, secs).from(from_char)
+	tw.tween_callback(func() -> void: label.set("visible_characters", -1))
+	return tw
+
+
+## Stops the reveal swap's typing and shows the whole file at once (a stamp, a move-on, a new file, Start over).
+func _stop_swap_type() -> void:
+	if _swap_tween:
+		_swap_tween.kill()
+		_swap_tween = null
+	_file_text.visible_characters = -1
+
+
+## True while the reveal swap's new words are still typing in.
+func is_swap_typing() -> bool:
+	return _swap_tween != null and _swap_tween.is_valid() and _swap_tween.is_running()
 
 
 func _hide_recalibration() -> void:
@@ -953,6 +1026,8 @@ func _set_overlay_full(on: bool) -> void:
 	_overlay_text.size_flags_vertical = Control.SIZE_SHRINK_BEGIN if on else Control.SIZE_EXPAND_FILL
 	_set_sealed(false)  # every card opens pastel; only _show_directive seals it again
 	_interlude.close()  # every card opens over the dimmed desk; only _show_summary opens the outside behind it
+	if _lounge:
+		_lounge.duck(false)  # the music comes back with every other card (next shift's intro, Start over)
 	if not on:
 		if _roll_tween:
 			_roll_tween.kill()
@@ -977,10 +1052,13 @@ func _show_intro() -> void:
 	_stop_conclude()
 	_stop_shake()
 	_stop_tilt()
+	_stop_swap_type()
 	var shift := sim.start_shift()
 	case_index = 0
 	_file_touched = false
+	_swap_from = -1
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
+	_window.smog = sim.smog()  # the window darkens shift by shift: never per stamp (desk_window.gd DECISION)
 	_update_glass_button()
 	_refresh_glass("")
 	var rules_txt := "[b]Today's rules[/b]\n"
@@ -1026,6 +1104,7 @@ func _show_case() -> void:
 		return
 	var c: Dictionary = sim.cases[case_index]
 	var concluded := sim.is_concluded(c)
+	_stop_swap_type()
 	_file_text.text = _file_bb(c, _file_level())
 	_file_portrait.visible = bool(c["named"])
 	_file_portrait.dead = concluded
@@ -1093,7 +1172,17 @@ func _touch_file() -> void:
 	var was := _file_level()
 	_file_touched = true
 	if was != "" and case_index < sim.cases.size():
+		var before := _file_text.get_parsed_text()
 		_file_text.text = _file_bb(sim.cases[case_index])
+		# Only the swapped words type in: everything before the first changed character stays on the page.
+		var after := _file_text.get_parsed_text()
+		var at := 0
+		while at < before.length() and at < after.length() and before[at] == after[at]:
+			at += 1
+		_stop_swap_type()
+		_swap_from = at
+		if at < _file_text.get_total_character_count():
+			_swap_tween = _type_in(_file_text, at, null, SWAP_TYPE_MAX)
 
 
 ## Hover or click on the file's price (a [url=price] link from calibration "years" on).
@@ -1120,6 +1209,7 @@ func _conclude_current() -> void:
 		return
 	var c: Dictionary = sim.cases[case_index]
 	_touch_file()  # belt: the departing file always reads today's words
+	_stop_swap_type()
 	var old_text := String(_file_text.text)
 	_show_consequence(sim.consequence_line(sim.conclude(c)))  # nobody stamped it: clears the line
 	_play_stamp("concluded", old_text, 1.0, true)
@@ -1143,6 +1233,7 @@ func _stamp(verdict: String) -> void:
 	if sim.is_concluded(c):
 		return
 	_touch_file()  # a stamp hotkey with no hover/focus still lands under today's words
+	_stop_swap_type()  # ...all of them, at once
 	var old_text := String(_file_text.text)
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
 	var entry := sim.decide(c, verdict)
@@ -1191,7 +1282,7 @@ func _peek() -> void:
 
 
 ## The Glass button's words from data/glass.json via ShiftSim.glass_button_label:
-## "Look into the Glass: 1 look today  (G)", then "...: looked today  (G)" once the shift's one peek is spent.
+## "Look into the Glass: 1 look today  (G)", then "...: seen today  (G)" once the shift's one peek is spent.
 func _update_glass_button() -> void:
 	_glass_btn.text = sim.glass_button_label()
 
@@ -1208,6 +1299,7 @@ func _glass_cued(kind: String, line: String) -> String:
 func _refresh_glass(text: String, portrait_wear := -1.0, denied := "", portrait_dead := false) -> void:
 	var smog := sim.smog() if sim else 0.0
 	_glass_view.color = EndingSky.sky_colour(smog, C_SMOG)
+	_glass_city.smog = smog
 	_glass_text.text = text if text != "" else "(the %s is quiet)" % (sim.glass_noun() if sim else "City View")
 	_glass_portrait.visible = portrait_wear >= 0.0
 	_glass_portrait.dead = portrait_dead
@@ -1319,6 +1411,7 @@ func _show_summary() -> void:
 		txt += "\n\n[i]%s[/i]" % _bb_escape("\n".join(named))
 	_overlay_text.text = txt + "[/center]"
 	_interlude.open(sim.smog())  # between shifts, the robot sweeps outside behind the card
+	_lounge.duck(_interlude.is_open)  # outside the dome: (nearly) silence while the robot sweeps
 	_clear_overlay_buttons()
 	if sim.is_finished():
 		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_ending))
@@ -1600,6 +1693,9 @@ func _update_status() -> void:
 	_status.text = sim.status_line()
 	# Every score change passes here (stamp, Glass, directive, new shift): the loop's next phrase plays at it.
 	_lounge.bpm = sim.tempo_bpm()
+	_lamp.flicker = sim.lamp_flicker()
+	_clock.text = sim.clock_label()
+	_clock.visible = _clock.text != ""
 
 
 # --- Test contract (docs/TEST_CONTRACT.md) ---------------------------------------------------------
@@ -1627,6 +1723,21 @@ func shown_file() -> String:
 ## The status bar's text.
 func shown_status() -> String:
 	return _status.text
+
+
+## The clerk's clock as the desk shows it, right of the title ("" while it is not a number yet).
+func shown_clock() -> String:
+	return _clock.text if _clock.visible else ""
+
+
+## How hard the desk lamp flickers (0 = steady).
+func shown_lamp_flicker() -> float:
+	return _lamp.flicker
+
+
+## The smog the wall window shows (set when the shift began).
+func shown_window_smog() -> float:
+	return _window.smog
 
 
 ## The consequence line right of the status bar ("" when none).

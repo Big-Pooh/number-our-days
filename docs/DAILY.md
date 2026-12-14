@@ -2,6 +2,32 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-14 — merged dev → main (2501 tests passing; web smoke not re-run today: last OK 12-11; the designer asks for one with screenshots of the new drawn layers, proposed as a backlog item)
+
+### For the owner (playtest #2)
+- Still READY for playtest #2 (no rule or number changes today; golden unchanged). New questions for you: did you notice the lamp at the top right flicker, and what did you think it meant? Did you see the window behind the desk get darker? Did you meet a child, Nell Lark, and did she feel like one person?
+- Known, queued next: Nell ages 9 -> 11 between her two shifts and can ask for adult items (fix queued: pin her age, small requests, her own lines); if approved twice she shows twice on the roll call (merge allowed today, queued after). The lamp and window are small and may go unnoticed.
+- Panel flags for your call: Nell Lark is a child whose wrongful approval is cited (she never dies; the panel keeps it that way and keeps her out of every trailer and store image). The clerk's-clock "Empty Desk" ending stays HELD with the clerk stake (docs/CLERK_STAKE.md).
+- Still yours: clerk stake, backlog reorganisation, Rubber Stamp "denied 0" rule, and the held stamp-check ideas.
+
+### Changelog (what a tester will notice, since the 12-13 merge)
+- Days 5 and 7: the changed words on file 1 type in instead of jumping (no more one-frame glitch).
+- The music ducks while the robot sweeps outside between shifts, and comes back at the next shift; the spent City View button reads "seen today".
+- The City View shows a tiny drawn city.
+- A desk lamp at the top right flickers as your own clock runs down; from the truth shift it holds steady with "Your own years: n".
+- A window behind the desk shows the sky darkening shift by shift.
+- Nell Lark, a child from District 7, brings a file on the District 7 rule shifts (2 and 4); the rule says deny.
+- Between shifts the robot is already mid-sweep when the end-of-shift card opens.
+
+### Panel summary (2026-12-14; full notes docs/panel/2026-12-14.md)
+- Designer: ship; run a web smoke with screenshots; Nell is filler until she has lines; HOLD the clock-0 ending.
+- First-time player: ship; Nell "(2)" reads as two girls, her age jump looks like a bug; lamp and window too small, lamp flicker reads as a glitch.
+- Balance: no number risk; a hard clock-0 trigger would break the golden and Whistleblower floors: only ever as a data ending row.
+- Narrative: ship; two lines for Nell (deny summary, ending fate), never kill the child on screen, pin age 9.
+- GTM: ship; clip the window and the Glass city from shifts 1-3; Nell, the steady lamp and the type-in are do-not-show; asks for the demo flag sooner.
+- Code reviewer + QA: signed the protected-check migrations for the interlude start (done this run) and the Nell roll-call merge (conditions in the backlog item).
+- Streamliner: P1 re-slice Nell's slice 2b (age + lines first, roll-call merge second, her own years track to Later); P2 fold "Your clock slice 2" into the held Empty Desk ending; P3 a web smoke item. P1's roll-call allowance is fully accepted; the rest is marked PENDING in the backlog.
+
 ## 2026-12-13 — merged dev → main (2247 tests passing; web smoke not re-run today: today's changes are UI/audio drawn and synthesised in code; the deferred tempo-music browser-hitch check is still open)
 
 ### For the owner (playtest #2)

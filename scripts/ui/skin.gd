@@ -53,6 +53,10 @@ const PORTRAIT_BLUSH := Color("#e8909f")
 const SKY_CLEAN := Color("#bfe3f0")
 const SUN_CLEAN := Color("#ffd98a")
 const SUN_SMOG := Color("#8a8070")
+## The tiny city in the Glass panel (glass_city.gd), in clean air: the title's pastel towers (not its
+## sky-blue one, which would vanish into the Glass sky) on the title's ground. Smog pulls them to SMOG.
+const GLASS_TOWERS: Array[Color] = [TITLE_TOWERS[1], TITLE_TOWERS[2], TITLE_TOWERS[3]]
+const GLASS_GROUND := TITLE_GROUND
 
 ## The ending's wordless image (ending_emblem.gd): shapes in INK plus these accents, each >= 3:1 on the card (tested).
 const EMBLEM_LEAF := Color("#3f7d5c")  ## the seedling (GOOD is too light on the card)

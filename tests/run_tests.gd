@@ -96,6 +96,9 @@ func _run() -> void:
 	await _test_desk_tempo_music()
 	_test_interlude_scene()
 	await _test_desk_interlude()
+	await _test_lounge_duck()
+	await _test_interlude_start()
+	await _test_desk_lounge_duck()
 	_test_sealed_room_pure()
 	await _test_desk_sealed_room()
 	await _test_desk_shake()
@@ -120,6 +123,8 @@ func _run() -> void:
 	_test_mira_early()
 	_test_deny_under_tips()
 	_test_unnamed_death_dealing()
+	_test_cameo_child()
+	_test_cameo_roll_call()
 	await _test_citation_reserved_space()
 	await _test_worst_case_file_fit()
 	await _test_label_budget()
@@ -142,6 +147,13 @@ func _run() -> void:
 	await _test_desk_ending_sky()
 	_test_ending_emblem_pure()
 	await _test_desk_ending_emblem()
+	_test_glass_city_pure()
+	await _test_desk_glass_city()
+	_test_your_clock_sim()
+	_test_desk_lamp_pure()
+	await _test_desk_your_clock()
+	_test_desk_window_pure()
+	await _test_desk_window()
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
@@ -1767,12 +1779,28 @@ func _test_desk_reveal_swap() -> void:
 		check(old_line != new_line, "reveal desk: day %d yesterday's and today's years lines differ" % target)
 		check(desk.shown_years()["line"] == old_line and not desk.shown_file().contains(desk.sim.price_text(c["request"])) and desk.shown_file().contains("Price: " + desk.sim.price_text(c["request"], lvl)), "reveal desk: day %d untouched file 1 shows yesterday's years and price" % target)
 		var portrait_before: bool = desk._file_portrait.visible
+		var before_txt: String = desk.shown_file()
+		check(not desk.is_swap_typing() and desk._file_text.visible_characters == -1, "reveal type-in: day %d the untouched file is fully shown, nothing typing" % target)
 		desk._file_card.mouse_entered.emit()
+		# Panel polish 12-13 run 1: only the swapped words type in; the file's head stays on the page.
+		var after_txt: String = desk.shown_file()
+		var sf: int = desk._swap_from
+		check(desk.is_swap_typing(), "reveal type-in: day %d the swap types in" % target)
+		check(sf > after_txt.find("Wellness") and sf < desk._file_text.get_total_character_count() and before_txt.substr(0, sf) == after_txt.substr(0, sf) and before_txt.substr(sf, 1) != after_txt.substr(sf, 1), "reveal type-in: day %d typing starts at the first swapped character (%d), name/age/wellness stay shown" % [target, sf])
+		check(desk._file_text.visible_characters == sf and desk._file_text.get_total_character_count() == after_txt.length(), "reveal type-in: day %d the swapped words start hidden (%d shown); parsed text and visible characters count alike" % [target, desk._file_text.visible_characters])
+		check(desk._file_text.visible_characters_behavior == TextServer.VC_CHARS_AFTER_SHAPING, "reveal type-in: the file text types in without re-wrapping lines")
+		desk._file_text.meta_hover_started.emit("price")
+		check(desk.is_swap_typing() and desk._swap_from == sf, "reveal type-in: day %d a price hover mid-type does not restart it" % target)
+		desk._heartbeat.stop()
 		check(desk.shown_years()["line"] == new_line and desk.shown_file().contains("Price: " + desk.sim.price_text(c["request"])), "reveal desk: day %d a card hover swaps file 1 to today's years and price in place" % target)
 		check(desk.case_index == 0 and desk._file_portrait.visible == portrait_before, "reveal desk: the swap keeps the same file (no new card)")
 		desk._file_card.mouse_entered.emit()
 		check(desk.shown_years()["line"] == new_line, "reveal desk: a second hover keeps today's words")
+		check(desk.is_swap_typing() and desk._swap_from == sf, "reveal type-in: day %d a second hover does not restart the typing" % target)
+		desk._swap_tween.custom_step(GameSkin.RECAL_TYPE_PER_CHAR * 3.5)
+		check(desk.is_swap_typing() and desk._file_text.visible_characters > sf, "reveal type-in: day %d mid-type when stamped (%d shown)" % [target, desk._file_text.visible_characters])
 		desk._stamp("deny")
+		check(not desk.is_swap_typing() and desk._file_text.visible_characters == -1 and desk.ghost_years()["line"] == new_line and desk._ghost_text.visible_characters == -1, "reveal type-in: day %d a stamp mid-type stops it; the departing file shows all today's words" % target)
 		var c2: Dictionary = desk.sim.cases[1]
 		check(desk.shown_years()["line"] == desk.sim.years_line(c2), "reveal desk: day %d file 2 shows today's words untouched" % target)
 		# 2) Stamp hotkey with no hover: the stamp lands under today's words (the departing file reads today's).
@@ -1791,6 +1819,21 @@ func _test_desk_reveal_swap() -> void:
 		check(desk.shown_years()["line"] == old_line, "reveal desk: day %d untouched again before the price hover" % target)
 		desk._file_text.meta_hover_started.emit("price")
 		check(desk.shown_years()["line"] == new_line, "reveal desk: day %d hovering the price swaps the words" % target)
+		check(desk.is_swap_typing(), "reveal type-in: day %d a price hover types the swap in too" % target)
+		var swap_secs := minf(GameSkin.RECAL_TYPE_PER_CHAR * (desk._file_text.get_total_character_count() - desk._swap_from), desk.SWAP_TYPE_MAX)
+		check(swap_secs > 0.0 and swap_secs <= desk.SWAP_TYPE_MAX and desk.SWAP_TYPE_MAX <= GameSkin.SEALED_TYPE_MAX, "reveal type-in: day %d the swap takes at most %.1f s" % [target, desk.SWAP_TYPE_MAX])
+		desk._swap_tween.custom_step(swap_secs - 0.03)
+		check(desk.is_swap_typing(), "reveal type-in: day %d still typing just before %.2f s" % [target, swap_secs])
+		desk._swap_tween.custom_step(0.06)
+		check(not desk.is_swap_typing() and desk._file_text.visible_characters == -1, "reveal type-in: day %d the swap ends fully shown by %.2f s" % [target, swap_secs])
+		desk._heartbeat.stop()
+		desk._file_touched = false  # re-arm (file 1 back at yesterday's words) for a Start over mid-type
+		desk._show_case()
+		desk._file_card.mouse_entered.emit()
+		check(desk.is_swap_typing(), "reveal type-in: day %d typing again before Start over" % target)
+		_desk_to_day(desk, 7, target)
+		check(not desk.is_swap_typing() and desk._file_text.visible_characters == -1 and desk._swap_from == -1, "reveal type-in: day %d Start over stops the typing" % target)
+		desk._begin_cases()
 		desk._heartbeat.stop()
 		# 4) The next shift starts untouched (flag reset at every shift start); no hover under the intro card.
 		desk._file_touched = true
@@ -3627,7 +3670,9 @@ func _test_cited_summary_line() -> void:
 	# "({n} left)"; still exact pins, now with the district (duplicate names) and the invitation wording.
 	check(tpl == "Cited: {name}, District {district}.", "summary.cited_file is the exact line with {name} and {district} (%s)" % tpl)
 	check(String(content["glass"].get("peeks_left", "")) == "{n} look today", "glass.json peeks_left is the exact '{n} look today'")
-	check(String(content["glass"].get("peeks_spent", "")) == "looked today", "glass.json peeks_spent is the exact 'looked today'")
+	# INTENT CHANGE 2026-12-14 (Panel polish 12-13 run 2 (d), migration allowed by the item; narrative): "looked today"
+	# -> "seen today"; the 4 pins on this word stay exact.
+	check(String(content["glass"].get("peeks_spent", "")) == "seen today", "glass.json peeks_spent is the exact 'seen today'")
 	check(String(content["glass"].get("button", "")) == "Look into the {glass}: {left}  (G)", "glass.json button is the exact 'Look into the {glass}: {left}  (G)'")
 	# A clean shift names nobody; before any decision too.
 	var clean := ShiftSim.new(Content.load_all(), 77)
@@ -3707,7 +3752,7 @@ func _test_cited_summary_line() -> void:
 	p.choose_directive("comply")
 	p.end_shift()
 	p.start_shift()
-	check(one == "1 look today" and zero == "looked today" and p.glass_peeks_left_label() == "1 look today", "peeks left: 1 look today -> looked today after the peek -> 1 look today next shift")
+	check(one == "1 look today" and zero == "seen today" and p.glass_peeks_left_label() == "1 look today", "peeks left: 1 look today -> seen today after the peek -> 1 look today next shift")  # INTENT CHANGE 2026-12-14 (d)
 	# Two generated citizens with the same name in one shift: the cited line tells them apart by district.
 	var dup := ShiftSim.new(Content.load_all(), 77)
 	dup.start_shift()
@@ -3745,7 +3790,7 @@ func _test_desk_cited_and_peeks_left() -> void:
 		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s: 1 look today  (G)" % sim.glass_noun() and String(desk._glass_btn.text).count("(") == 1, "day %d: Glass button '%s'" % [sim.day, desk._glass_btn.text])
 		desk._peek()
 		await process_frame
-		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s: looked today  (G)" % sim.glass_noun() and desk._glass_btn.disabled, "day %d: after the peek the button says looked today and is off" % sim.day)
+		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s: seen today  (G)" % sim.glass_noun() and desk._glass_btn.disabled, "day %d: after the peek the button says seen today and is off" % sim.day)  # INTENT CHANGE 2026-12-14 (d)
 		fits = fits and _check_soft(desk._glass_btn.get_combined_minimum_size().x <= col.size.x, "day %d: Glass button text fits its column" % sim.day)
 		# Wrong verdicts on every file: the summary names the latest cited stranger, before Mira's line.
 		for c: Dictionary in sim.cases:
@@ -3760,7 +3805,7 @@ func _test_desk_cited_and_peeks_left() -> void:
 		var named := sim.named_summary_lines()
 		card_ok = card_ok and _check_soft(cited != "" and txt.contains(cited) and (named.is_empty() or txt.find(cited) < txt.find(named[0])), "day %d: summary shows '%s' before Mira's line" % [sim.day, cited])
 		fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: summary with the cited line fits without scrolling" % sim.day)
-	check(btn_ok, "Glass button reads '1 look today' (one bracket group) at every shift start and 'looked today' after the peek")
+	check(btn_ok, "Glass button reads '1 look today' (one bracket group) at every shift start and 'seen today' after the peek")  # INTENT CHANGE 2026-12-14 (d)
 	check(card_ok, "every shift summary names the latest cited stranger, before Mira's line")
 	check(fits, "Glass button and the summary with a cited line fit at every shift (1280x720)")
 	# Worst case: the longest generated-name length plus 3 letters as the cited name, with Mira's most worn line.
@@ -4195,6 +4240,156 @@ func _test_deny_under_tips() -> void:
 ## Unnamed-death dealing (backlog: streamliner 12-10 P2, QA + GTM conditions): shifts 1-3 deal no unnamed
 ## file whose approval kills; from shift 4 exactly one, years in (cost-1, cost]; dealt only via the
 ## seeded rng (same seed = same files, also after Start over); the stamp rule-check is untouched.
+## Milestone 3 "Second named citizen", slice 1 (2026-12-14): Nell Lark, a child in District 7
+## (data/citizens.json cameos), takes over one unnamed rule-DENY file on every shift whose rules include
+## the District 7 rule. Only words change: a twin run on the same seed without cameos deals the same
+## numbers, the same verdicts and ends on the same scores (so the golden replay cannot move).
+## Second named citizen, slice 2 (a, history half)+(f): her decisions carry "cameo" in history ("" for
+## every other file); wrongly approving her makes the end-of-shift cited line name her; her roll-call
+## lines are still one per approval (merging them waits on a protected-check migration allowance: the
+## repeated-name check pins one line per approved unnamed file).
+func _test_cameo_roll_call() -> void:
+	const SEEDS := 120
+	var cams: Array = content["citizens"].get("cameos", [])
+	if cams.is_empty():
+		check(false, "cameo history: data has a cameo")
+		return
+	var nm := String(cams[0]["name"])
+	var due := 0  # shifts whose rules include her rule (seeded, so this count is stable for the data)
+	var bad_tag := 0
+	var cited_seen := 0
+	var cited_bad := 0
+	var lines_bad := 0
+	for sd in SEEDS:
+		var sim := ShiftSim.new(content, sd)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			# approve her (always a wrong approval: her file is a rule-DENY), every other file stamped
+			# correctly, so the day's only cited unnamed file is hers.
+			var hers := false
+			for r: Dictionary in sim.shift.get("rules", []):
+				due += 1 if String(r["id"]) == String(cams[0]["rule"]) else 0
+			for c in sim.cases:
+				if sim.is_concluded(c):
+					var ce: Dictionary = sim.conclude(c)
+					if not ce.has("cameo") or String(ce["cameo"]) != "":
+						bad_tag += 1
+					continue
+				var is_her := String(c.get("cameo", "")) != ""
+				var e: Dictionary = sim.decide(c, "approve" if is_her else Rules.correct_verdict(c, sim.shift["rules"]))
+				if not e.has("cameo") or String(e["cameo"]) != String(c.get("cameo", "")):
+					bad_tag += 1
+				hers = hers or is_her
+			if hers:
+				cited_seen += 1
+				if not sim.cited_summary_line().contains(nm):
+					cited_bad += 1
+			sim.choose_directive(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"])
+			sim.end_shift()
+		var approved := 0
+		for h: Dictionary in sim.history:
+			if h["verdict"] == "approve" and not bool(h["named"]):
+				approved += 1
+		if sim.roll_call()["lines"].size() != approved:
+			lines_bad += 1
+	print("  cameo history: her wrongful approval cited on %d shifts over %d seeds" % [cited_seen, SEEDS])
+	check(bad_tag == 0, "cameo history: decide() history carries the file's cameo id, \"\" for every other file (%d bad)" % bad_tag)
+	# (f) is a regression pin on the name (cited_summary_line reads h["name"]); only bad_tag covers the new key.
+	check(cited_seen > 0 and cited_seen * 10 >= due * 9 and cited_bad == 0, "cameo history: wrongly approving her makes the cited summary line name her (%d of %d bad; on %d of %d District 7 rule shifts)" % [cited_bad, cited_seen, cited_seen, due])
+	check(lines_bad == 0, "cameo history: the roll call still has one line per approved unnamed file (%d bad)" % lines_bad)
+
+
+func _test_cameo_child() -> void:
+	const SEEDS := 200
+	var cams: Array = content["citizens"].get("cameos", [])
+	check(cams.size() == 1 and String(cams[0]["id"]) == "nell" and int(cams[0]["district"]) == 7 and String(cams[0]["rule"]) == "r_district7" and int(cams[0]["age"]) < 18, "cameo: data has one child cameo in District 7 tied to the District 7 rule")
+	if cams.is_empty():
+		return
+	var cam: Dictionary = cams[0]
+	var parts := String(cam["name"]).split(" ")
+	var cit: Dictionary = content["citizens"]
+	var longest := 0
+	for f: String in cit["first_names"]:
+		for l: String in cit["last_names"]:
+			longest = maxi(longest, f.length() + 1 + l.length())
+	var named_last := {}
+	for n: Dictionary in cit["named"]:
+		named_last[String(n["name"]).split(" ")[-1]] = true
+	check(not cit["first_names"].has(parts[0]) and not cit["last_names"].has(parts[-1]) and not named_last.has(parts[-1]), "cameo: her name shares no part with generated or named citizens")
+	check(String(cam["name"]).length() <= longest, "cameo: her name is no longer than the longest generated name (layout worst cases still cover it)")
+	var bare := content.duplicate(true)
+	bare["citizens"]["cameos"] = []
+	var shown := 0
+	var due := 0
+	var wrong_day := 0
+	var twice := 0
+	var bad_file := 0
+	var numbers_moved := 0
+	var others_moved := 0
+	var scores_moved := 0
+	var doomed_her := 0
+	for sd in SEEDS:
+		var sim := ShiftSim.new(content, sd)
+		var twin := ShiftSim.new(bare, sd)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			twin.start_shift()
+			var has_rule := false
+			for r: Dictionary in sim.shift.get("rules", []):
+				has_rule = has_rule or String(r["id"]) == String(cam["rule"])
+			var here := 0
+			for i in sim.cases.size():
+				var c: Dictionary = sim.cases[i]
+				var t: Dictionary = twin.cases[i]
+				if String(c.get("cameo", "")) == "":
+					if JSON.stringify(c) != JSON.stringify(t):
+						others_moved += 1
+					continue
+				here += 1
+				if bool(c["named"]) or String(c["name"]) != String(cam["name"]) or int(c["district"]) != 7 or int(c["age"]) != int(cam["age"]) + d \
+						or Rules.correct_verdict(c, sim.shift["rules"]) != "deny":
+					bad_file += 1
+				if CaseGen.doomed_years(c):
+					doomed_her += 1
+				var a := c.duplicate()
+				var b := t.duplicate()
+				for k in ["name", "age", "district", "cameo"]:
+					a.erase(k)
+					b.erase(k)
+				if JSON.stringify(a) != JSON.stringify(b) or Rules.correct_verdict(t, twin.shift["rules"]) != "deny":
+					numbers_moved += 1
+			if has_rule:
+				due += 1
+				shown += 1 if here >= 1 else 0
+			elif here > 0:
+				wrong_day += 1
+			if here > 1:
+				twice += 1
+			for s: ShiftSim in [sim, twin]:
+				for c in s.cases:
+					if s.is_concluded(c):
+						s.conclude(c)
+						continue
+					s.decide(c, "approve" if (d + sd) % 3 == 0 else Rules.correct_verdict(c, s.shift["rules"]))
+				s.choose_directive(Content.directive_by_id(content, String(s.shift["directive"]))["options"][0]["id"])
+				s.end_shift()
+		if JSON.stringify(sim.scores) != JSON.stringify(twin.scores):
+			scores_moved += 1
+	print("  cameo: Nell Lark on %d of %d District 7 shifts over %d seeds; her file is the doomed one on %d" % [shown, due, SEEDS, doomed_her])
+	var doom_ok := true
+	for sh: Dictionary in content["shifts"]["shifts"]:
+		for r: Dictionary in sh.get("rules", []):
+			if String(r["id"]) == String(cam["rule"]):
+				doom_ok = doom_ok and int(sh.get("doomed", 0)) <= 1
+	check(doom_ok, "cameo: every shift with her rule deals at most one doomed file (CaseGen._apply_cameos dry-runs doomed = 1)")
+	check(doomed_her == 0, "cameo: her file is never the doomed one (a child never dies of a stamp while shifts deal one death; got %d)" % doomed_her)
+	check(due > 0 and shown * 10 >= due * 9, "cameo: she is on at least 90%% of the shifts whose rules include the District 7 rule (%d of %d)" % [shown, due])
+	check(wrong_day == 0 and twice == 0, "cameo: never on a shift without that rule, never twice in one shift (%d, %d)" % [wrong_day, twice])
+	check(bad_file == 0, "cameo: her file is unnamed, District 7, age %d + shift - 1 and a rule DENY (%d bad)" % [int(cam["age"]), bad_file])
+	check(numbers_moved == 0 and others_moved == 0, "cameo: only her name, age and district differ from the cameo-free deal; every other file is identical (%d, %d)" % [numbers_moved, others_moved])
+	check(scores_moved == 0, "cameo: every seed ends on the same scores with or without her (%d moved)" % scores_moved)
+
+
 func _test_unnamed_death_dealing() -> void:
 	const SEEDS := 200
 	var early_deaths := 0
@@ -7733,7 +7928,11 @@ func _test_desk_interlude() -> void:
 	check(not il.visible, "desk interlude: not behind the directive card")
 	var dir := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 	desk._directive_chosen(dir["options"][0]["id"])
-	check(il.is_open and il.visible and is_equal_approx(il.progress, 0.0), "desk interlude: the summary card opens on the outside, the robot at the left")
+	# INTENT CHANGE (Panel polish 12-13 run 3, 2026-12-14; PROTECTED CHECK MIGRATION ALLOWED by the 12-14 daily panel:
+	# designer + QA + code reviewer): was progress == 0.0 "the robot at the left"; the robot now opens mid-sweep at the
+	# data start, still an exact comparison, and the start must be a real mid-sweep value (0 < start <= START_MAX).
+	var data_start := float(Content.load_json("res://data/shifts.json")["interlude"].get("start", 0.0))
+	check(il.is_open and il.visible and data_start > 0.0 and data_start <= Interlude.START_MAX and is_equal_approx(il.progress, data_start), "desk interlude: the summary card opens on the outside, the robot mid-sweep")
 	check(is_equal_approx(il.smog, desk.sim.smog()), "desk interlude: the scene is the planet's smog")
 	check(il.get_index() > desk._dim.get_index() and il.get_index() < desk._overlay.get_index() and il.mouse_filter == Control.MOUSE_FILTER_IGNORE, "desk interlude: over the dimmed desk, under the card, clicks go to the card")
 	await process_frame
@@ -7763,4 +7962,506 @@ func _test_desk_interlude() -> void:
 	desk._show_summary()
 	check(not il.visible and not il.is_open, "desk interlude: seconds 0 in data shows the plain dimmed desk")
 	desk.queue_free()
+	await process_frame
+
+
+## Panel polish 12-13 run 2 (b): LoungeMusic.duck() tweens the volume to DUCK_DB and back, never stopping the loop.
+func _test_lounge_duck() -> void:
+	check(is_equal_approx(LoungeMusic.DUCK_DB, -40.0), "lounge duck: DUCK_DB is exactly -40 dB")
+	check(LoungeMusic.DUCK_RISE_S < LoungeMusic.DUCK_FALL_S and LoungeMusic.DUCK_RISE_S > 0.0, "lounge duck: the music comes back faster than it sinks")
+	var lv := LoungeMusic.new(-16.0)
+	root.add_child(lv)
+	await process_frame
+	check(not lv.ducked and is_equal_approx(lv.volume_db(), -16.0) and is_equal_approx(lv.base_db, -16.0), "lounge duck: starts at its own volume, not ducked")
+	lv.bpm = 70.0
+	lv.start_loop()
+	lv.duck(true)
+	var tw: Tween = lv._duck_tween
+	check(lv.ducked and tw != null and tw.is_valid(), "lounge duck: duck(true) starts a volume tween")
+	lv.duck(true)
+	check(lv._duck_tween == tw, "lounge duck: a repeated duck(true) leaves the running tween alone")
+	tw.custom_step(LoungeMusic.DUCK_FALL_S * 0.5)
+	check(lv.volume_db() < -16.0 and lv.volume_db() > -40.0, "lounge duck: the volume sinks gradually (%.1f dB halfway)" % lv.volume_db())
+	tw.custom_step(LoungeMusic.DUCK_FALL_S)
+	check(is_equal_approx(lv.volume_db(), -40.0), "lounge duck: ducked to exactly -40 dB")
+	check(lv.looping and lv.is_sounding() and lv.phrases == 1, "lounge duck: the loop keeps playing while ducked (never stopped)")
+	lv.duck(false)
+	check(not lv.ducked and lv._duck_tween != null and lv._duck_tween != tw and not tw.is_valid(), "lounge duck: duck(false) replaces the tween")
+	lv._duck_tween.custom_step(LoungeMusic.DUCK_RISE_S + 0.05)
+	check(is_equal_approx(lv.volume_db(), -16.0) and lv.looping and lv.phrases == 1, "lounge duck: back at its own volume, same phrase (no restart)")
+	# A web stall that ends the sound restarts the loop and keeps the duck (QA 12-14).
+	lv.duck(true)
+	lv._duck_tween.custom_step(LoungeMusic.DUCK_FALL_S + 0.05)
+	lv._pos = 0
+	lv._left = -2.0
+	await process_frame
+	await process_frame
+	check(lv.looping and lv.phrases == 2 and lv.ducked and is_equal_approx(lv.volume_db(), -40.0), "lounge duck: a stall restart keeps playing ducked")
+	lv.duck(false)
+	lv._duck_tween.custom_step(LoungeMusic.DUCK_RISE_S + 0.05)
+	# stop() while a duck is running: the tween dies and the volume is the loop's own again.
+	lv.duck(true)
+	var tw2: Tween = lv._duck_tween
+	tw2.custom_step(LoungeMusic.DUCK_FALL_S * 0.5)
+	lv.stop()
+	check(not tw2.is_valid() and lv._duck_tween == null and not lv.ducked and is_equal_approx(lv.volume_db(), -16.0) and not lv.looping, "lounge duck: stop() kills the duck tween and restores the volume")
+	lv.start_loop()
+	check(lv.looping and is_equal_approx(lv.volume_db(), -16.0), "lounge duck: a loop started after stop() is never silent")
+	lv.stop()
+	lv.queue_free()
+	await process_frame
+	# Outside the tree: no tween, the volume is set at once.
+	var off := LoungeMusic.new(-12.0)
+	off.duck(true)
+	var at_once := is_equal_approx(off.volume_db(), -40.0) and off._duck_tween == null
+	off.duck(false)
+	check(at_once and is_equal_approx(off.volume_db(), -12.0), "lounge duck: outside the tree the volume is set at once")
+	off.free()
+
+
+## Panel polish 12-13 run 2 (c), code half: Interlude "start" puts the robot mid-sweep when the card opens,
+## fixed (no randomness), then it sweeps on over seconds * (1 - start). data/shifts.json sets it since run 3
+## (0.35; the desk check pins progress == the data start exactly).
+func _test_interlude_start() -> void:
+	# Run 3 (QA 12-14): at the data start, for every heap count the smog can give, at least one heap is still whole
+	# (the robot is visibly mid-sweep with work ahead) and the robot has left the far left.
+	var shipped := Interlude.new()
+	shipped.setup(Content.load_json("res://data/shifts.json")["interlude"])
+	check(is_equal_approx(shipped.start, 0.35), "interlude start: data/shifts.json sets the robot mid-sweep (0.35)")
+	shipped.progress = shipped.start
+	var ahead_ok := shipped.robot_x() > Interlude.ROBOT_FROM
+	for n in range(shipped.heaps_min, shipped.heaps_max + 1):
+		shipped.smog = 0.0 if shipped.heaps_max == shipped.heaps_min else float(n - shipped.heaps_min) / float(shipped.heaps_max - shipped.heaps_min)
+		var whole := 0
+		for i in shipped.heap_count():
+			if shipped.heap_left(i) >= 1.0:
+				whole += 1
+		ahead_ok = ahead_ok and shipped.heap_count() == n and whole >= 1
+	check(ahead_ok, "interlude start: at the data start at least one heap is still whole for every heap count %d..%d" % [shipped.heaps_min, shipped.heaps_max])
+	# Code review 12-14: the real path. Sweep the shipped scene at 1280x720 and every smog the heaps can take; every
+	# shape scene_shapes() reports is at least MIN_DRAW_AREA and triangulates (so _draw never drops what tests see).
+	shipped.size = Vector2(1280, 720)
+	var real_ok := true
+	for sm in [0.0, 0.5, 1.0]:
+		shipped.smog = sm
+		for k in 1001:
+			shipped.progress = k / 1000.0
+			for sh: Dictionary in shipped.scene_shapes():
+				var pts: PackedVector2Array = sh["points"]
+				real_ok = real_ok and absf(Interlude._area(pts)) >= Interlude.MIN_DRAW_AREA and Geometry2D.triangulate_polygon(pts).size() > 0
+	check(real_ok, "interlude start: every drawn shape over a full sweep is above the draw floor and triangulates")
+	shipped.free()
+	var sliver := PackedVector2Array([Vector2(10, 50), Vector2(10.4, 49.999), Vector2(10.8, 50)])
+	check(absf(Interlude._area(sliver)) < Interlude.MIN_DRAW_AREA and is_equal_approx(absf(Interlude._area(PackedVector2Array([Vector2(0, 0), Vector2(4, 0), Vector2(4, 2)]))), 4.0), "interlude start: a near-swept heap sliver is below the draw floor; a real shape is not (no triangulation ERROR)")
+	var il := Interlude.new()
+	il.setup({})
+	check(is_equal_approx(il.start, 0.0), "interlude start: missing in data = 0 (the left)")
+	il.setup({"start": 5.0})
+	var hi := il.start
+	il.setup({"start": -1.0})
+	check(is_equal_approx(hi, Interlude.START_MAX) and is_equal_approx(il.start, 0.0) and Interlude.START_MAX < 1.0, "interlude start: clamped to [0, START_MAX]")
+	il.setup({"seconds": 20, "start": 0.4})
+	root.add_child(il)
+	await process_frame
+	il.open(0.3)
+	var first := il.progress
+	check(is_equal_approx(first, 0.4) and il.robot_x() > Interlude.ROBOT_FROM, "interlude start: the card opens with the robot mid-sweep")
+	var swept := 0
+	for i in il.heap_count():
+		if il.heap_left(i) < 1.0:
+			swept += 1
+	check(swept > 0 and swept < il.heap_count(), "interlude start: some heaps already swept, some still ahead (%d of %d)" % [swept, il.heap_count()])
+	il._tween.custom_step(20.0 * 0.6 - 0.5)
+	check(il.progress < 1.0 and il.progress > 0.9, "interlude start: still sweeping just before seconds * (1 - start)")
+	il._tween.custom_step(0.6)
+	check(is_equal_approx(il.progress, 1.0), "interlude start: rests after seconds * (1 - start) (same pace as from the left)")
+	il.close()
+	il.open(0.3)
+	check(is_equal_approx(il.progress, first), "interlude start: the same start every time (no randomness)")
+	il.queue_free()
+	await process_frame
+
+
+## Panel polish 12-13 run 2 (b), desk half: the music ducks while the robot interlude is up behind the summary.
+func _test_desk_lounge_duck() -> void:
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	var lounge: LoungeMusic = desk._lounge
+	var base := float(content["calibration"]["tempo"]["volume_db"])
+	desk._show_intro()
+	desk._begin_cases()
+	check(lounge.looping and not lounge.ducked and is_equal_approx(lounge.volume_db(), base), "desk duck: full volume during a shift")
+	while desk.case_index < desk.sim.cases.size():
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		desk._stamp(Rules.correct_verdict(c, desk.sim.shift["rules"]))
+	check(not lounge.ducked, "desk duck: not ducked behind the directive card")
+	var dir := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+	desk._directive_chosen(dir["options"][0]["id"])
+	check(desk._interlude.is_open and lounge.ducked and lounge.looping, "desk duck: the summary with the interlude ducks the music (still looping)")
+	lounge._duck_tween.custom_step(LoungeMusic.DUCK_FALL_S + 0.05)
+	check(is_equal_approx(lounge.volume_db(), LoungeMusic.DUCK_DB), "desk duck: -40 dB behind the robot")
+	check(desk.handle_key(KEY_ENTER) and not lounge.ducked, "desk duck: the next shift's card brings it back")
+	lounge._duck_tween.custom_step(LoungeMusic.DUCK_RISE_S + 0.05)
+	check(is_equal_approx(lounge.volume_db(), base) and lounge.looping, "desk duck: back at the data volume, the loop never stopped")
+	# Start over from a summary (ending, then a new run): never left ducked.
+	desk._show_summary()
+	check(lounge.ducked, "desk duck: ducked again behind the next summary")
+	desk._show_ending()
+	check(not lounge.ducked and not lounge.looping and is_equal_approx(lounge.volume_db(), base), "desk duck: Clock out stops the music and resets the volume")
+	desk.sim = ShiftSim.new(content, 5)
+	desk._show_intro()
+	desk._begin_cases()
+	check(lounge.looping and not lounge.ducked and is_equal_approx(lounge.volume_db(), base), "desk duck: Start over plays at full volume")
+	desk._show_summary()
+	desk._show_intro()
+	check(not lounge.ducked, "desk duck: Start over straight from a summary unducks")
+	desk._interlude.setup({"seconds": 0})
+	desk._show_summary()
+	check(not lounge.ducked, "desk duck: no interlude (seconds 0 in data) = no duck")
+	lounge.stop()
+	desk.queue_free()
+	await process_frame
+
+
+## Backlog Milestone 2 "Glass view drawn as a tiny 2D city" (pure parts).
+func _test_glass_city_pure() -> void:
+	var sz := Vector2(400, 220)
+	check(GlassCity.city_shapes(0.0, GameSkin.SMOG, Vector2.ZERO).is_empty(), "glass city: nothing drawn at zero size")
+	var shapes := GlassCity.city_shapes(0.3, GameSkin.SMOG, sz)
+	var names: Array[String] = []
+	for sh: Dictionary in shapes:
+		names.append(String(sh["name"]))
+	check(names.count("dome") == 1 and names.count("rim") == 1 and names.count("ground") == 1 and names.count("tower") == GlassCity.TOWERS.size() and GlassCity.TOWERS.size() >= 5, "glass city: a dome, its rim, a ground strip and %d towers" % GlassCity.TOWERS.size())
+	check(names[0] == "dome" and names[names.size() - 1] == "ground", "glass city: dome fill first (behind the towers), ground last")
+	var again := GlassCity.city_shapes(0.3, GameSkin.SMOG, sz)
+	var same := again.size() == shapes.size()
+	for i in mini(again.size(), shapes.size()):
+		same = same and again[i]["points"] == shapes[i]["points"] and again[i]["color"] == shapes[i]["color"]
+	check(same, "glass city: same smog and size, same drawing (no randomness)")
+	# A tiny panel (a resize) still draws only valid polygons (the rim is left out when it would flip).
+	var tiny_ok := true
+	for tsz: Vector2 in [Vector2(5, 200), Vector2(200, 6), Vector2(1, 1)]:
+		for sh: Dictionary in GlassCity.city_shapes(0.5, GameSkin.SMOG, tsz):
+			tiny_ok = tiny_ok and _glass_city_poly_ok(sh)
+	check(tiny_ok, "glass city: a tiny panel draws only valid polygons")
+	# Every point inside the panel; every tower top inside the dome.
+	var inside := true
+	var under_dome := true
+	var ground_y := sz.y * (1.0 - GlassCity.GROUND_H)
+	var c := Vector2(sz.x * 0.5, ground_y)
+	var r := Vector2(sz.x * GlassCity.DOME_RX, ground_y * GlassCity.DOME_RY)
+	for sh: Dictionary in shapes:
+		inside = inside and _glass_city_poly_ok(sh)
+		for pt: Vector2 in sh["points"]:
+			inside = inside and _check_soft(Rect2(Vector2.ZERO, sz).grow(0.001).has_point(pt), "glass city %s: point %s inside the panel" % [sh["name"], pt])
+			if sh["name"] == "tower" and pt.y < ground_y - 0.5:
+				var d := Vector2((pt.x - c.x) / (r.x - GlassCity.RIM), (pt.y - c.y) / (r.y - GlassCity.RIM))
+				under_dome = under_dome and _check_soft(d.length() <= 1.0, "glass city: tower corner %s under the dome rim (%.2f)" % [pt, d.length()])
+	check(inside, "glass city: every shape a drawable polygon inside the Glass panel")
+	check(under_dome, "glass city: every tower stands under the dome")
+	# Readable: the Glass words (ink) over any part keep contrast >= min(4.5, the bare sky's own contrast).
+	var readable := true
+	var parts: Array[Array] = [["dome", 0], ["rim", 0], ["ground", 0]]
+	for ti in GameSkin.GLASS_TOWERS.size():
+		parts.append(["tower", ti])
+	for i in 11:
+		var s := i / 10.0
+		var sky := EndingSky.sky_colour(s, GameSkin.SMOG)
+		var need := minf(4.5, _contrast(sky, GameSkin.INK))
+		for pt: Array in parts:
+			var col := GlassCity.shape_colour(pt[0], s, GameSkin.SMOG, pt[1])
+			readable = readable and _check_soft(_contrast(col, GameSkin.INK) >= need, "glass city %s%d at smog %.1f: ink contrast %.2f >= %.2f" % [pt[0], pt[1], s, _contrast(col, GameSkin.INK), need])
+	check(readable, "glass city: the words over the city never read worse than min(4.5, over the bare sky), at every smog")
+	# The denied line is ink at 80% (desk _glass_denied.modulate) over the ground and tower bases.
+	var denied_ok := true
+	for i in 11:
+		var s := i / 10.0
+		var sky := EndingSky.sky_colour(s, GameSkin.SMOG)
+		var need := minf(4.5, _contrast(sky.lerp(GameSkin.INK, 0.8), sky))
+		for pt: Array in parts:
+			if pt[0] != "ground" and pt[0] != "tower":
+				continue
+			var col := GlassCity.shape_colour(pt[0], s, GameSkin.SMOG, pt[1])
+			denied_ok = denied_ok and _check_soft(_contrast(col.lerp(GameSkin.INK, 0.8), col) >= need, "glass city %s%d at smog %.1f: 80%% ink contrast %.2f >= %.2f" % [pt[0], pt[1], s, _contrast(col.lerp(GameSkin.INK, 0.8), col), need])
+	check(denied_ok, "glass city: the 80% denied line over the ground and towers never reads worse than min(4.5, over the bare sky)")
+	check(GlassCity.shape_colour("tower", 1.0, GameSkin.SMOG, 0).get_luminance() > GameSkin.SMOG.get_luminance(), "glass city: in full smog the towers sit just lighter than the haze")
+	# Lerps to smog with the Planet score, and sinks into the haze.
+	var t0 := GlassCity.shape_colour("tower", 0.0, GameSkin.SMOG)
+	var t1 := GlassCity.shape_colour("tower", 1.0, GameSkin.SMOG)
+	var dist := func(a: Color, b: Color) -> float:
+		return Vector3(a.r - b.r, a.g - b.g, a.b - b.b).length()
+	check(dist.call(t1, GameSkin.SMOG) < dist.call(t0, GameSkin.SMOG) and dist.call(t0, t1) > 0.2, "glass city: the towers turn the smog colour as the Planet score rises")
+	var stand0: float = dist.call(t0, EndingSky.sky_colour(0.0, GameSkin.SMOG))
+	var stand1: float = dist.call(t1, EndingSky.sky_colour(1.0, GameSkin.SMOG))
+	check(stand1 < stand0 and stand1 > 0.02, "glass city: in full smog the towers fade into the haze but stay visible (%.3f < %.3f)" % [stand1, stand0])
+	var mid := GlassCity.shape_colour("tower", 0.5, GameSkin.SMOG)
+	check(dist.call(mid, GameSkin.SMOG) < dist.call(t0, GameSkin.SMOG) and dist.call(mid, GameSkin.SMOG) > dist.call(t1, GameSkin.SMOG), "glass city: halfway smog, halfway colour")
+
+
+func _glass_city_poly_ok(sh: Dictionary) -> bool:
+	return _check_soft((sh["points"] as PackedVector2Array).size() >= 3 and Geometry2D.triangulate_polygon(sh["points"]).size() >= 3, "glass city %s: a drawable polygon" % sh["name"])
+
+
+## Backlog Milestone 2 "Glass view drawn as a tiny 2D city" (on the desk).
+func _test_desk_glass_city() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var city: GlassCity = desk._glass_city
+	check(city != null and city.get_parent() == desk._glass_view and city.get_index() == 0, "glass city: the Glass panel's first child (behind the words and the portrait)")
+	check(city.get_index() < desk._glass_text.get_index() and city.get_index() < desk._glass_portrait.get_index() and city.get_index() < desk._glass_denied.get_index(), "glass city: drawn under the Glass line, the denied line and Mira's portrait")
+	check(city.mouse_filter == Control.MOUSE_FILTER_IGNORE and city.focus_mode == Control.FOCUS_NONE, "glass city: never takes the mouse or focus")
+	check(city.visible and city.size.is_equal_approx(desk._glass_view.size) and city.size.x > 100.0, "glass city: fills the Glass panel (%s)" % city.size)
+	check(city.smog_col == desk.C_SMOG, "glass city: smogs toward the desk's smog colour")
+	desk.sim.scores["planet"] = 0
+	desk._refresh_glass("")
+	check(is_zero_approx(city.smog), "glass city: clear air at planet 0")
+	await process_frame
+	var draws := [0]
+	city.draw.connect(func() -> void: draws[0] += 1)
+	desk.sim.scores["planet"] = 70
+	desk._refresh_glass("")
+	await process_frame
+	check(draws[0] >= 1, "glass city: a Planet change redraws the city (no stale sky)")
+	check(is_equal_approx(city.smog, desk.sim.smog()) and city.smog > 0.3, "glass city: follows the Planet score (smog %.2f)" % city.smog)
+	var col: Color = GlassCity.city_shapes(city.smog, city.smog_col, city.size)[1]["color"]
+	check(col == GlassCity.shape_colour("tower", desk.sim.smog(), desk.C_SMOG, 0) and col != GlassCity.shape_colour("tower", 0.0, desk.C_SMOG, 0), "glass city: on the desk, the towers take the Planet's smog colour")
+	frame.queue_free()
+	await process_frame
+
+
+## Your clock (Milestone 2, 2026-12-14): before calibration clock.from_level the clerk's clock is never a
+## number (only the lounge tempo and the desk lamp's flicker); from it on, the number shows by the title.
+func _test_your_clock_sim() -> void:
+	var c: Dictionary = content["calibration"]["clock"]
+	check(String(c["from_level"]) == "truth" and String(c["label"]).contains("{n}"), "your clock: data shows the number from level truth, label has {n}")
+	var sim := ShiftSim.new(content, 42)
+	var seen_number := false
+	var last_flicker := -1.0
+	var flicker_rose := false
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		var at_truth := sim.calibration_at_least("truth")
+		check(at_truth == (sim.calibration_id() == "truth"), "your clock: day %d at-least-truth matches the level (%s)" % [sim.day, sim.calibration_id()])
+		if at_truth:
+			seen_number = true
+			check(sim.clock_label() == String(c["label"]).replace("{n}", str(int(sim.scores["clock"]))), "your clock: day %d shows the clock as a number" % sim.day)
+			check(is_zero_approx(sim.lamp_flicker()), "your clock: day %d the lamp is steady once the number shows" % sim.day)
+		else:
+			check(sim.clock_label() == "", "your clock: day %d (%s) no number before truth" % [sim.day, sim.calibration_id()])
+			var f := sim.lamp_flicker()
+			check(is_equal_approx(f, float(ShiftSim.START_CLOCK - int(sim.scores["clock"])) / float(ShiftSim.START_CLOCK)), "your clock: day %d lamp flicker = clock lost / start (%.2f)" % [sim.day, f])
+			check(f >= last_flicker, "your clock: day %d the flicker never eases off" % sim.day)
+			flicker_rose = flicker_rose or f > last_flicker and last_flicker >= 0.0
+			last_flicker = f
+			var before := f
+			var had_clock := int(sim.scores["clock"]) > 0  # an empty clock (clamped at 0) cannot fall further
+			if sim.peek_glass() and had_clock:
+				check(sim.lamp_flicker() > before, "your clock: day %d a Glass peek makes the lamp flicker harder" % sim.day)
+				last_flicker = sim.lamp_flicker()
+		sim.end_shift()
+	check(seen_number and flicker_rose, "your clock: the slice reaches the number, and the lamp flickers harder over the run")
+	# The clock at 0 reads 0 (clamped), never negative.
+	var low := ShiftSim.new(content, 42)
+	while low.day < SLICE_DAYS - 1:
+		low.start_shift()
+		low.end_shift()
+	low.start_shift()
+	low.scores["clock"] = 0
+	check(low.calibration_id() == "truth" and low.clock_label() == String(c["label"]).replace("{n}", "0"), "your clock: an empty clock reads 0 on the truth shift")
+	check(content["calibration"]["levels"].any(func(l: Dictionary) -> bool: return l["id"] == c["from_level"]), "your clock: clock.from_level is a real calibration level (a typo would flicker forever)")
+	# Missing block: no number, a steady lamp, never a crash.
+	var bare_content := content.duplicate(true)
+	(bare_content["calibration"] as Dictionary).erase("clock")
+	var bare := ShiftSim.new(bare_content, 42)
+	bare.start_shift()
+	bare.scores["clock"] = 3
+	check(bare.clock_label() == "" and is_zero_approx(bare.lamp_flicker()), "your clock: no clock block in data: no number, steady lamp")
+	check(not bare.calibration_at_least("no_such_level"), "your clock: an unknown level is never reached")
+
+
+func _test_desk_lamp_pure() -> void:
+	for t in [0.0, 0.5, 3.3, 17.0]:
+		check(is_equal_approx(DeskLamp.brightness_at(t, 0.0), 1.0), "desk lamp: steady at flicker 0 (t %.1f)" % t)
+	var dips_low := 0
+	var dips_high := 0
+	var deepest := 1.0
+	for i in 400:
+		var t := i * DeskLamp.SLOT_S + 0.01
+		var lo := DeskLamp.brightness_at(t, 0.2)
+		var hi := DeskLamp.brightness_at(t, 0.8)
+		if lo < 1.0:
+			dips_low += 1
+		if hi < 1.0:
+			dips_high += 1
+			deepest = minf(deepest, hi)
+		if lo < 1.0 and hi >= 1.0:
+			dips_low += 1000  # a slot that dips at low flicker must dip at high flicker too
+	check(dips_low > 0 and dips_high > dips_low and dips_low < 1000, "desk lamp: more flicker dips more often (%d < %d of 400)" % [dips_low, dips_high])
+	check(dips_high < 400 * 0.6, "desk lamp: even near-empty the lamp is mostly lit (%d of 400 dips)" % dips_high)
+	check(deepest > 0.2 and deepest < 0.6, "desk lamp: a deep dip dims but never blacks out (%.2f)" % deepest)
+	var shapes := DeskLamp.shapes(DeskLamp.SIZE, 1.0)
+	var names: Array[String] = []
+	for sh: Dictionary in shapes:
+		names.append(String(sh["name"]))
+		var inside := true
+		for p: Vector2 in (sh["points"] as PackedVector2Array):
+			inside = inside and p.x >= -0.01 and p.y >= -0.01 and p.x <= DeskLamp.SIZE.x + 0.01 and p.y <= DeskLamp.SIZE.y + 0.01
+		check(inside, "desk lamp: %s stays inside its box" % sh["name"])
+	check(names == ["glow", "base", "arm", "bulb", "shade"], "desk lamp: glow, base, arm, bulb, shade (%s)" % ", ".join(names))
+	var dim := DeskLamp.shapes(DeskLamp.SIZE, 0.3)
+	check((dim[0]["color"] as Color).a < (shapes[0]["color"] as Color).a and dim[3]["color"] != shapes[3]["color"], "desk lamp: a dip dims the glow and the bulb")
+
+
+func _test_desk_your_clock() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var title_rect: Rect2 = desk._title.get_global_rect()
+	var below_y: float = desk._rules_text.get_global_rect().position.y
+	check(desk._lamp.get_parent() == desk._title and desk._clock.get_parent() == desk._title, "desk clock: lamp and number sit in the title line (the desk layout does not move)")
+	check(desk._lamp.mouse_filter == Control.MOUSE_FILTER_IGNORE and desk._lamp.focus_mode == Control.FOCUS_NONE, "desk clock: the lamp never takes the mouse or focus")
+	var lamp_rect: Rect2 = desk._lamp.get_global_rect()
+	check(lamp_rect.size.is_equal_approx(DeskLamp.SIZE) and lamp_rect.end.x <= title_rect.end.x + 0.5 and lamp_rect.end.y <= below_y, "desk clock: the lamp sits at the title's right end, above the rules (%s)" % lamp_rect)
+	var title_w: float = desk._title.get_theme_font("font").get_string_size(desk._title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._title.get_theme_font_size("font_size")).x
+	check(lamp_rect.position.x > title_rect.position.x + title_w + 200.0, "desk clock: the lamp is clear of the title words")
+	check(desk.shown_clock() == "" and is_zero_approx(desk.shown_lamp_flicker()), "desk clock: shift 1 starts with no number and a steady lamp")
+	desk._peek()
+	await process_frame
+	check(desk.shown_lamp_flicker() > 0.0 and is_equal_approx(desk.shown_lamp_flicker(), desk.sim.lamp_flicker()) and desk.shown_clock() == "", "desk clock: a Glass peek makes the lamp flicker, still no number")
+	check(desk._lamp.is_processing(), "desk clock: a flickering lamp animates")
+	var before_dir: float = desk.shown_lamp_flicker()
+	desk._directive_chosen("comply")
+	await process_frame
+	check(desk.shown_lamp_flicker() >= before_dir and is_equal_approx(desk.shown_lamp_flicker(), desk.sim.lamp_flicker()), "desk clock: after the directive the lamp follows the clock (%.2f)" % desk.shown_lamp_flicker())
+	_desk_to_day(desk, 7, 7)
+	desk._begin_cases()
+	await process_frame
+	check(desk.sim.calibration_id() == "truth", "desk clock: reached the truth shift")
+	check(desk.shown_clock() == desk.sim.clock_label() and desk.shown_clock().contains(str(int(desk.sim.scores["clock"]))), "desk clock: on the truth shift the number shows (%s)" % desk.shown_clock())
+	check(is_zero_approx(desk.shown_lamp_flicker()) and not desk._lamp.is_processing() and not desk._lamp.is_dimmed(), "desk clock: once the number shows, the lamp is steady and lit")
+	var clock_rect: Rect2 = desk._clock.get_global_rect()
+	var clock_w: float = desk._clock.get_theme_font("font").get_string_size(desk._clock.text, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._clock.get_theme_font_size("font_size")).x
+	check(clock_rect.end.x <= lamp_rect.position.x + 0.5 and clock_rect.end.x - clock_w > title_rect.position.x + title_w, "desk clock: the number sits between the title words and the lamp")
+	check(clock_rect.end.y <= below_y, "desk clock: the number stays above the rules")
+	# Start over (a new run from shift 1): the number goes, the lamp is steady again.
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	await process_frame
+	check(desk.shown_clock() == "" and is_zero_approx(desk.shown_lamp_flicker()) and not desk._lamp.is_dimmed(), "desk clock: Start over hides the number and steadies the lamp")
+	frame.queue_free()
+	await process_frame
+
+
+func _test_desk_window_pure() -> void:
+	var sz := DeskWindow.SIZE
+	var prev_lum := 2.0
+	for i in 11:
+		var sm := i / 10.0
+		var sh := DeskWindow.shapes(sz, sm, GameSkin.SMOG)
+		var inside := true
+		for d: Dictionary in sh:
+			for p: Vector2 in (d["points"] as PackedVector2Array):
+				inside = inside and p.x >= -0.01 and p.y >= -0.01 and p.x <= sz.x + 0.01 and p.y <= sz.y + 0.01
+		check(inside, "desk window: every shape stays inside its box (smog %.1f)" % sm)
+		check(sh[0]["name"] == "sky" and sh[0]["color"] == EndingSky.sky_colour(sm, GameSkin.SMOG), "desk window: the sky is the Glass sky (smog %.1f)" % sm)
+		var lum := (sh[0]["color"] as Color).get_luminance()
+		check(lum <= prev_lum + 0.0001, "desk window: more smog never lightens the sky (smog %.1f)" % sm)
+		prev_lum = lum
+		var names: Array[String] = []
+		for d: Dictionary in sh:
+			names.append(String(d["name"]))
+		check(names.count("frame") == 4 and names.count("mullion") == DeskWindow.PANES - 1 and names.count("roof") == DeskWindow.ROOFS.size(), "desk window: a frame, mullions and rooftops (smog %.1f)" % sm)
+		check(names[names.size() - 1] == "mullion", "desk window: the frame and mullions draw on top")
+		check(names.has("sun") == (sm < DeskWindow.SUN_HIDDEN_AT), "desk window: the sun shows only below SUN_HIDDEN_AT (smog %.1f)" % sm)
+	var clean := DeskWindow.shapes(sz, 0.0, GameSkin.SMOG)
+	var grey := DeskWindow.shapes(sz, 1.0, GameSkin.SMOG)
+	check((clean[0]["color"] as Color).get_luminance() - (grey[0]["color"] as Color).get_luminance() > 0.15, "desk window: clean air and full smog look clearly different")
+	# The sun sinks as smog rises.
+	var sun_y := func(sm: float) -> float:
+		for d: Dictionary in DeskWindow.shapes(sz, sm, GameSkin.SMOG):
+			if d["name"] == "sun":
+				var top := INF
+				for p: Vector2 in (d["points"] as PackedVector2Array):
+					top = minf(top, p.y)
+				return top  # the sun's top edge
+		return INF
+	check(sun_y.call(0.0) < sun_y.call(0.4) and sun_y.call(0.4) < sun_y.call(0.8), "desk window: the sun sinks as the smog rises")
+	var bad := ""
+	for i in 101:
+		for d: Dictionary in DeskWindow.shapes(sz, i / 100.0, GameSkin.SMOG):
+			if Geometry2D.triangulate_polygon(d["points"]).is_empty():
+				bad = "%s at smog %.2f" % [d["name"], i / 100.0]
+	check(bad == "", "desk window: every shape triangulates at every smog step (no draw errors) %s" % bad)
+	check(DeskWindow.shapes(Vector2(4, 4), 0.5, GameSkin.SMOG).is_empty(), "desk window: a box too small for its frame draws nothing")
+	check(DeskWindow.shapes(sz, 0.37, GameSkin.SMOG) == DeskWindow.shapes(sz, 0.37, GameSkin.SMOG), "desk window: deterministic")
+
+
+func _test_desk_window() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	check(desk._window.get_parent() == desk._title, "desk window: it sits in the title line (the desk layout does not move)")
+	check(desk._window.mouse_filter == Control.MOUSE_FILTER_IGNORE and desk._window.focus_mode == Control.FOCUS_NONE, "desk window: it never takes the mouse or focus")
+	check(desk._window.smog_col == desk.C_SMOG, "desk window: the desk's smog colour")
+	check(is_equal_approx(desk.shown_window_smog(), desk.sim.smog()), "desk window: shift 1 shows the sky as the run starts")
+	# Mid-shift approvals raise the planet; the window waits for the next shift.
+	desk._begin_cases()
+	var at_start: float = desk.shown_window_smog()
+	while desk.case_index < desk.sim.cases.size():
+		if desk.sim.is_concluded(desk.sim.cases[desk.case_index]):
+			desk._conclude_current()
+		else:
+			desk._stamp("approve")
+	await process_frame
+	check(desk.sim.smog() > at_start, "desk window: approvals raised the smog (%.2f)" % desk.sim.smog())
+	check(is_equal_approx(desk.shown_window_smog(), at_start), "desk window: never changes mid-shift")
+	var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+	desk._directive_chosen(d["options"][0]["id"])
+	await process_frame
+	check(is_equal_approx(desk.shown_window_smog(), at_start), "desk window: not on the directive either")
+	var smog_now: float = desk.sim.smog()
+	desk._show_intro()
+	await process_frame
+	check(desk.sim.day == 2 and is_equal_approx(desk.shown_window_smog(), smog_now) and desk.shown_window_smog() > at_start, "desk window: the next shift shows the darker sky (%.2f)" % desk.shown_window_smog())
+	# Layout on the truth shift (widest title, clock number showing): clear of the words and the clock.
+	_desk_to_day(desk, 7, 7)
+	desk._begin_cases()
+	await process_frame
+	check(is_equal_approx(desk.shown_window_smog(), desk.sim.smog()), "desk window: shift 7 follows the sim too")
+	var title_rect: Rect2 = desk._title.get_global_rect()
+	var win: Rect2 = desk._window.get_global_rect()
+	var below_y: float = desk._rules_text.get_global_rect().position.y
+	var title_w: float = desk._title.get_theme_font("font").get_string_size(desk._title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._title.get_theme_font_size("font_size")).x
+	var clock_rect: Rect2 = desk._clock.get_global_rect()
+	var clock_w: float = desk._clock.get_theme_font("font").get_string_size(desk._clock.text, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._clock.get_theme_font_size("font_size")).x
+	check(desk.shown_clock() != "" and win.size.is_equal_approx(DeskWindow.SIZE), "desk window: full size with the clock showing (%s)" % win)
+	check(win.position.x > title_rect.position.x + title_w + DeskWindow.FRAME * 4.0, "desk window: clear of the title words (%s, words end %.0f)" % [win, title_rect.position.x + title_w])
+	check(win.end.x < clock_rect.end.x - clock_w - DeskWindow.FRAME * 4.0, "desk window: clear of the clock number")
+	var wide_clock: String = String(desk.sim.content["calibration"]["clock"]["label"]).format({"n": 999})
+	var wide_w: float = desk._clock.get_theme_font("font").get_string_size(wide_clock, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._clock.get_theme_font_size("font_size")).x
+	check(win.end.x < clock_rect.end.x - wide_w - DeskWindow.FRAME * 4.0, "desk window: clear of even a 3-digit clock number (%s)" % wide_clock)
+	check(win.position.y >= title_rect.position.y - 0.5 and win.end.y <= below_y, "desk window: inside the title line, above the rules")
+	# Start over: a new run starts under a clean sky again.
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	await process_frame
+	check(is_equal_approx(desk.shown_window_smog(), desk.sim.smog()), "desk window: Start over resets the sky")
+	frame.queue_free()
 	await process_frame
