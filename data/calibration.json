@@ -19,6 +19,11 @@
     "flatline_s": 1.6,
     "flatline_gain": 0.35
   },
+  "clock": {
+    "_doc": "The clerk's own clock (ShiftSim.clock_label / lamp_flicker; the desk lamp is scripts/ui/desk_lamp.gd). Before level from_level the clock is never a number: the lounge tempo rises and the desk lamp flickers harder as it runs down. From from_level on, the lamp is steady and label shows under the title, {n} = the clock.",
+    "from_level": "truth",
+    "label": "Your own years: {n}"
+  },
   "tempo": {
     "_doc": "The lounge music under every shift (scripts/ui/lounge_music.gd, synthesised, no audio files). BPM = bpm_base + bpm_per_clock_lost * (START_CLOCK - the clerk's clock) + bpm_per_year_spent * the years the clerk's approvals have taken, capped at bpm_max (ShiftSim.tempo_bpm). The loop changes tempo at its next phrase. volume_db: kept low, under the heartbeat and the stamp.",
     "bpm_base": 70,

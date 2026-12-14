@@ -621,6 +621,41 @@ func tempo_bpm() -> float:
 	return clampf(bpm, base, maxf(float(t.get("bpm_max", base)), base))
 
 
+## Whether today's calibration level is at or past level_id in data/calibration.json levels order. False
+## for an unknown level_id. Pure.
+func calibration_at_least(level_id: String) -> bool:
+	var levels: Array = content["calibration"]["levels"]
+	var cur_id := calibration_id()
+	var from_i := -1
+	var cur_i := -1
+	for i in levels.size():
+		if levels[i]["id"] == level_id:
+			from_i = i
+		if levels[i]["id"] == cur_id:
+			cur_i = i
+	return from_i >= 0 and cur_i >= from_i
+
+
+## The clerk's own clock as the desk shows it (data/calibration.json clock; backlog Milestone 2 "Your
+## clock"): "" before level clock.from_level (until then the lounge tempo and the desk lamp's flicker are
+## the only meters), then clock.label with {n} = the clock. "" when the block is missing. Pure, no rng.
+func clock_label() -> String:
+	var c: Dictionary = content.get("calibration", {}).get("clock", {})
+	if c.is_empty() or not calibration_at_least(String(c.get("from_level", ""))):
+		return ""
+	return String(c.get("label", "{n}")).replace("{n}", str(int(scores["clock"])))
+
+
+## How hard the desk lamp flickers: 0 (steady) .. 1, the share of START_CLOCK already gone, before level
+## clock.from_level; 0 once the number shows (it has replaced the lamp as the meter) and when the block is
+## missing. Never falls during a shift (the clock only goes down). Pure, no rng.
+func lamp_flicker() -> float:
+	var c: Dictionary = content.get("calibration", {}).get("clock", {})
+	if c.is_empty() or calibration_at_least(String(c.get("from_level", ""))):
+		return 0.0
+	return clampf(float(START_CLOCK - int(scores["clock"])) / float(START_CLOCK), 0.0, 1.0)
+
+
 ## Years the clerk's approvals have taken from citizens this run (sum of years_before - years_after over
 ## approved history entries; concluded files and denials take none). Pure.
 func years_spent() -> float:
