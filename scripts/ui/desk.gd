@@ -990,6 +990,8 @@ func _set_overlay_full(on: bool) -> void:
 	_overlay_text.size_flags_vertical = Control.SIZE_SHRINK_BEGIN if on else Control.SIZE_EXPAND_FILL
 	_set_sealed(false)  # every card opens pastel; only _show_directive seals it again
 	_interlude.close()  # every card opens over the dimmed desk; only _show_summary opens the outside behind it
+	if _lounge:
+		_lounge.duck(false)  # the music comes back with every other card (next shift's intro, Start over)
 	if not on:
 		if _roll_tween:
 			_roll_tween.kill()
@@ -1243,7 +1245,7 @@ func _peek() -> void:
 
 
 ## The Glass button's words from data/glass.json via ShiftSim.glass_button_label:
-## "Look into the Glass: 1 look today  (G)", then "...: looked today  (G)" once the shift's one peek is spent.
+## "Look into the Glass: 1 look today  (G)", then "...: seen today  (G)" once the shift's one peek is spent.
 func _update_glass_button() -> void:
 	_glass_btn.text = sim.glass_button_label()
 
@@ -1371,6 +1373,7 @@ func _show_summary() -> void:
 		txt += "\n\n[i]%s[/i]" % _bb_escape("\n".join(named))
 	_overlay_text.text = txt + "[/center]"
 	_interlude.open(sim.smog())  # between shifts, the robot sweeps outside behind the card
+	_lounge.duck(_interlude.is_open)  # outside the dome: (nearly) silence while the robot sweeps
 	_clear_overlay_buttons()
 	if sim.is_finished():
 		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_ending))

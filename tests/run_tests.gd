@@ -96,6 +96,9 @@ func _run() -> void:
 	await _test_desk_tempo_music()
 	_test_interlude_scene()
 	await _test_desk_interlude()
+	await _test_lounge_duck()
+	await _test_interlude_start()
+	await _test_desk_lounge_duck()
 	_test_sealed_room_pure()
 	await _test_desk_sealed_room()
 	await _test_desk_shake()
@@ -3658,7 +3661,9 @@ func _test_cited_summary_line() -> void:
 	# "({n} left)"; still exact pins, now with the district (duplicate names) and the invitation wording.
 	check(tpl == "Cited: {name}, District {district}.", "summary.cited_file is the exact line with {name} and {district} (%s)" % tpl)
 	check(String(content["glass"].get("peeks_left", "")) == "{n} look today", "glass.json peeks_left is the exact '{n} look today'")
-	check(String(content["glass"].get("peeks_spent", "")) == "looked today", "glass.json peeks_spent is the exact 'looked today'")
+	# INTENT CHANGE 2026-12-14 (Panel polish 12-13 run 2 (d), migration allowed by the item; narrative): "looked today"
+	# -> "seen today"; the 4 pins on this word stay exact.
+	check(String(content["glass"].get("peeks_spent", "")) == "seen today", "glass.json peeks_spent is the exact 'seen today'")
 	check(String(content["glass"].get("button", "")) == "Look into the {glass}: {left}  (G)", "glass.json button is the exact 'Look into the {glass}: {left}  (G)'")
 	# A clean shift names nobody; before any decision too.
 	var clean := ShiftSim.new(Content.load_all(), 77)
@@ -3738,7 +3743,7 @@ func _test_cited_summary_line() -> void:
 	p.choose_directive("comply")
 	p.end_shift()
 	p.start_shift()
-	check(one == "1 look today" and zero == "looked today" and p.glass_peeks_left_label() == "1 look today", "peeks left: 1 look today -> looked today after the peek -> 1 look today next shift")
+	check(one == "1 look today" and zero == "seen today" and p.glass_peeks_left_label() == "1 look today", "peeks left: 1 look today -> seen today after the peek -> 1 look today next shift")  # INTENT CHANGE 2026-12-14 (d)
 	# Two generated citizens with the same name in one shift: the cited line tells them apart by district.
 	var dup := ShiftSim.new(Content.load_all(), 77)
 	dup.start_shift()
@@ -3776,7 +3781,7 @@ func _test_desk_cited_and_peeks_left() -> void:
 		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s: 1 look today  (G)" % sim.glass_noun() and String(desk._glass_btn.text).count("(") == 1, "day %d: Glass button '%s'" % [sim.day, desk._glass_btn.text])
 		desk._peek()
 		await process_frame
-		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s: looked today  (G)" % sim.glass_noun() and desk._glass_btn.disabled, "day %d: after the peek the button says looked today and is off" % sim.day)
+		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s: seen today  (G)" % sim.glass_noun() and desk._glass_btn.disabled, "day %d: after the peek the button says seen today and is off" % sim.day)  # INTENT CHANGE 2026-12-14 (d)
 		fits = fits and _check_soft(desk._glass_btn.get_combined_minimum_size().x <= col.size.x, "day %d: Glass button text fits its column" % sim.day)
 		# Wrong verdicts on every file: the summary names the latest cited stranger, before Mira's line.
 		for c: Dictionary in sim.cases:
@@ -3791,7 +3796,7 @@ func _test_desk_cited_and_peeks_left() -> void:
 		var named := sim.named_summary_lines()
 		card_ok = card_ok and _check_soft(cited != "" and txt.contains(cited) and (named.is_empty() or txt.find(cited) < txt.find(named[0])), "day %d: summary shows '%s' before Mira's line" % [sim.day, cited])
 		fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: summary with the cited line fits without scrolling" % sim.day)
-	check(btn_ok, "Glass button reads '1 look today' (one bracket group) at every shift start and 'looked today' after the peek")
+	check(btn_ok, "Glass button reads '1 look today' (one bracket group) at every shift start and 'seen today' after the peek")  # INTENT CHANGE 2026-12-14 (d)
 	check(card_ok, "every shift summary names the latest cited stranger, before Mira's line")
 	check(fits, "Glass button and the summary with a cited line fit at every shift (1280x720)")
 	# Worst case: the longest generated-name length plus 3 letters as the cited name, with Mira's most worn line.
@@ -7793,5 +7798,125 @@ func _test_desk_interlude() -> void:
 	il.setup({"seconds": 0})
 	desk._show_summary()
 	check(not il.visible and not il.is_open, "desk interlude: seconds 0 in data shows the plain dimmed desk")
+	desk.queue_free()
+	await process_frame
+
+
+## Panel polish 12-13 run 2 (b): LoungeMusic.duck() tweens the volume to DUCK_DB and back, never stopping the loop.
+func _test_lounge_duck() -> void:
+	check(is_equal_approx(LoungeMusic.DUCK_DB, -40.0), "lounge duck: DUCK_DB is exactly -40 dB")
+	check(LoungeMusic.DUCK_RISE_S < LoungeMusic.DUCK_FALL_S and LoungeMusic.DUCK_RISE_S > 0.0, "lounge duck: the music comes back faster than it sinks")
+	var lv := LoungeMusic.new(-16.0)
+	root.add_child(lv)
+	await process_frame
+	check(not lv.ducked and is_equal_approx(lv.volume_db(), -16.0) and is_equal_approx(lv.base_db, -16.0), "lounge duck: starts at its own volume, not ducked")
+	lv.bpm = 70.0
+	lv.start_loop()
+	lv.duck(true)
+	var tw: Tween = lv._duck_tween
+	check(lv.ducked and tw != null and tw.is_valid(), "lounge duck: duck(true) starts a volume tween")
+	lv.duck(true)
+	check(lv._duck_tween == tw, "lounge duck: a repeated duck(true) leaves the running tween alone")
+	tw.custom_step(LoungeMusic.DUCK_FALL_S * 0.5)
+	check(lv.volume_db() < -16.0 and lv.volume_db() > -40.0, "lounge duck: the volume sinks gradually (%.1f dB halfway)" % lv.volume_db())
+	tw.custom_step(LoungeMusic.DUCK_FALL_S)
+	check(is_equal_approx(lv.volume_db(), -40.0), "lounge duck: ducked to exactly -40 dB")
+	check(lv.looping and lv.is_sounding() and lv.phrases == 1, "lounge duck: the loop keeps playing while ducked (never stopped)")
+	lv.duck(false)
+	check(not lv.ducked and lv._duck_tween != null and lv._duck_tween != tw and not tw.is_valid(), "lounge duck: duck(false) replaces the tween")
+	lv._duck_tween.custom_step(LoungeMusic.DUCK_RISE_S + 0.05)
+	check(is_equal_approx(lv.volume_db(), -16.0) and lv.looping and lv.phrases == 1, "lounge duck: back at its own volume, same phrase (no restart)")
+	# stop() while a duck is running: the tween dies and the volume is the loop's own again.
+	lv.duck(true)
+	var tw2: Tween = lv._duck_tween
+	tw2.custom_step(LoungeMusic.DUCK_FALL_S * 0.5)
+	lv.stop()
+	check(not tw2.is_valid() and lv._duck_tween == null and not lv.ducked and is_equal_approx(lv.volume_db(), -16.0) and not lv.looping, "lounge duck: stop() kills the duck tween and restores the volume")
+	lv.start_loop()
+	check(lv.looping and is_equal_approx(lv.volume_db(), -16.0), "lounge duck: a loop started after stop() is never silent")
+	lv.stop()
+	lv.queue_free()
+	await process_frame
+	# Outside the tree: no tween, the volume is set at once.
+	var off := LoungeMusic.new(-12.0)
+	off.duck(true)
+	var at_once := is_equal_approx(off.volume_db(), -40.0) and off._duck_tween == null
+	off.duck(false)
+	check(at_once and is_equal_approx(off.volume_db(), -12.0), "lounge duck: outside the tree the volume is set at once")
+	off.free()
+
+
+## Panel polish 12-13 run 2 (c), code half: Interlude "start" puts the robot mid-sweep when the card opens,
+## fixed (no randomness), then it sweeps on over seconds * (1 - start). data/shifts.json does not set it yet
+## (the protected desk check pins the robot at the left; see the backlog).
+func _test_interlude_start() -> void:
+	check(not content["shifts"]["interlude"].has("start"), "interlude start: data keeps the robot at the left for now (protected check)")
+	var il := Interlude.new()
+	il.setup({})
+	check(is_equal_approx(il.start, 0.0), "interlude start: missing in data = 0 (the left)")
+	il.setup({"start": 5.0})
+	var hi := il.start
+	il.setup({"start": -1.0})
+	check(is_equal_approx(hi, Interlude.START_MAX) and is_equal_approx(il.start, 0.0) and Interlude.START_MAX < 1.0, "interlude start: clamped to [0, START_MAX]")
+	il.setup({"seconds": 20, "start": 0.4})
+	root.add_child(il)
+	await process_frame
+	il.open(0.3)
+	var first := il.progress
+	check(is_equal_approx(first, 0.4) and il.robot_x() > Interlude.ROBOT_FROM, "interlude start: the card opens with the robot mid-sweep")
+	var swept := 0
+	for i in il.heap_count():
+		if il.heap_left(i) < 1.0:
+			swept += 1
+	check(swept > 0 and swept < il.heap_count(), "interlude start: some heaps already swept, some still ahead (%d of %d)" % [swept, il.heap_count()])
+	il._tween.custom_step(20.0 * 0.6 - 0.5)
+	check(il.progress < 1.0 and il.progress > 0.9, "interlude start: still sweeping just before seconds * (1 - start)")
+	il._tween.custom_step(0.6)
+	check(is_equal_approx(il.progress, 1.0), "interlude start: rests after seconds * (1 - start) (same pace as from the left)")
+	il.close()
+	il.open(0.3)
+	check(is_equal_approx(il.progress, first), "interlude start: the same start every time (no randomness)")
+	il.queue_free()
+	await process_frame
+
+
+## Panel polish 12-13 run 2 (b), desk half: the music ducks while the robot interlude is up behind the summary.
+func _test_desk_lounge_duck() -> void:
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	var lounge: LoungeMusic = desk._lounge
+	var base := float(content["calibration"]["tempo"]["volume_db"])
+	desk._show_intro()
+	desk._begin_cases()
+	check(lounge.looping and not lounge.ducked and is_equal_approx(lounge.volume_db(), base), "desk duck: full volume during a shift")
+	while desk.case_index < desk.sim.cases.size():
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		desk._stamp(Rules.correct_verdict(c, desk.sim.shift["rules"]))
+	check(not lounge.ducked, "desk duck: not ducked behind the directive card")
+	var dir := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+	desk._directive_chosen(dir["options"][0]["id"])
+	check(desk._interlude.is_open and lounge.ducked and lounge.looping, "desk duck: the summary with the interlude ducks the music (still looping)")
+	lounge._duck_tween.custom_step(LoungeMusic.DUCK_FALL_S + 0.05)
+	check(is_equal_approx(lounge.volume_db(), LoungeMusic.DUCK_DB), "desk duck: -40 dB behind the robot")
+	check(desk.handle_key(KEY_ENTER) and not lounge.ducked, "desk duck: the next shift's card brings it back")
+	lounge._duck_tween.custom_step(LoungeMusic.DUCK_RISE_S + 0.05)
+	check(is_equal_approx(lounge.volume_db(), base) and lounge.looping, "desk duck: back at the data volume, the loop never stopped")
+	# Start over from a summary (ending, then a new run): never left ducked.
+	desk._show_summary()
+	check(lounge.ducked, "desk duck: ducked again behind the next summary")
+	desk._show_ending()
+	check(not lounge.ducked and not lounge.looping and is_equal_approx(lounge.volume_db(), base), "desk duck: Clock out stops the music and resets the volume")
+	desk.sim = ShiftSim.new(content, 5)
+	desk._show_intro()
+	desk._begin_cases()
+	check(lounge.looping and not lounge.ducked and is_equal_approx(lounge.volume_db(), base), "desk duck: Start over plays at full volume")
+	desk._show_summary()
+	desk._show_intro()
+	check(not lounge.ducked, "desk duck: Start over straight from a summary unducks")
+	desk._interlude.setup({"seconds": 0})
+	desk._show_summary()
+	check(not lounge.ducked, "desk duck: no interlude (seconds 0 in data) = no duck")
+	lounge.stop()
 	desk.queue_free()
 	await process_frame
