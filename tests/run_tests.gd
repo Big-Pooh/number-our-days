@@ -123,6 +123,7 @@ func _run() -> void:
 	_test_mira_early()
 	_test_deny_under_tips()
 	_test_unnamed_death_dealing()
+	_test_cameo_child()
 	await _test_citation_reserved_space()
 	await _test_worst_case_file_fit()
 	await _test_label_budget()
@@ -4238,6 +4239,95 @@ func _test_deny_under_tips() -> void:
 ## Unnamed-death dealing (backlog: streamliner 12-10 P2, QA + GTM conditions): shifts 1-3 deal no unnamed
 ## file whose approval kills; from shift 4 exactly one, years in (cost-1, cost]; dealt only via the
 ## seeded rng (same seed = same files, also after Start over); the stamp rule-check is untouched.
+## Milestone 3 "Second named citizen", slice 1 (2026-12-14): Nell Lark, a child in District 7
+## (data/citizens.json cameos), takes over one unnamed rule-DENY file on every shift whose rules include
+## the District 7 rule. Only words change: a twin run on the same seed without cameos deals the same
+## numbers, the same verdicts and ends on the same scores (so the golden replay cannot move).
+func _test_cameo_child() -> void:
+	const SEEDS := 200
+	var cams: Array = content["citizens"].get("cameos", [])
+	check(cams.size() == 1 and String(cams[0]["id"]) == "nell" and int(cams[0]["district"]) == 7 and String(cams[0]["rule"]) == "r_district7" and int(cams[0]["age"]) < 18, "cameo: data has one child cameo in District 7 tied to the District 7 rule")
+	if cams.is_empty():
+		return
+	var cam: Dictionary = cams[0]
+	var parts := String(cam["name"]).split(" ")
+	var cit: Dictionary = content["citizens"]
+	var longest := 0
+	for f: String in cit["first_names"]:
+		for l: String in cit["last_names"]:
+			longest = maxi(longest, f.length() + 1 + l.length())
+	var named_last := {}
+	for n: Dictionary in cit["named"]:
+		named_last[String(n["name"]).split(" ")[-1]] = true
+	check(not cit["first_names"].has(parts[0]) and not cit["last_names"].has(parts[-1]) and not named_last.has(parts[-1]), "cameo: her name shares no part with generated or named citizens")
+	check(String(cam["name"]).length() <= longest, "cameo: her name is no longer than the longest generated name (layout worst cases still cover it)")
+	var bare := content.duplicate(true)
+	bare["citizens"]["cameos"] = []
+	var shown := 0
+	var due := 0
+	var wrong_day := 0
+	var twice := 0
+	var bad_file := 0
+	var numbers_moved := 0
+	var others_moved := 0
+	var scores_moved := 0
+	var doomed_her := 0
+	for sd in SEEDS:
+		var sim := ShiftSim.new(content, sd)
+		var twin := ShiftSim.new(bare, sd)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			twin.start_shift()
+			var has_rule := false
+			for r: Dictionary in sim.shift.get("rules", []):
+				has_rule = has_rule or String(r["id"]) == String(cam["rule"])
+			var here := 0
+			for i in sim.cases.size():
+				var c: Dictionary = sim.cases[i]
+				var t: Dictionary = twin.cases[i]
+				if String(c.get("cameo", "")) == "":
+					if JSON.stringify(c) != JSON.stringify(t):
+						others_moved += 1
+					continue
+				here += 1
+				if bool(c["named"]) or String(c["name"]) != String(cam["name"]) or int(c["district"]) != 7 or int(c["age"]) != int(cam["age"]) + d \
+						or Rules.correct_verdict(c, sim.shift["rules"]) != "deny":
+					bad_file += 1
+				if CaseGen.doomed_years(c):
+					doomed_her += 1
+				var a := c.duplicate()
+				var b := t.duplicate()
+				for k in ["name", "age", "district", "cameo"]:
+					a.erase(k)
+					b.erase(k)
+				if JSON.stringify(a) != JSON.stringify(b) or Rules.correct_verdict(t, twin.shift["rules"]) != "deny":
+					numbers_moved += 1
+			if has_rule:
+				due += 1
+				shown += 1 if here >= 1 else 0
+			elif here > 0:
+				wrong_day += 1
+			if here > 1:
+				twice += 1
+			for s: ShiftSim in [sim, twin]:
+				for c in s.cases:
+					if s.is_concluded(c):
+						s.conclude(c)
+						continue
+					s.decide(c, "approve" if (d + sd) % 3 == 0 else Rules.correct_verdict(c, s.shift["rules"]))
+				s.choose_directive(Content.directive_by_id(content, String(s.shift["directive"]))["options"][0]["id"])
+				s.end_shift()
+		if JSON.stringify(sim.scores) != JSON.stringify(twin.scores):
+			scores_moved += 1
+	print("  cameo: Nell Lark on %d of %d District 7 shifts over %d seeds; her file is the doomed one on %d" % [shown, due, SEEDS, doomed_her])
+	check(doomed_her == 0, "cameo: her file is never the doomed one (a child never dies of a stamp while shifts deal one death; got %d)" % doomed_her)
+	check(due > 0 and shown * 10 >= due * 9, "cameo: she is on at least 90%% of the shifts whose rules include the District 7 rule (%d of %d)" % [shown, due])
+	check(wrong_day == 0 and twice == 0, "cameo: never on a shift without that rule, never twice in one shift (%d, %d)" % [wrong_day, twice])
+	check(bad_file == 0, "cameo: her file is unnamed, District 7, age %d + shift - 1 and a rule DENY (%d bad)" % [int(cam["age"]), bad_file])
+	check(numbers_moved == 0 and others_moved == 0, "cameo: only her name, age and district differ from the cameo-free deal; every other file is identical (%d, %d)" % [numbers_moved, others_moved])
+	check(scores_moved == 0, "cameo: every seed ends on the same scores with or without her (%d moved)" % scores_moved)
+
+
 func _test_unnamed_death_dealing() -> void:
 	const SEEDS := 200
 	var early_deaths := 0
