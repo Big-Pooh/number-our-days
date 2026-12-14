@@ -7928,7 +7928,11 @@ func _test_desk_interlude() -> void:
 	check(not il.visible, "desk interlude: not behind the directive card")
 	var dir := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
 	desk._directive_chosen(dir["options"][0]["id"])
-	check(il.is_open and il.visible and is_equal_approx(il.progress, 0.0), "desk interlude: the summary card opens on the outside, the robot at the left")
+	# INTENT CHANGE (Panel polish 12-13 run 3, 2026-12-14; PROTECTED CHECK MIGRATION ALLOWED by the 12-14 daily panel:
+	# designer + QA + code reviewer): was progress == 0.0 "the robot at the left"; the robot now opens mid-sweep at the
+	# data start, still an exact comparison, and the start must be a real mid-sweep value (0 < start <= START_MAX).
+	var data_start := float(Content.load_json("res://data/shifts.json")["interlude"].get("start", 0.0))
+	check(il.is_open and il.visible and data_start > 0.0 and data_start <= Interlude.START_MAX and is_equal_approx(il.progress, data_start), "desk interlude: the summary card opens on the outside, the robot mid-sweep")
 	check(is_equal_approx(il.smog, desk.sim.smog()), "desk interlude: the scene is the planet's smog")
 	check(il.get_index() > desk._dim.get_index() and il.get_index() < desk._overlay.get_index() and il.mouse_filter == Control.MOUSE_FILTER_IGNORE, "desk interlude: over the dimmed desk, under the card, clicks go to the card")
 	await process_frame
@@ -8016,10 +8020,27 @@ func _test_lounge_duck() -> void:
 
 
 ## Panel polish 12-13 run 2 (c), code half: Interlude "start" puts the robot mid-sweep when the card opens,
-## fixed (no randomness), then it sweeps on over seconds * (1 - start). data/shifts.json does not set it yet
-## (the protected desk check pins the robot at the left; see the backlog).
+## fixed (no randomness), then it sweeps on over seconds * (1 - start). data/shifts.json sets it since run 3
+## (0.35; the desk check pins progress == the data start exactly).
 func _test_interlude_start() -> void:
-	# data/shifts.json does not set "start" yet; deliberately NOT pinned here, so the data half needs no new allowance.
+	# Run 3 (QA 12-14): at the data start, for every heap count the smog can give, at least one heap is still whole
+	# (the robot is visibly mid-sweep with work ahead) and the robot has left the far left.
+	var shipped := Interlude.new()
+	shipped.setup(Content.load_json("res://data/shifts.json")["interlude"])
+	check(is_equal_approx(shipped.start, 0.35), "interlude start: data/shifts.json sets the robot mid-sweep (0.35)")
+	shipped.progress = shipped.start
+	var ahead_ok := shipped.robot_x() > Interlude.ROBOT_FROM
+	for n in range(shipped.heaps_min, shipped.heaps_max + 1):
+		shipped.smog = 0.0 if shipped.heaps_max == shipped.heaps_min else float(n - shipped.heaps_min) / float(shipped.heaps_max - shipped.heaps_min)
+		var whole := 0
+		for i in shipped.heap_count():
+			if shipped.heap_left(i) >= 1.0:
+				whole += 1
+		ahead_ok = ahead_ok and shipped.heap_count() == n and whole >= 1
+	check(ahead_ok, "interlude start: at the data start at least one heap is still whole for every heap count %d..%d" % [shipped.heaps_min, shipped.heaps_max])
+	shipped.free()
+	var sliver := PackedVector2Array([Vector2(10, 50), Vector2(10.4, 49.999), Vector2(10.8, 50)])
+	check(absf(Interlude._area(sliver)) < Interlude.MIN_DRAW_AREA and is_equal_approx(absf(Interlude._area(PackedVector2Array([Vector2(0, 0), Vector2(4, 0), Vector2(4, 2)]))), 4.0), "interlude start: a near-swept heap sliver is below the draw floor; a real shape is not (no triangulation ERROR)")
 	var il := Interlude.new()
 	il.setup({})
 	check(is_equal_approx(il.start, 0.0), "interlude start: missing in data = 0 (the left)")
