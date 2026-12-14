@@ -130,6 +130,8 @@ func scene_shapes() -> Array[Dictionary]:
 		var hx := heap_x(i) * w
 		var hw := u * 1.1 * left
 		var hh := u * 0.5 * left
+		if hw * hh < MIN_DRAW_AREA:
+			continue  # all but swept: a sliver the renderer cannot triangulate
 		out.append({"name": "heap_%d" % i, "points": PackedVector2Array([Vector2(hx - hw, gy + u * 0.9), Vector2(hx, gy + u * 0.9 - hh), Vector2(hx + hw, gy + u * 0.9)]), "color": DUST})
 	if shows_seedling():
 		var sx := SEEDLING_X * w
@@ -155,7 +157,7 @@ func scene_shapes() -> Array[Dictionary]:
 func _draw() -> void:
 	for s: Dictionary in scene_shapes():
 		if absf(_area(s["points"])) < MIN_DRAW_AREA:
-			continue  # a heap the broom has all but swept: a sliver the renderer cannot triangulate (engine ERROR)
+			continue  # backstop (scene_shapes already drops near-swept heaps): a sliver cannot be triangulated (engine ERROR)
 		draw_colored_polygon(s["points"], s["color"])
 
 

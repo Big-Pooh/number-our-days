@@ -8038,6 +8038,18 @@ func _test_interlude_start() -> void:
 				whole += 1
 		ahead_ok = ahead_ok and shipped.heap_count() == n and whole >= 1
 	check(ahead_ok, "interlude start: at the data start at least one heap is still whole for every heap count %d..%d" % [shipped.heaps_min, shipped.heaps_max])
+	# Code review 12-14: the real path. Sweep the shipped scene at 1280x720 and every smog the heaps can take; every
+	# shape scene_shapes() reports is at least MIN_DRAW_AREA and triangulates (so _draw never drops what tests see).
+	shipped.size = Vector2(1280, 720)
+	var real_ok := true
+	for sm in [0.0, 0.5, 1.0]:
+		shipped.smog = sm
+		for k in 1001:
+			shipped.progress = k / 1000.0
+			for sh: Dictionary in shipped.scene_shapes():
+				var pts: PackedVector2Array = sh["points"]
+				real_ok = real_ok and absf(Interlude._area(pts)) >= Interlude.MIN_DRAW_AREA and Geometry2D.triangulate_polygon(pts).size() > 0
+	check(real_ok, "interlude start: every drawn shape over a full sweep is above the draw floor and triangulates")
 	shipped.free()
 	var sliver := PackedVector2Array([Vector2(10, 50), Vector2(10.4, 49.999), Vector2(10.8, 50)])
 	check(absf(Interlude._area(sliver)) < Interlude.MIN_DRAW_AREA and is_equal_approx(absf(Interlude._area(PackedVector2Array([Vector2(0, 0), Vector2(4, 0), Vector2(4, 2)]))), 4.0), "interlude start: a near-swept heap sliver is below the draw floor; a real shape is not (no triangulation ERROR)")
