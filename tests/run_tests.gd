@@ -147,6 +147,9 @@ func _run() -> void:
 	await _test_desk_ending_emblem()
 	_test_glass_city_pure()
 	await _test_desk_glass_city()
+	_test_your_clock_sim()
+	_test_desk_lamp_pure()
+	await _test_desk_your_clock()
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
@@ -8042,5 +8045,128 @@ func _test_desk_glass_city() -> void:
 	check(is_equal_approx(city.smog, desk.sim.smog()) and city.smog > 0.3, "glass city: follows the Planet score (smog %.2f)" % city.smog)
 	var col: Color = GlassCity.city_shapes(city.smog, city.smog_col, city.size)[1]["color"]
 	check(col == GlassCity.shape_colour("tower", desk.sim.smog(), desk.C_SMOG, 0) and col != GlassCity.shape_colour("tower", 0.0, desk.C_SMOG, 0), "glass city: on the desk, the towers take the Planet's smog colour")
+	frame.queue_free()
+	await process_frame
+
+
+## Your clock (Milestone 2, 2026-12-14): before calibration clock.from_level the clerk's clock is never a
+## number (only the lounge tempo and the desk lamp's flicker); from it on, the number shows by the title.
+func _test_your_clock_sim() -> void:
+	var c: Dictionary = content["calibration"]["clock"]
+	check(String(c["from_level"]) == "truth" and String(c["label"]).contains("{n}"), "your clock: data shows the number from level truth, label has {n}")
+	var sim := ShiftSim.new(content, 42)
+	var seen_number := false
+	var last_flicker := -1.0
+	var flicker_rose := false
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		var at_truth := sim.calibration_at_least("truth")
+		check(at_truth == (sim.calibration_id() == "truth"), "your clock: day %d at-least-truth matches the level (%s)" % [sim.day, sim.calibration_id()])
+		if at_truth:
+			seen_number = true
+			check(sim.clock_label() == String(c["label"]).replace("{n}", str(int(sim.scores["clock"]))), "your clock: day %d shows the clock as a number" % sim.day)
+			check(is_zero_approx(sim.lamp_flicker()), "your clock: day %d the lamp is steady once the number shows" % sim.day)
+		else:
+			check(sim.clock_label() == "", "your clock: day %d (%s) no number before truth" % [sim.day, sim.calibration_id()])
+			var f := sim.lamp_flicker()
+			check(is_equal_approx(f, float(ShiftSim.START_CLOCK - int(sim.scores["clock"])) / float(ShiftSim.START_CLOCK)), "your clock: day %d lamp flicker = clock lost / start (%.2f)" % [sim.day, f])
+			check(f >= last_flicker, "your clock: day %d the flicker never eases off" % sim.day)
+			flicker_rose = flicker_rose or f > last_flicker and last_flicker >= 0.0
+			last_flicker = f
+			var before := f
+			var had_clock := int(sim.scores["clock"]) > 0  # an empty clock (clamped at 0) cannot fall further
+			if sim.peek_glass() and had_clock:
+				check(sim.lamp_flicker() > before, "your clock: day %d a Glass peek makes the lamp flicker harder" % sim.day)
+				last_flicker = sim.lamp_flicker()
+		sim.end_shift()
+	check(seen_number and flicker_rose, "your clock: the slice reaches the number, and the lamp flickers harder over the run")
+	# The clock at 0 reads 0 (clamped), never negative.
+	var low := ShiftSim.new(content, 42)
+	while low.day < SLICE_DAYS - 1:
+		low.start_shift()
+		low.end_shift()
+	low.start_shift()
+	low.scores["clock"] = 0
+	check(low.calibration_id() != "truth" or low.clock_label() == String(c["label"]).replace("{n}", "0"), "your clock: an empty clock reads 0")
+	# Missing block: no number, a steady lamp, never a crash.
+	var bare_content := content.duplicate(true)
+	(bare_content["calibration"] as Dictionary).erase("clock")
+	var bare := ShiftSim.new(bare_content, 42)
+	bare.start_shift()
+	bare.scores["clock"] = 3
+	check(bare.clock_label() == "" and is_zero_approx(bare.lamp_flicker()), "your clock: no clock block in data: no number, steady lamp")
+	check(not bare.calibration_at_least("no_such_level"), "your clock: an unknown level is never reached")
+
+
+func _test_desk_lamp_pure() -> void:
+	for t in [0.0, 0.5, 3.3, 17.0]:
+		check(is_equal_approx(DeskLamp.brightness_at(t, 0.0), 1.0), "desk lamp: steady at flicker 0 (t %.1f)" % t)
+	var dips_low := 0
+	var dips_high := 0
+	var deepest := 1.0
+	for i in 400:
+		var t := i * DeskLamp.SLOT_S + 0.01
+		var lo := DeskLamp.brightness_at(t, 0.2)
+		var hi := DeskLamp.brightness_at(t, 0.8)
+		if lo < 1.0:
+			dips_low += 1
+		if hi < 1.0:
+			dips_high += 1
+			deepest = minf(deepest, hi)
+		if lo < 1.0 and hi >= 1.0:
+			dips_low += 1000  # a slot that dips at low flicker must dip at high flicker too
+	check(dips_low > 0 and dips_high > dips_low and dips_low < 1000, "desk lamp: more flicker dips more often (%d < %d of 400)" % [dips_low, dips_high])
+	check(dips_high < 400 * 0.6, "desk lamp: even near-empty the lamp is mostly lit (%d of 400 dips)" % dips_high)
+	check(deepest > 0.2 and deepest < 0.6, "desk lamp: a deep dip dims but never blacks out (%.2f)" % deepest)
+	var shapes := DeskLamp.shapes(DeskLamp.SIZE, 1.0)
+	var names: Array[String] = []
+	for sh: Dictionary in shapes:
+		names.append(String(sh["name"]))
+		var inside := true
+		for p: Vector2 in (sh["points"] as PackedVector2Array):
+			inside = inside and p.x >= -0.01 and p.y >= -0.01 and p.x <= DeskLamp.SIZE.x + 0.01 and p.y <= DeskLamp.SIZE.y + 0.01
+		check(inside, "desk lamp: %s stays inside its box" % sh["name"])
+	check(names == ["glow", "base", "arm", "bulb", "shade"], "desk lamp: glow, base, arm, bulb, shade (%s)" % ", ".join(names))
+	var dim := DeskLamp.shapes(DeskLamp.SIZE, 0.3)
+	check((dim[0]["color"] as Color).a < (shapes[0]["color"] as Color).a and dim[3]["color"] != shapes[3]["color"], "desk lamp: a dip dims the glow and the bulb")
+
+
+func _test_desk_your_clock() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var title_rect: Rect2 = desk._title.get_global_rect()
+	var below_y: float = desk._rules_text.get_global_rect().position.y
+	check(desk._lamp.get_parent() == desk._title and desk._clock.get_parent() == desk._title, "desk clock: lamp and number sit in the title line (the desk layout does not move)")
+	check(desk._lamp.mouse_filter == Control.MOUSE_FILTER_IGNORE and desk._lamp.focus_mode == Control.FOCUS_NONE, "desk clock: the lamp never takes the mouse or focus")
+	var lamp_rect: Rect2 = desk._lamp.get_global_rect()
+	check(lamp_rect.size.is_equal_approx(DeskLamp.SIZE) and lamp_rect.end.x <= title_rect.end.x + 0.5 and lamp_rect.end.y <= below_y, "desk clock: the lamp sits at the title's right end, above the rules (%s)" % lamp_rect)
+	var title_w: float = desk._title.get_theme_font("font").get_string_size(desk._title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._title.get_theme_font_size("font_size")).x
+	check(lamp_rect.position.x > title_rect.position.x + title_w + 200.0, "desk clock: the lamp is clear of the title words")
+	check(desk.shown_clock() == "" and is_zero_approx(desk.shown_lamp_flicker()), "desk clock: shift 1 starts with no number and a steady lamp")
+	desk._peek()
+	await process_frame
+	check(desk.shown_lamp_flicker() > 0.0 and is_equal_approx(desk.shown_lamp_flicker(), desk.sim.lamp_flicker()) and desk.shown_clock() == "", "desk clock: a Glass peek makes the lamp flicker, still no number")
+	check(desk._lamp.is_processing(), "desk clock: a flickering lamp animates")
+	_desk_to_day(desk, 7, 7)
+	desk._begin_cases()
+	await process_frame
+	check(desk.sim.calibration_id() == "truth", "desk clock: reached the truth shift")
+	check(desk.shown_clock() == desk.sim.clock_label() and desk.shown_clock().contains(str(int(desk.sim.scores["clock"]))), "desk clock: on the truth shift the number shows (%s)" % desk.shown_clock())
+	check(is_zero_approx(desk.shown_lamp_flicker()) and not desk._lamp.is_processing() and not desk._lamp.is_dimmed(), "desk clock: once the number shows, the lamp is steady and lit")
+	var clock_rect: Rect2 = desk._clock.get_global_rect()
+	var clock_w: float = desk._clock.get_theme_font("font").get_string_size(desk._clock.text, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._clock.get_theme_font_size("font_size")).x
+	check(clock_rect.end.x <= lamp_rect.position.x + 0.5 and clock_rect.end.x - clock_w > title_rect.position.x + title_w, "desk clock: the number sits between the title words and the lamp")
+	check(clock_rect.end.y <= below_y, "desk clock: the number stays above the rules")
+	# Start over (a new run from shift 1): the number goes, the lamp is steady again.
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	await process_frame
+	check(desk.shown_clock() == "" and is_zero_approx(desk.shown_lamp_flicker()) and not desk._lamp.is_dimmed(), "desk clock: Start over hides the number and steadies the lamp")
 	frame.queue_free()
 	await process_frame

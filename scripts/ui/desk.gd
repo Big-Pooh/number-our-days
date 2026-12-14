@@ -108,6 +108,8 @@ var _file_touched := false
 
 var _bg: ColorRect
 var _title: Label
+var _lamp: DeskLamp  ## right end of the title: flickers as the clerk's clock runs down (ShiftSim.lamp_flicker)
+var _clock: Label  ## left of the lamp: the clerk's clock as a number from calibration "truth" (ShiftSim.clock_label)
 var _file_box: VBoxContainer
 var _file_slot: Control
 var _file_card: PanelContainer
@@ -228,6 +230,23 @@ func _build_ui() -> void:
 
 	_title = _label("COMFORT BUREAU", 28)
 	col.add_child(_title)
+	# The clerk's own clock (backlog "Your clock"): a lamp at the title's right end flickers as it runs down;
+	# from calibration "truth" the lamp is steady and the number shows left of it. Children of the title,
+	# so the desk layout below does not move.
+	_lamp = DeskLamp.new()
+	_lamp.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	_lamp.offset_left = -DeskLamp.SIZE.x
+	_lamp.offset_top = -DeskLamp.SIZE.y / 2.0
+	_lamp.offset_bottom = DeskLamp.SIZE.y / 2.0
+	_title.add_child(_lamp)
+	_clock = _label("", 16)  # theme ink (no override: the skin keeps desk.gd's override count fixed)
+	_clock.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	_clock.offset_right = -DeskLamp.SIZE.x - GAP
+	_clock.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_clock.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_clock.visible = false
+	_title.add_child(_clock)
 
 	var row := HBoxContainer.new()
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1661,6 +1680,9 @@ func _update_status() -> void:
 	_status.text = sim.status_line()
 	# Every score change passes here (stamp, Glass, directive, new shift): the loop's next phrase plays at it.
 	_lounge.bpm = sim.tempo_bpm()
+	_lamp.flicker = sim.lamp_flicker()
+	_clock.text = sim.clock_label()
+	_clock.visible = _clock.text != ""
 
 
 # --- Test contract (docs/TEST_CONTRACT.md) ---------------------------------------------------------
@@ -1688,6 +1710,16 @@ func shown_file() -> String:
 ## The status bar's text.
 func shown_status() -> String:
 	return _status.text
+
+
+## The clerk's clock as the desk shows it, right of the title ("" while it is not a number yet).
+func shown_clock() -> String:
+	return _clock.text if _clock.visible else ""
+
+
+## How hard the desk lamp flickers (0 = steady).
+func shown_lamp_flicker() -> float:
+	return _lamp.flicker
 
 
 ## The consequence line right of the status bar ("" when none).
