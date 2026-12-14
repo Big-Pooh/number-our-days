@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- A second recurring citizen: Nell Lark, a child from District 7, now brings a file on the shifts where the District 7 renovation rule is in force (the rule denies her). Only her name, age and district are new; no number, verdict or score changes. Her fate lines come next.
 - A small window on the wall behind the desk, in the title line: through it, the same sky as the Glass, a sun and a row of far rooftops. It changes only when a shift begins: the more the approvals have raised the Planet score, the greyer the sky and the lower the sun (gone near full smog). A clean run keeps a clean window.
 - Your clock: a small desk lamp by the title flickers harder as the clerk's own clock runs down; on the last (truth) shift it steadies and the clock shows as a number ("Your own years: n").
 - The Glass panel now shows a tiny wordless city behind its words: a pale dome over eight pastel towers on a strip of ground. As approvals raise the Planet score, the towers, dome and ground turn the smog colour and sink into the haze (still faintly visible); the Glass words keep their contrast.

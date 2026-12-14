@@ -4320,6 +4320,12 @@ func _test_cameo_child() -> void:
 		if JSON.stringify(sim.scores) != JSON.stringify(twin.scores):
 			scores_moved += 1
 	print("  cameo: Nell Lark on %d of %d District 7 shifts over %d seeds; her file is the doomed one on %d" % [shown, due, SEEDS, doomed_her])
+	var doom_ok := true
+	for sh: Dictionary in content["shifts"]["shifts"]:
+		for r: Dictionary in sh.get("rules", []):
+			if String(r["id"]) == String(cam["rule"]):
+				doom_ok = doom_ok and int(sh.get("doomed", 0)) <= 1
+	check(doom_ok, "cameo: every shift with her rule deals at most one doomed file (CaseGen._apply_cameos dry-runs doomed = 1)")
 	check(doomed_her == 0, "cameo: her file is never the doomed one (a child never dies of a stamp while shifts deal one death; got %d)" % doomed_her)
 	check(due > 0 and shown * 10 >= due * 9, "cameo: she is on at least 90%% of the shifts whose rules include the District 7 rule (%d of %d)" % [shown, due])
 	check(wrong_day == 0 and twice == 0, "cameo: never on a shift without that rule, never twice in one shift (%d, %d)" % [wrong_day, twice])
