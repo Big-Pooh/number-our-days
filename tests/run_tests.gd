@@ -4434,6 +4434,7 @@ func _test_cameo_child() -> void:
 	var scores_moved := 0
 	var doomed_her := 0
 	var adult_req := 0
+	var never_req := 0
 	for sd in SEEDS:
 		var sim := ShiftSim.new(content, sd)
 		var twin := ShiftSim.new(bare, sd)
@@ -4462,6 +4463,8 @@ func _test_cameo_child() -> void:
 				# ADDED (slice 2b-i): a small request is preferred (the fallback keeps her >= 90% presence).
 				if cam.has("requests") and not (cam["requests"] as Array).has(String(c["request"]["id"])):
 					adult_req += 1
+					if (cam.get("never_requests", []) as Array).has(String(c["request"]["id"])):
+						never_req += 1
 				if CaseGen.doomed_years(c):
 					doomed_her += 1
 				var a := c.duplicate()
@@ -4499,7 +4502,8 @@ func _test_cameo_child() -> void:
 	check(due > 0 and shown * 10 >= due * 9, "cameo: she is on at least 90%% of the shifts whose rules include the District 7 rule (%d of %d)" % [shown, due])
 	check(wrong_day == 0 and twice == 0, "cameo: never on a shift without that rule, never twice in one shift (%d, %d)" % [wrong_day, twice])
 	check(bad_file == 0, "cameo: her file is unnamed, District 7, age %d on every shift (pinned) and a rule DENY (%d bad)" % [int(cam["age"]), bad_file])
-	print("  cameo: she carries a non-small request on %d of %d shifts (only when no small-request file was free)" % [adult_req, shown])
+	print("  cameo: she carries a non-small request on %d of %d shifts, a never_requests one on %d (last resorts)" % [adult_req, shown, never_req])
+	check(never_req * 6 <= shown, "cameo: she carries Youth Cream or the Private Pod on at most 1 in 6 of her shifts (measured 49 of 368 on 12-14; the rest are shifts with no other free rule-DENY file) ; %d of %d)" % [never_req, shown])
 	check(shown > 0 and adult_req * 4 <= shown, "cameo: she carries one of her small requests on at least 3 in 4 of her shifts (%d of %d not)" % [adult_req, shown])
 	# The pick itself: a small-request file wins over an earlier District 7 file; none small -> the slice-1 pick.
 	var r_d7: Array = [{"id": "r_district7", "text": "", "field": "district", "op": "==", "value": 7}]

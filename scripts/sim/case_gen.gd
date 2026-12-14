@@ -43,7 +43,7 @@ static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNum
 	_ensure_denials(content, day, out, rng, rules, min_deny)
 	if deny_under_tips and not rules.is_empty():
 		_deny_under_tips(out, rules, day)
-	_apply_cameos(content, out, rules, day)
+	_apply_cameos(content, out, rules)
 	_deal_doomed(out, rules, doomed)
 	return out
 
@@ -60,7 +60,7 @@ static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNum
 ## erased). It skips the file a one-death _deal_doomed would pick (a dry run on a deep copy, always with
 ## doomed = 1, so the pick is the same with or without `doomed` in the data): a child is never the
 ## doomed file while shifts deal at most one (pinned by _test_cameo_child).
-static func _apply_cameos(content: Dictionary, cases: Array, rules: Array, _day: int) -> void:
+static func _apply_cameos(content: Dictionary, cases: Array, rules: Array) -> void:
 	var rule_ids := {}
 	for r: Dictionary in rules:
 		rule_ids[String(r.get("id", ""))] = true
@@ -75,8 +75,10 @@ static func _apply_cameos(content: Dictionary, cases: Array, rules: Array, _day:
 			continue
 		var small: Array = cam.get("requests", [])  # preferred: a child's small requests (empty = any)
 		var pick := _cameo_pick(cases, rules, cam, taken, small)
+		if pick < 0:  # none this shift: any rule-DENY file not on her `never_requests` (QA 12-14)
+			pick = _cameo_pick(cases, rules, cam, taken, [], cam.get("never_requests", []))
 		if pick < 0 and not small.is_empty():
-			pick = _cameo_pick(cases, rules, cam, taken, [])  # none this shift: any rule-DENY file
+			pick = _cameo_pick(cases, rules, cam, taken, [])  # still none: any rule-DENY file (keeps >= 90%)
 		if pick < 0:
 			continue
 		var over: Dictionary = cases[pick].duplicate()
@@ -90,15 +92,17 @@ static func _apply_cameos(content: Dictionary, cases: Array, rules: Array, _day:
 		taken[pick] = true
 
 
-## The cameo's file: an unnamed, untaken rule-DENY file whose request is in `only` (any when empty), one in
+## The cameo's file: an unnamed, untaken rule-DENY file whose request is in `only` (any when empty) and not
+## in `avoid`, one in
 ## the cameo's district first, else the earliest; -1 when none. Pure.
-static func _cameo_pick(cases: Array, rules: Array, cam: Dictionary, taken: Dictionary, only: Array) -> int:
+static func _cameo_pick(cases: Array, rules: Array, cam: Dictionary, taken: Dictionary, only: Array, avoid: Array = []) -> int:
 	var pick := -1
 	for i in cases.size():
 		var c: Dictionary = cases[i]
 		if bool(c["named"]) or taken.has(i) or Rules.correct_verdict(c, rules) != "deny":
 			continue
-		if not only.is_empty() and not only.has(String(c.get("request", {}).get("id", ""))):
+		var req := String(c.get("request", {}).get("id", ""))
+		if (not only.is_empty() and not only.has(req)) or avoid.has(req):
 			continue
 		if int(c["district"]) == int(cam["district"]):
 			return i
