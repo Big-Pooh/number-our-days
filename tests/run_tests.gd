@@ -145,6 +145,8 @@ func _run() -> void:
 	await _test_desk_ending_sky()
 	_test_ending_emblem_pure()
 	await _test_desk_ending_emblem()
+	_test_glass_city_pure()
+	await _test_desk_glass_city()
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
@@ -7929,4 +7931,89 @@ func _test_desk_lounge_duck() -> void:
 	check(not lounge.ducked, "desk duck: no interlude (seconds 0 in data) = no duck")
 	lounge.stop()
 	desk.queue_free()
+	await process_frame
+
+
+## Backlog Milestone 2 "Glass view drawn as a tiny 2D city" (pure parts).
+func _test_glass_city_pure() -> void:
+	var sz := Vector2(400, 220)
+	check(GlassCity.city_shapes(0.0, GameSkin.SMOG, Vector2.ZERO).is_empty(), "glass city: nothing drawn at zero size")
+	var shapes := GlassCity.city_shapes(0.3, GameSkin.SMOG, sz)
+	var names: Array[String] = []
+	for sh: Dictionary in shapes:
+		names.append(String(sh["name"]))
+	check(names.count("dome") == 1 and names.count("rim") == 1 and names.count("ground") == 1 and names.count("tower") == GlassCity.TOWERS.size() and GlassCity.TOWERS.size() >= 5, "glass city: a dome, its rim, a ground strip and %d towers" % GlassCity.TOWERS.size())
+	check(names[0] == "dome" and names[names.size() - 1] == "ground", "glass city: dome fill first (behind the towers), ground last")
+	check(str(GlassCity.city_shapes(0.3, GameSkin.SMOG, sz)) == str(shapes), "glass city: same smog and size, same drawing (no randomness)")
+	# Every point inside the panel; every tower top inside the dome.
+	var inside := true
+	var under_dome := true
+	var ground_y := sz.y * (1.0 - GlassCity.GROUND_H)
+	var c := Vector2(sz.x * 0.5, ground_y)
+	var r := Vector2(sz.x * GlassCity.DOME_RX, ground_y * GlassCity.DOME_RY)
+	for sh: Dictionary in shapes:
+		inside = inside and _glass_city_poly_ok(sh)
+		for pt: Vector2 in sh["points"]:
+			inside = inside and _check_soft(Rect2(Vector2.ZERO, sz).grow(0.001).has_point(pt), "glass city %s: point %s inside the panel" % [sh["name"], pt])
+			if sh["name"] == "tower" and pt.y < ground_y - 0.5:
+				var d := Vector2((pt.x - c.x) / (r.x - GlassCity.RIM), (pt.y - c.y) / (r.y - GlassCity.RIM))
+				under_dome = under_dome and _check_soft(d.length() <= 1.0, "glass city: tower corner %s under the dome rim (%.2f)" % [pt, d.length()])
+	check(inside, "glass city: every shape a drawable polygon inside the Glass panel")
+	check(under_dome, "glass city: every tower stands under the dome")
+	# Readable: the Glass words (ink) over any part keep contrast >= min(4.5, the bare sky's own contrast).
+	var readable := true
+	var parts: Array[Array] = [["dome", 0], ["rim", 0], ["ground", 0]]
+	for ti in GameSkin.GLASS_TOWERS.size():
+		parts.append(["tower", ti])
+	for i in 11:
+		var s := i / 10.0
+		var sky := EndingSky.sky_colour(s, GameSkin.SMOG)
+		var need := minf(4.5, _contrast(sky, GameSkin.INK))
+		for pt: Array in parts:
+			var col := GlassCity.shape_colour(pt[0], s, GameSkin.SMOG, pt[1])
+			readable = readable and _check_soft(_contrast(col, GameSkin.INK) >= need, "glass city %s%d at smog %.1f: ink contrast %.2f >= %.2f" % [pt[0], pt[1], s, _contrast(col, GameSkin.INK), need])
+	check(readable, "glass city: the words over the city never read worse than min(4.5, over the bare sky), at every smog")
+	check(GlassCity.shape_colour("tower", 1.0, GameSkin.SMOG, 0).get_luminance() > GameSkin.SMOG.get_luminance(), "glass city: in full smog the towers sit just lighter than the haze")
+	# Lerps to smog with the Planet score, and sinks into the haze.
+	var t0 := GlassCity.shape_colour("tower", 0.0, GameSkin.SMOG)
+	var t1 := GlassCity.shape_colour("tower", 1.0, GameSkin.SMOG)
+	var dist := func(a: Color, b: Color) -> float:
+		return Vector3(a.r - b.r, a.g - b.g, a.b - b.b).length()
+	check(dist.call(t1, GameSkin.SMOG) < dist.call(t0, GameSkin.SMOG) and dist.call(t0, t1) > 0.2, "glass city: the towers turn the smog colour as the Planet score rises")
+	var stand0: float = dist.call(t0, EndingSky.sky_colour(0.0, GameSkin.SMOG))
+	var stand1: float = dist.call(t1, EndingSky.sky_colour(1.0, GameSkin.SMOG))
+	check(stand1 < stand0 and stand1 > 0.02, "glass city: in full smog the towers fade into the haze but stay visible (%.3f < %.3f)" % [stand1, stand0])
+	var mid := GlassCity.shape_colour("tower", 0.5, GameSkin.SMOG)
+	check(dist.call(mid, GameSkin.SMOG) < dist.call(t0, GameSkin.SMOG) and dist.call(mid, GameSkin.SMOG) > dist.call(t1, GameSkin.SMOG), "glass city: halfway smog, halfway colour")
+
+
+func _glass_city_poly_ok(sh: Dictionary) -> bool:
+	return _check_soft((sh["points"] as PackedVector2Array).size() >= 3 and Geometry2D.triangulate_polygon(sh["points"]).size() >= 3, "glass city %s: a drawable polygon" % sh["name"])
+
+
+## Backlog Milestone 2 "Glass view drawn as a tiny 2D city" (on the desk).
+func _test_desk_glass_city() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var city: GlassCity = desk._glass_city
+	check(city != null and city.get_parent() == desk._glass_view and city.get_index() == 0, "glass city: the Glass panel's first child (behind the words and the portrait)")
+	check(city.get_index() < desk._glass_text.get_index() and city.get_index() < desk._glass_portrait.get_index() and city.get_index() < desk._glass_denied.get_index(), "glass city: drawn under the Glass line, the denied line and Mira's portrait")
+	check(city.mouse_filter == Control.MOUSE_FILTER_IGNORE and city.focus_mode == Control.FOCUS_NONE, "glass city: never takes the mouse or focus")
+	check(city.visible and city.size.is_equal_approx(desk._glass_view.size) and city.size.x > 100.0, "glass city: fills the Glass panel (%s)" % city.size)
+	check(city.smog_col == desk.C_SMOG, "glass city: smogs toward the desk's smog colour")
+	desk.sim.scores["planet"] = 0
+	desk._refresh_glass("")
+	check(is_zero_approx(city.smog), "glass city: clear air at planet 0")
+	desk.sim.scores["planet"] = 70
+	desk._refresh_glass("")
+	check(is_equal_approx(city.smog, desk.sim.smog()) and city.smog > 0.3, "glass city: follows the Planet score (smog %.2f)" % city.smog)
+	var col: Color = GlassCity.city_shapes(city.smog, city.smog_col, city.size)[1]["color"]
+	check(col == GlassCity.shape_colour("tower", desk.sim.smog(), desk.C_SMOG, 0) and col != GlassCity.shape_colour("tower", 0.0, desk.C_SMOG, 0), "glass city: on the desk, the towers take the Planet's smog colour")
+	frame.queue_free()
 	await process_frame
