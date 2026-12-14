@@ -176,6 +176,7 @@ func conclude(case: Dictionary) -> Dictionary:
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": "concluded", "correct": "concluded", "delta": {},
 		"request": String(req.get("id", "")), "named": true, "citizen": String(case.get("citizen", "")),
+		"district": int(case.get("district", 0)), "cameo": "",  # same keys as decide()'s entry
 		"cited": false, "broken": [], "killed": false,
 	}
 	history.append(entry)
@@ -712,7 +713,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
 		"request": String(req.get("id", "")), "named": bool(case.get("named", false)), "citizen": String(case.get("citizen", "")),
-		"district": int(case.get("district", 0)),
+		"district": int(case.get("district", 0)), "cameo": String(case.get("cameo", "")),
 		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed,
 		"years_before": years_left(case), "years_after": years_after(case, verdict),
 	}

@@ -124,6 +124,7 @@ func _run() -> void:
 	_test_deny_under_tips()
 	_test_unnamed_death_dealing()
 	_test_cameo_child()
+	_test_cameo_roll_call()
 	await _test_citation_reserved_space()
 	await _test_worst_case_file_fit()
 	await _test_label_budget()
@@ -4243,6 +4244,61 @@ func _test_deny_under_tips() -> void:
 ## (data/citizens.json cameos), takes over one unnamed rule-DENY file on every shift whose rules include
 ## the District 7 rule. Only words change: a twin run on the same seed without cameos deals the same
 ## numbers, the same verdicts and ends on the same scores (so the golden replay cannot move).
+## Second named citizen, slice 2 (a, history half)+(f): her decisions carry "cameo" in history ("" for
+## every other file); wrongly approving her makes the end-of-shift cited line name her; her roll-call
+## lines are still one per approval (merging them waits on a protected-check migration allowance: the
+## repeated-name check pins one line per approved unnamed file).
+func _test_cameo_roll_call() -> void:
+	const SEEDS := 120
+	var cams: Array = content["citizens"].get("cameos", [])
+	if cams.is_empty():
+		check(false, "cameo history: data has a cameo")
+		return
+	var nm := String(cams[0]["name"])
+	var due := 0  # shifts whose rules include her rule (seeded, so this count is stable for the data)
+	var bad_tag := 0
+	var cited_seen := 0
+	var cited_bad := 0
+	var lines_bad := 0
+	for sd in SEEDS:
+		var sim := ShiftSim.new(content, sd)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			# approve her (always a wrong approval: her file is a rule-DENY), every other file stamped
+			# correctly, so the day's only cited unnamed file is hers.
+			var hers := false
+			for r: Dictionary in sim.shift.get("rules", []):
+				due += 1 if String(r["id"]) == String(cams[0]["rule"]) else 0
+			for c in sim.cases:
+				if sim.is_concluded(c):
+					var ce: Dictionary = sim.conclude(c)
+					if not ce.has("cameo") or String(ce["cameo"]) != "":
+						bad_tag += 1
+					continue
+				var is_her := String(c.get("cameo", "")) != ""
+				var e: Dictionary = sim.decide(c, "approve" if is_her else Rules.correct_verdict(c, sim.shift["rules"]))
+				if not e.has("cameo") or String(e["cameo"]) != String(c.get("cameo", "")):
+					bad_tag += 1
+				hers = hers or is_her
+			if hers:
+				cited_seen += 1
+				if not sim.cited_summary_line().contains(nm):
+					cited_bad += 1
+			sim.choose_directive(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"])
+			sim.end_shift()
+		var approved := 0
+		for h: Dictionary in sim.history:
+			if h["verdict"] == "approve" and not bool(h["named"]):
+				approved += 1
+		if sim.roll_call()["lines"].size() != approved:
+			lines_bad += 1
+	print("  cameo history: her wrongful approval cited on %d shifts over %d seeds" % [cited_seen, SEEDS])
+	check(bad_tag == 0, "cameo history: decide() history carries the file's cameo id, \"\" for every other file (%d bad)" % bad_tag)
+	# (f) is a regression pin on the name (cited_summary_line reads h["name"]); only bad_tag covers the new key.
+	check(cited_seen > 0 and cited_seen * 10 >= due * 9 and cited_bad == 0, "cameo history: wrongly approving her makes the cited summary line name her (%d of %d bad; on %d of %d District 7 rule shifts)" % [cited_bad, cited_seen, cited_seen, due])
+	check(lines_bad == 0, "cameo history: the roll call still has one line per approved unnamed file (%d bad)" % lines_bad)
+
+
 func _test_cameo_child() -> void:
 	const SEEDS := 200
 	var cams: Array = content["citizens"].get("cameos", [])
