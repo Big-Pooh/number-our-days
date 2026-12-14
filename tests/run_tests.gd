@@ -7944,7 +7944,17 @@ func _test_glass_city_pure() -> void:
 		names.append(String(sh["name"]))
 	check(names.count("dome") == 1 and names.count("rim") == 1 and names.count("ground") == 1 and names.count("tower") == GlassCity.TOWERS.size() and GlassCity.TOWERS.size() >= 5, "glass city: a dome, its rim, a ground strip and %d towers" % GlassCity.TOWERS.size())
 	check(names[0] == "dome" and names[names.size() - 1] == "ground", "glass city: dome fill first (behind the towers), ground last")
-	check(str(GlassCity.city_shapes(0.3, GameSkin.SMOG, sz)) == str(shapes), "glass city: same smog and size, same drawing (no randomness)")
+	var again := GlassCity.city_shapes(0.3, GameSkin.SMOG, sz)
+	var same := again.size() == shapes.size()
+	for i in mini(again.size(), shapes.size()):
+		same = same and again[i]["points"] == shapes[i]["points"] and again[i]["color"] == shapes[i]["color"]
+	check(same, "glass city: same smog and size, same drawing (no randomness)")
+	# A tiny panel (a resize) still draws only valid polygons (the rim is left out when it would flip).
+	var tiny_ok := true
+	for tsz: Vector2 in [Vector2(5, 200), Vector2(200, 6), Vector2(1, 1)]:
+		for sh: Dictionary in GlassCity.city_shapes(0.5, GameSkin.SMOG, tsz):
+			tiny_ok = tiny_ok and _glass_city_poly_ok(sh)
+	check(tiny_ok, "glass city: a tiny panel draws only valid polygons")
 	# Every point inside the panel; every tower top inside the dome.
 	var inside := true
 	var under_dome := true
@@ -7973,6 +7983,18 @@ func _test_glass_city_pure() -> void:
 			var col := GlassCity.shape_colour(pt[0], s, GameSkin.SMOG, pt[1])
 			readable = readable and _check_soft(_contrast(col, GameSkin.INK) >= need, "glass city %s%d at smog %.1f: ink contrast %.2f >= %.2f" % [pt[0], pt[1], s, _contrast(col, GameSkin.INK), need])
 	check(readable, "glass city: the words over the city never read worse than min(4.5, over the bare sky), at every smog")
+	# The denied line is ink at 80% (desk _glass_denied.modulate) over the ground and tower bases.
+	var denied_ok := true
+	for i in 11:
+		var s := i / 10.0
+		var sky := EndingSky.sky_colour(s, GameSkin.SMOG)
+		var need := minf(4.5, _contrast(sky.lerp(GameSkin.INK, 0.8), sky))
+		for pt: Array in parts:
+			if pt[0] != "ground" and pt[0] != "tower":
+				continue
+			var col := GlassCity.shape_colour(pt[0], s, GameSkin.SMOG, pt[1])
+			denied_ok = denied_ok and _check_soft(_contrast(col.lerp(GameSkin.INK, 0.8), col) >= need, "glass city %s%d at smog %.1f: 80%% ink contrast %.2f >= %.2f" % [pt[0], pt[1], s, _contrast(col.lerp(GameSkin.INK, 0.8), col), need])
+	check(denied_ok, "glass city: the 80% denied line over the ground and towers never reads worse than min(4.5, over the bare sky)")
 	check(GlassCity.shape_colour("tower", 1.0, GameSkin.SMOG, 0).get_luminance() > GameSkin.SMOG.get_luminance(), "glass city: in full smog the towers sit just lighter than the haze")
 	# Lerps to smog with the Planet score, and sinks into the haze.
 	var t0 := GlassCity.shape_colour("tower", 0.0, GameSkin.SMOG)
@@ -8010,8 +8032,13 @@ func _test_desk_glass_city() -> void:
 	desk.sim.scores["planet"] = 0
 	desk._refresh_glass("")
 	check(is_zero_approx(city.smog), "glass city: clear air at planet 0")
+	await process_frame
+	var draws := [0]
+	city.draw.connect(func() -> void: draws[0] += 1)
 	desk.sim.scores["planet"] = 70
 	desk._refresh_glass("")
+	await process_frame
+	check(draws[0] >= 1, "glass city: a Planet change redraws the city (no stale sky)")
 	check(is_equal_approx(city.smog, desk.sim.smog()) and city.smog > 0.3, "glass city: follows the Planet score (smog %.2f)" % city.smog)
 	var col: Color = GlassCity.city_shapes(city.smog, city.smog_col, city.size)[1]["color"]
 	check(col == GlassCity.shape_colour("tower", desk.sim.smog(), desk.C_SMOG, 0) and col != GlassCity.shape_colour("tower", 0.0, desk.C_SMOG, 0), "glass city: on the desk, the towers take the Planet's smog colour")

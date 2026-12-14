@@ -22,11 +22,14 @@ const TOWERS: Array[Array] = [
 ]
 ## Clean-air colour of each part: towers take GameSkin.GLASS_TOWERS in turn (index = tower number).
 const LIFT := {"dome": 0.25, "rim": 0.7}  ## dome and rim: the clean sky lifted this far toward PAPER
-const HAZE_LIFT := {"dome": 0.04, "tower": 0.09, "rim": 0.16, "ground": 0.12}  ## full smog: SMOG lifted this far toward PAPER
+const HAZE_LIFT := {"dome": 0.04, "tower": 0.2, "rim": 0.16, "ground": 0.12}  ## full smog: SMOG lifted this far toward PAPER
 
 var smog := 0.0:
 	set(v):
-		smog = clampf(v, 0.0, 1.0)
+		var nv := clampf(v, 0.0, 1.0)
+		if is_equal_approx(nv, smog):
+			return
+		smog = nv
 		queue_redraw()
 var smog_col := GameSkin.SMOG
 
@@ -72,15 +75,14 @@ static func city_shapes(s: float, smog_col_: Color, sz: Vector2) -> Array[Dictio
 		var top: float = ground_y - float(t[2]) * r.y
 		out.append({"name": "tower", "points": PackedVector2Array([Vector2(cx - hw, ground_y), Vector2(cx - hw, top),
 			Vector2(cx + hw, top), Vector2(cx + hw, ground_y)]), "color": shape_colour("tower", s, smog_col_, ti)})
-	# The rim: a thin band along the dome's edge (outer arc, then the inner arc back).
-	var rim := PackedVector2Array()
-	for i in ARC_STEPS + 1:
-		var a := PI + PI * float(i) / ARC_STEPS
-		rim.append(c + Vector2(cos(a) * r.x, sin(a) * r.y))
-	for i in range(ARC_STEPS, -1, -1):
-		var a := PI + PI * float(i) / ARC_STEPS
-		rim.append(c + Vector2(cos(a) * (r.x - RIM), sin(a) * (r.y - RIM)))
-	out.append({"name": "rim", "points": rim, "color": shape_colour("rim", s, smog_col_)})
+	# The rim: a thin band along the dome's edge (outer arc, then the inner arc back). Left out on a panel
+	# too small for it (the inner arc would flip and the band could not be drawn).
+	if r.x > RIM * 2.0 and r.y > RIM * 2.0:
+		var rim := fill.duplicate()
+		for i in range(ARC_STEPS, -1, -1):
+			var a := PI + PI * float(i) / ARC_STEPS
+			rim.append(c + Vector2(cos(a) * (r.x - RIM), sin(a) * (r.y - RIM)))
+		out.append({"name": "rim", "points": rim, "color": shape_colour("rim", s, smog_col_)})
 	out.append({"name": "ground", "points": PackedVector2Array([Vector2(0, ground_y), Vector2(sz.x, ground_y),
 		Vector2(sz.x, sz.y), Vector2(0, sz.y)]), "color": shape_colour("ground", s, smog_col_)})
 	return out
