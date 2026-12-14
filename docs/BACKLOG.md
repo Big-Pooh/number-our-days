@@ -225,7 +225,8 @@ Goal: a first-time tester plays all 7 shifts in 25–40 minutes, understands wha
 
 ## Milestone 3 — World and heart (remaining)
 - [ ] Unreliable interface shift: on shift 6, one rule shown on screen differs from the rule the sim enforces; the Glass reveals the real one. Add a test that this is the only shift where they differ.
-- [ ] Window behind the desk shows the sky darkening shift by shift.
+- [x] Window behind the desk shows the sky darkening shift by shift.
+  - 2026-12-14 (09:16Z run): scripts/ui/desk_window.gd (DeskWindow, pure static shapes()) in the title line (WINDOW_CENTRE_X 70 px right of centre, between the title words and the clock): Glass sky colour (EndingSky.sky_colour), sun sinks/greys and hides at SUN_HIDDEN_AT, far rooftops, frame + 2 mullions. DECISION: smog set only in desk._show_intro (shift start), never per stamp or on the directive; no dusk-by-day tint (a clean run keeps a clean window: the darkening is the consequence). Tests: pure (inside box, monotonic, sun sinks, triangulates at 101 smog steps, deterministic) + desk (mid-shift unchanged, next shift darker, clear of title words and a 3-digit clock on shift 7, Start over). Deferred: frame in RECAP merges with full-smog sky/roofs (code reviewer suggests GameSkin.INK frame; designer to sign off); WINDOW_CENTRE_X is hand-tuned (anchor to measured title end if the title/clock text grows); Start over test goes through _show_intro, not the real ending button (QA); GTM: add the darkening window past shift 3 to the press-kit do-not-show list (panel).
 - [ ] Second named citizen (a child in District 7) whose fate depends on the District 7 rule.
 - [ ] Narrative pass on all directive and ending text (narrative-writer agent).
 

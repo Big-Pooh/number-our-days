@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- A small window on the wall behind the desk, in the title line: through it, the same sky as the Glass, a sun and a row of far rooftops. It changes only when a shift begins: the more the approvals have raised the Planet score, the greyer the sky and the lower the sun (gone near full smog). A clean run keeps a clean window.
 - Your clock: a small desk lamp by the title flickers harder as the clerk's own clock runs down; on the last (truth) shift it steadies and the clock shows as a number ("Your own years: n").
 - The Glass panel now shows a tiny wordless city behind its words: a pale dome over eight pastel towers on a strip of ground. As approvals raise the Planet score, the towers, dome and ground turn the smog colour and sink into the haze (still faintly visible); the Glass words keep their contrast.
 - The lounge music now sinks to a near-silence (-40 dB, over about a second) while the robot sweeps outside behind the end-of-shift card, and comes back quickly at the next shift; it never stops, so it picks up where it was. After the one Glass look of a shift, the button now reads "seen today".

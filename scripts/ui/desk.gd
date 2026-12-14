@@ -18,6 +18,7 @@ const RECAP_FONT := GameSkin.RECAP_FONT
 ## inner padding for panels. Change these, not individual containers.
 const MARGIN := 24
 const GAP := 16
+const WINDOW_CENTRE_X := 70.0  ## the wall window's centre, px right of the title line's centre
 const PAD := GameSkin.PAD
 const STAMP_SIZE := Vector2(240, 72)
 const STAMP_FONT := GameSkin.STAMP_FONT
@@ -108,6 +109,7 @@ var _file_touched := false
 
 var _bg: ColorRect
 var _title: Label
+var _window: DeskWindow  ## the wall window in the title line: the sky as smog left it when this shift began (desk_window.gd)
 var _lamp: DeskLamp  ## right end of the title: flickers as the clerk's clock runs down (ShiftSim.lamp_flicker)
 var _clock: Label  ## left of the lamp: the clerk's clock as a number from calibration "truth" (ShiftSim.clock_label)
 var _file_box: VBoxContainer
@@ -233,6 +235,16 @@ func _build_ui() -> void:
 	# The clerk's own clock (backlog "Your clock"): a lamp at the title's right end flickers as it runs down;
 	# from calibration "truth" the lamp is steady and the number shows left of it. Children of the title,
 	# so the desk layout below does not move.
+	# The window behind the desk (Milestone 3): centred in the title line, a little right of centre so it stays
+	# clear of the title words and of the clock; its sky is set once per shift (_show_intro).
+	_window = DeskWindow.new()
+	_window.smog_col = C_SMOG
+	_window.set_anchors_preset(Control.PRESET_CENTER)
+	_window.offset_left = WINDOW_CENTRE_X - DeskWindow.SIZE.x / 2.0
+	_window.offset_right = WINDOW_CENTRE_X + DeskWindow.SIZE.x / 2.0
+	_window.offset_top = -DeskWindow.SIZE.y / 2.0
+	_window.offset_bottom = DeskWindow.SIZE.y / 2.0
+	_title.add_child(_window)
 	_lamp = DeskLamp.new()
 	_lamp.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
 	_lamp.offset_left = -DeskLamp.SIZE.x
@@ -1046,6 +1058,7 @@ func _show_intro() -> void:
 	_file_touched = false
 	_swap_from = -1
 	_title.text = "COMFORT BUREAU  -  SHIFT %d" % sim.day
+	_window.smog = sim.smog()  # the window darkens shift by shift: never per stamp (desk_window.gd DECISION)
 	_update_glass_button()
 	_refresh_glass("")
 	var rules_txt := "[b]Today's rules[/b]\n"
@@ -1720,6 +1733,11 @@ func shown_clock() -> String:
 ## How hard the desk lamp flickers (0 = steady).
 func shown_lamp_flicker() -> float:
 	return _lamp.flicker
+
+
+## The smog the wall window shows (set when the shift began).
+func shown_window_smog() -> float:
+	return _window.smog
 
 
 ## The consequence line right of the status bar ("" when none).

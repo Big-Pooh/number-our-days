@@ -150,6 +150,8 @@ func _run() -> void:
 	_test_your_clock_sim()
 	_test_desk_lamp_pure()
 	await _test_desk_your_clock()
+	_test_desk_window_pure()
+	await _test_desk_window()
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
@@ -8173,5 +8175,108 @@ func _test_desk_your_clock() -> void:
 	desk._show_intro()
 	await process_frame
 	check(desk.shown_clock() == "" and is_zero_approx(desk.shown_lamp_flicker()) and not desk._lamp.is_dimmed(), "desk clock: Start over hides the number and steadies the lamp")
+	frame.queue_free()
+	await process_frame
+
+
+func _test_desk_window_pure() -> void:
+	var sz := DeskWindow.SIZE
+	var prev_lum := 2.0
+	for i in 11:
+		var sm := i / 10.0
+		var sh := DeskWindow.shapes(sz, sm, GameSkin.SMOG)
+		var inside := true
+		for d: Dictionary in sh:
+			for p: Vector2 in (d["points"] as PackedVector2Array):
+				inside = inside and p.x >= -0.01 and p.y >= -0.01 and p.x <= sz.x + 0.01 and p.y <= sz.y + 0.01
+		check(inside, "desk window: every shape stays inside its box (smog %.1f)" % sm)
+		check(sh[0]["name"] == "sky" and sh[0]["color"] == EndingSky.sky_colour(sm, GameSkin.SMOG), "desk window: the sky is the Glass sky (smog %.1f)" % sm)
+		var lum := (sh[0]["color"] as Color).get_luminance()
+		check(lum <= prev_lum + 0.0001, "desk window: more smog never lightens the sky (smog %.1f)" % sm)
+		prev_lum = lum
+		var names: Array[String] = []
+		for d: Dictionary in sh:
+			names.append(String(d["name"]))
+		check(names.count("frame") == 4 and names.count("mullion") == DeskWindow.PANES - 1 and names.count("roof") == DeskWindow.ROOFS.size(), "desk window: a frame, mullions and rooftops (smog %.1f)" % sm)
+		check(names[names.size() - 1] == "mullion", "desk window: the frame and mullions draw on top")
+		check(names.has("sun") == (sm < DeskWindow.SUN_HIDDEN_AT), "desk window: the sun shows only below SUN_HIDDEN_AT (smog %.1f)" % sm)
+	var clean := DeskWindow.shapes(sz, 0.0, GameSkin.SMOG)
+	var grey := DeskWindow.shapes(sz, 1.0, GameSkin.SMOG)
+	check((clean[0]["color"] as Color).get_luminance() - (grey[0]["color"] as Color).get_luminance() > 0.15, "desk window: clean air and full smog look clearly different")
+	# The sun sinks as smog rises.
+	var sun_y := func(sm: float) -> float:
+		for d: Dictionary in DeskWindow.shapes(sz, sm, GameSkin.SMOG):
+			if d["name"] == "sun":
+				var top := INF
+				for p: Vector2 in (d["points"] as PackedVector2Array):
+					top = minf(top, p.y)
+				return top  # the sun's top edge
+		return INF
+	check(sun_y.call(0.0) < sun_y.call(0.4) and sun_y.call(0.4) < sun_y.call(0.8), "desk window: the sun sinks as the smog rises")
+	var bad := ""
+	for i in 101:
+		for d: Dictionary in DeskWindow.shapes(sz, i / 100.0, GameSkin.SMOG):
+			if Geometry2D.triangulate_polygon(d["points"]).is_empty():
+				bad = "%s at smog %.2f" % [d["name"], i / 100.0]
+	check(bad == "", "desk window: every shape triangulates at every smog step (no draw errors) %s" % bad)
+	check(DeskWindow.shapes(Vector2(4, 4), 0.5, GameSkin.SMOG).is_empty(), "desk window: a box too small for its frame draws nothing")
+	check(DeskWindow.shapes(sz, 0.37, GameSkin.SMOG) == DeskWindow.shapes(sz, 0.37, GameSkin.SMOG), "desk window: deterministic")
+
+
+func _test_desk_window() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	check(desk._window.get_parent() == desk._title, "desk window: it sits in the title line (the desk layout does not move)")
+	check(desk._window.mouse_filter == Control.MOUSE_FILTER_IGNORE and desk._window.focus_mode == Control.FOCUS_NONE, "desk window: it never takes the mouse or focus")
+	check(desk._window.smog_col == desk.C_SMOG, "desk window: the desk's smog colour")
+	check(is_equal_approx(desk.shown_window_smog(), desk.sim.smog()), "desk window: shift 1 shows the sky as the run starts")
+	# Mid-shift approvals raise the planet; the window waits for the next shift.
+	desk._begin_cases()
+	var at_start: float = desk.shown_window_smog()
+	while desk.case_index < desk.sim.cases.size():
+		if desk.sim.is_concluded(desk.sim.cases[desk.case_index]):
+			desk._conclude_current()
+		else:
+			desk._stamp("approve")
+	await process_frame
+	check(desk.sim.smog() > at_start, "desk window: approvals raised the smog (%.2f)" % desk.sim.smog())
+	check(is_equal_approx(desk.shown_window_smog(), at_start), "desk window: never changes mid-shift")
+	var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+	desk._directive_chosen(d["options"][0]["id"])
+	await process_frame
+	check(is_equal_approx(desk.shown_window_smog(), at_start), "desk window: not on the directive either")
+	var smog_now: float = desk.sim.smog()
+	desk._show_intro()
+	await process_frame
+	check(desk.sim.day == 2 and is_equal_approx(desk.shown_window_smog(), smog_now) and desk.shown_window_smog() > at_start, "desk window: the next shift shows the darker sky (%.2f)" % desk.shown_window_smog())
+	# Layout on the truth shift (widest title, clock number showing): clear of the words and the clock.
+	_desk_to_day(desk, 7, 7)
+	desk._begin_cases()
+	await process_frame
+	check(is_equal_approx(desk.shown_window_smog(), desk.sim.smog()), "desk window: shift 7 follows the sim too")
+	var title_rect: Rect2 = desk._title.get_global_rect()
+	var win: Rect2 = desk._window.get_global_rect()
+	var below_y: float = desk._rules_text.get_global_rect().position.y
+	var title_w: float = desk._title.get_theme_font("font").get_string_size(desk._title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._title.get_theme_font_size("font_size")).x
+	var clock_rect: Rect2 = desk._clock.get_global_rect()
+	var clock_w: float = desk._clock.get_theme_font("font").get_string_size(desk._clock.text, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._clock.get_theme_font_size("font_size")).x
+	check(desk.shown_clock() != "" and win.size.is_equal_approx(DeskWindow.SIZE), "desk window: full size with the clock showing (%s)" % win)
+	check(win.position.x > title_rect.position.x + title_w + DeskWindow.FRAME * 4.0, "desk window: clear of the title words (%s, words end %.0f)" % [win, title_rect.position.x + title_w])
+	check(win.end.x < clock_rect.end.x - clock_w - DeskWindow.FRAME * 4.0, "desk window: clear of the clock number")
+	var wide_clock: String = String(desk.sim.content["calibration"]["clock"]["label"]).format({"n": 999})
+	var wide_w: float = desk._clock.get_theme_font("font").get_string_size(wide_clock, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._clock.get_theme_font_size("font_size")).x
+	check(win.end.x < clock_rect.end.x - wide_w - DeskWindow.FRAME * 4.0, "desk window: clear of even a 3-digit clock number (%s)" % wide_clock)
+	check(win.position.y >= title_rect.position.y - 0.5 and win.end.y <= below_y, "desk window: inside the title line, above the rules")
+	# Start over: a new run starts under a clean sky again.
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	await process_frame
+	check(is_equal_approx(desk.shown_window_smog(), desk.sim.smog()), "desk window: Start over resets the sky")
 	frame.queue_free()
 	await process_frame
