@@ -25,9 +25,11 @@ const DUST := Color("#4a463e")
 const INK := GameSkin.INK
 const LEAF := GameSkin.EMBLEM_LEAF
 const BROOM_SWINGS := 1.5  ## broom strokes per second
+const START_MAX := 0.9  ## data "start" is clamped to this, so the robot always has some way left to sweep
 
 var is_open := false
 var seconds := 22.0
+var start := 0.0  ## where the robot is when the card opens (0 = far left, data "start"; Panel polish 12-13 (c))
 var heaps_min := 2
 var heaps_max := 8
 var smog := 0.0
@@ -50,6 +52,7 @@ func setup(cfg: Dictionary) -> void:
 	seconds = float(cfg.get("seconds", seconds))
 	heaps_min = maxi(0, int(cfg.get("heaps_min", heaps_min)))
 	heaps_max = maxi(heaps_min, int(cfg.get("heaps_max", heaps_max)))
+	start = clampf(float(cfg.get("start", start)), 0.0, START_MAX)
 
 
 ## seconds <= 0 in data = no interlude at all.
@@ -57,18 +60,19 @@ func enabled() -> bool:
 	return seconds > 0.0
 
 
-## Starts the scene from the left at this smog; does nothing when data turned it off.
+## Starts the scene at `start` (fixed, no randomness) at this smog and sweeps on to the end over the rest of
+## `seconds` (seconds * (1 - start)), the same pace as from the left; does nothing when data turned it off.
 func open(s: float) -> void:
 	if not enabled():
 		return
 	smog = clampf(s, 0.0, 1.0)
-	progress = 0.0
+	progress = start
 	is_open = true
 	visible = true
 	if _tween:
 		_tween.kill()
 	_tween = create_tween()
-	_tween.tween_property(self, "progress", 1.0, seconds)  # then the robot rests by the seedling (or the dust)
+	_tween.tween_property(self, "progress", 1.0, seconds * (1.0 - start))  # then the robot rests by the seedling (or the dust)
 
 
 func close() -> void:

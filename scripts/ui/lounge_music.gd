@@ -15,6 +15,9 @@ const MAX_BPM := 240
 const SWING := 0.66  ## the chord stabs land on the swung "and" of beats 2 and 4
 const BPM_STEP := 2  ## the loop plays at whole multiples of this (fewer phrases to build: web hitch, cache size)
 const CACHE_MAX := 3  ## phrases kept built (the one playing, the last one, the next one)
+const DUCK_DB := -40.0  ## volume while the robot interlude is up (Panel polish 12-13 run 2): nearly gone, never stopped
+const DUCK_FALL_S := 1.2  ## the music sinks slowly as the outside opens...
+const DUCK_RISE_S := 0.3  ## ...and comes back audibly faster at the next shift (designer: the dome's music returns)
 const STABS: Array[int] = [1, 3]  ## beats (0-based) whose swung "and" gets a chord
 const TAIL_S := 1.2  ## seconds a note may ring past the phrase end; folded back onto its start (seamless loop)
 const BASS_GAIN := 0.3
@@ -36,11 +39,42 @@ var bpm := 0.0  ## the one variable: the desk sets it; the next phrase plays at 
 var looping := false
 var phrases := 0  ## test hook: phrases queued
 var phrase_bpm := 0  ## test hook: the whole BPM of the phrase last queued
+var ducked := false  ## true while duck(true) holds the volume down
+var base_db := -16.0  ## the volume the loop plays at when not ducked (from data, set in _init)
+var _duck_tween: Tween
 static var _cache: Dictionary[int, PackedVector2Array] = {}  ## snapped bpm -> frames, at most CACHE_MAX
 
 
 func _init(volume_db := -16.0) -> void:
 	super(volume_db)
+	base_db = volume_db
+
+
+## Ducks the loop to DUCK_DB (on) or brings it back to base_db (off) with a short volume tween. It never stops
+## or starts the loop: the phrase keeps its place, so the music is simply there again (DESIGN "Outside the dome:
+## silence"). Repeating the same call does nothing. Outside the tree the volume is set at once.
+func duck(on: bool) -> void:
+	if on == ducked:
+		return
+	ducked = on
+	_kill_duck()
+	var to := DUCK_DB if on else base_db
+	if not is_inside_tree():
+		_player.volume_db = to
+		return
+	_duck_tween = create_tween()
+	_duck_tween.tween_property(_player, "volume_db", to, DUCK_FALL_S if on else DUCK_RISE_S)
+
+
+## The player's volume right now (test hook).
+func volume_db() -> float:
+	return _player.volume_db
+
+
+func _kill_duck() -> void:
+	if _duck_tween:
+		_duck_tween.kill()
+		_duck_tween = null
 
 
 ## Starts the loop at the current `bpm` (does nothing if it already runs). False when it cannot start
@@ -57,9 +91,13 @@ func start_loop() -> bool:
 
 
 ## Ends the loop at once (ending card, quit). stop() does the same, so ToneVoice's quit path ends it too.
+## It also kills a running duck and puts the volume back to base_db, so a later start_loop() is never silent.
 func stop() -> void:
 	looping = false
+	_kill_duck()
+	ducked = false
 	super()
+	_player.volume_db = base_db  # after the stop, so no last chunk jumps from DUCK_DB to full volume (QA 12-14)
 
 
 func _process(delta: float) -> void:

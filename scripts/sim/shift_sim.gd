@@ -726,7 +726,7 @@ func glass_peeks_left() -> int:
 
 
 ## The Glass button's count: data/glass.json peeks_left ({n} = glass_peeks_left()) while a look is left,
-## e.g. "1 look today"; peeks_spent once it is spent, e.g. "looked today" (missing or empty = peeks_left
+## e.g. "1 look today"; peeks_spent once it is spent, e.g. "seen today" (missing or empty = peeks_left
 ## with {n} = 0); "" when peeks_left is missing or empty. Pure, no rng.
 func glass_peeks_left_label() -> String:
 	var g: Dictionary = content.get("glass", {})
