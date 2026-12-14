@@ -43,8 +43,55 @@ static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNum
 	_ensure_denials(content, day, out, rng, rules, min_deny)
 	if deny_under_tips and not rules.is_empty():
 		_deny_under_tips(out, rules, day)
+	_apply_cameos(content, out, rules, day)
 	_deal_doomed(out, rules, doomed)
 	return out
+
+
+## Recurring cameo citizens (data/citizens.json cameos; Milestone 3 "Second named citizen", slice 1):
+## on a shift whose rules include the cameo's `rule`, one unnamed file the rules already DENY takes the
+## cameo's name, age (+ day - 1, like Mira) and district, plus "cameo" = its id. A file already in the
+## cameo's district goes first, else the earliest such file; none -> no cameo that shift. The file keeps
+## `named` false, its request, wellness and years, and must still be a DENY after the overlay (else it is
+## left as dealt), so no verdict, score or golden plan moves. No rng draws. Pure. Runs BEFORE _deal_doomed
+## so the pick never depends on `doomed` (the protected "no extra rng" check compares names with doomed
+## erased). It skips the file a one-death _deal_doomed would pick (a dry run on a deep copy, always with
+## doomed = 1, so the pick is the same with or without `doomed` in the data): a child is never the
+## doomed file while shifts deal at most one (pinned by _test_cameo_child).
+static func _apply_cameos(content: Dictionary, cases: Array, rules: Array, day: int) -> void:
+	var rule_ids := {}
+	for r: Dictionary in rules:
+		rule_ids[String(r.get("id", ""))] = true
+	var taken := {}
+	var dry := cases.duplicate(true)
+	_deal_doomed(dry, rules, 1)
+	for i in dry.size():
+		if not bool(dry[i]["named"]) and doomed_years(dry[i]):
+			taken[i] = true
+	for cam: Dictionary in content["citizens"].get("cameos", []):
+		if not rule_ids.has(String(cam.get("rule", ""))):
+			continue
+		var pick := -1
+		for i in cases.size():
+			var c: Dictionary = cases[i]
+			if bool(c["named"]) or taken.has(i) or Rules.correct_verdict(c, rules) != "deny":
+				continue
+			if int(c["district"]) == int(cam["district"]):
+				pick = i
+				break
+			if pick < 0:
+				pick = i
+		if pick < 0:
+			continue
+		var over: Dictionary = cases[pick].duplicate()
+		over["name"] = String(cam["name"])
+		over["age"] = int(cam["age"]) + day - 1
+		over["district"] = int(cam["district"])
+		over["cameo"] = String(cam["id"])
+		if Rules.correct_verdict(over, rules) != "deny":
+			continue
+		cases[pick] = over
+		taken[pick] = true
 
 
 ## Unnamed deaths are dealt, never left to chance (balance 12-08, streamliner 12-10 P2): first every
