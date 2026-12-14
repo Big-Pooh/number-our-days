@@ -96,8 +96,8 @@ func stop() -> void:
 	looping = false
 	_kill_duck()
 	ducked = false
-	_player.volume_db = base_db
 	super()
+	_player.volume_db = base_db  # after the stop, so no last chunk jumps from DUCK_DB to full volume (QA 12-14)
 
 
 func _process(delta: float) -> void:
