@@ -285,6 +285,22 @@ func named_summary_lines() -> Array[String]:
 	return out
 
 
+## The cameo lines for this shift's end-of-shift card (data/citizens.json cameos summary_denied): one per
+## cameo whose file was DENIED this shift, in data order. Approving her adds nothing (cited_summary_line
+## already names her). [] when none. Pure; reads only history.
+func cameo_summary_lines() -> Array[String]:
+	var out: Array[String] = []
+	for cam: Dictionary in content["citizens"].get("cameos", []):
+		var text := String(cam.get("summary_denied", ""))
+		if text == "":
+			continue
+		for h: Dictionary in history:
+			if int(h["day"]) == day and String(h.get("cameo", "")) == String(cam["id"]) and h["verdict"] == "deny":
+				out.append(text.replace("{name}", String(cam["name"])).replace("{glass}", glass_noun()))
+				break
+	return out
+
+
 ## The end-of-shift card's title ("End of shift {day}"), from data/shifts.json summary.title.
 func summary_title() -> String:
 	return String(content["shifts"].get("summary", {}).get("title", "End of shift {day}")).replace("{day}", str(day))

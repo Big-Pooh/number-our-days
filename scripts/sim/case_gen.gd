@@ -50,7 +50,9 @@ static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNum
 
 ## Recurring cameo citizens (data/citizens.json cameos; Milestone 3 "Second named citizen", slice 1):
 ## on a shift whose rules include the cameo's `rule`, one unnamed file the rules already DENY takes the
-## cameo's name, age (+ day - 1, like Mira) and district, plus "cameo" = its id. A file already in the
+## cameo's name, age (pinned, never + day: 12-14 panel) and district, plus "cameo" = its id; a file whose
+## request is in the cameo's `requests` is taken first (a child asks for small things), any other only when
+## the shift has none (her >= 90% presence on her rule's shifts is a protected check). A file already in the
 ## cameo's district goes first, else the earliest such file; none -> no cameo that shift. The file keeps
 ## `named` false, its request, wellness and years, and must still be a DENY after the overlay (else it is
 ## left as dealt), so no verdict, score or golden plan moves. No rng draws. Pure. Runs BEFORE _deal_doomed
@@ -58,7 +60,7 @@ static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNum
 ## erased). It skips the file a one-death _deal_doomed would pick (a dry run on a deep copy, always with
 ## doomed = 1, so the pick is the same with or without `doomed` in the data): a child is never the
 ## doomed file while shifts deal at most one (pinned by _test_cameo_child).
-static func _apply_cameos(content: Dictionary, cases: Array, rules: Array, day: int) -> void:
+static func _apply_cameos(content: Dictionary, cases: Array, rules: Array, _day: int) -> void:
 	var rule_ids := {}
 	for r: Dictionary in rules:
 		rule_ids[String(r.get("id", ""))] = true
@@ -71,27 +73,38 @@ static func _apply_cameos(content: Dictionary, cases: Array, rules: Array, day: 
 	for cam: Dictionary in content["citizens"].get("cameos", []):
 		if not rule_ids.has(String(cam.get("rule", ""))):
 			continue
-		var pick := -1
-		for i in cases.size():
-			var c: Dictionary = cases[i]
-			if bool(c["named"]) or taken.has(i) or Rules.correct_verdict(c, rules) != "deny":
-				continue
-			if int(c["district"]) == int(cam["district"]):
-				pick = i
-				break
-			if pick < 0:
-				pick = i
+		var small: Array = cam.get("requests", [])  # preferred: a child's small requests (empty = any)
+		var pick := _cameo_pick(cases, rules, cam, taken, small)
+		if pick < 0 and not small.is_empty():
+			pick = _cameo_pick(cases, rules, cam, taken, [])  # none this shift: any rule-DENY file
 		if pick < 0:
 			continue
 		var over: Dictionary = cases[pick].duplicate()
 		over["name"] = String(cam["name"])
-		over["age"] = int(cam["age"]) + day - 1
+		over["age"] = int(cam["age"])  # pinned: a child does not age 9 -> 15 in one week (12-14 panel)
 		over["district"] = int(cam["district"])
 		over["cameo"] = String(cam["id"])
 		if Rules.correct_verdict(over, rules) != "deny":
 			continue
 		cases[pick] = over
 		taken[pick] = true
+
+
+## The cameo's file: an unnamed, untaken rule-DENY file whose request is in `only` (any when empty), one in
+## the cameo's district first, else the earliest; -1 when none. Pure.
+static func _cameo_pick(cases: Array, rules: Array, cam: Dictionary, taken: Dictionary, only: Array) -> int:
+	var pick := -1
+	for i in cases.size():
+		var c: Dictionary = cases[i]
+		if bool(c["named"]) or taken.has(i) or Rules.correct_verdict(c, rules) != "deny":
+			continue
+		if not only.is_empty() and not only.has(String(c.get("request", {}).get("id", ""))):
+			continue
+		if int(c["district"]) == int(cam["district"]):
+			return i
+		if pick < 0:
+			pick = i
+	return pick
 
 
 ## Unnamed deaths are dealt, never left to chance (balance 12-08, streamliner 12-10 P2): first every
