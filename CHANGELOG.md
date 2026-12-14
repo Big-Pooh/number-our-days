@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Between shifts the robot outside is already a third of the way through its sweep when the end-of-shift card opens (data/shifts.json interlude start 0.35); near-swept dust heaps no longer draw as slivers.
 - Internal: each stamped file now records whether it was Nell Lark's (groundwork for giving her one line in the ending roll call); a wrong approval of her file is named on the end-of-shift card, now checked by a test. No change on screen.
 - A second recurring citizen: Nell Lark, a child from District 7, now brings a file on the shifts where the District 7 renovation rule is in force (the rule denies her). Only her name, age and district are new; no number, verdict or score changes. Her fate lines come next.
 - A small window on the wall behind the desk, in the title line: through it, the same sky as the Glass, a sun and a row of far rooftops. It changes only when a shift begins: the more the approvals have raised the Planet score, the greyer the sky and the lower the sun (gone near full smog). A clean run keeps a clean window.

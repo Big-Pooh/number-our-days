@@ -25,6 +25,7 @@ const DUST := Color("#4a463e")
 const INK := GameSkin.INK
 const LEAF := GameSkin.EMBLEM_LEAF
 const BROOM_SWINGS := 1.5  ## broom strokes per second
+const MIN_DRAW_AREA := 0.25  ## px²: shapes smaller than this are not drawn (seen with start 0.35: a near-swept heap)
 const START_MAX := 0.9  ## data "start" is clamped to this, so the robot always has some way left to sweep
 
 var is_open := false
@@ -129,6 +130,8 @@ func scene_shapes() -> Array[Dictionary]:
 		var hx := heap_x(i) * w
 		var hw := u * 1.1 * left
 		var hh := u * 0.5 * left
+		if hw * hh < MIN_DRAW_AREA:
+			continue  # all but swept: a sliver the renderer cannot triangulate
 		out.append({"name": "heap_%d" % i, "points": PackedVector2Array([Vector2(hx - hw, gy + u * 0.9), Vector2(hx, gy + u * 0.9 - hh), Vector2(hx + hw, gy + u * 0.9)]), "color": DUST})
 	if shows_seedling():
 		var sx := SEEDLING_X * w
@@ -153,7 +156,19 @@ func scene_shapes() -> Array[Dictionary]:
 
 func _draw() -> void:
 	for s: Dictionary in scene_shapes():
+		if absf(_area(s["points"])) < MIN_DRAW_AREA:
+			continue  # backstop (scene_shapes already drops near-swept heaps): a sliver cannot be triangulated (engine ERROR)
 		draw_colored_polygon(s["points"], s["color"])
+
+
+## Signed area of a polygon (shoelace), for the MIN_DRAW_AREA skip in _draw.
+static func _area(pts: PackedVector2Array) -> float:
+	var a := 0.0
+	for i in pts.size():
+		var p := pts[i]
+		var q := pts[(i + 1) % pts.size()]
+		a += p.x * q.y - q.x * p.y
+	return a * 0.5
 
 
 static func _rect(x0: float, y0: float, x1: float, y1: float) -> PackedVector2Array:
