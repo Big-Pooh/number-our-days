@@ -8213,6 +8213,12 @@ func _test_desk_window_pure() -> void:
 				return top  # the sun's top edge
 		return INF
 	check(sun_y.call(0.0) < sun_y.call(0.4) and sun_y.call(0.4) < sun_y.call(0.8), "desk window: the sun sinks as the smog rises")
+	var bad := ""
+	for i in 101:
+		for d: Dictionary in DeskWindow.shapes(sz, i / 100.0, GameSkin.SMOG):
+			if Geometry2D.triangulate_polygon(d["points"]).is_empty():
+				bad = "%s at smog %.2f" % [d["name"], i / 100.0]
+	check(bad == "", "desk window: every shape triangulates at every smog step (no draw errors) %s" % bad)
 	check(DeskWindow.shapes(Vector2(4, 4), 0.5, GameSkin.SMOG).is_empty(), "desk window: a box too small for its frame draws nothing")
 	check(DeskWindow.shapes(sz, 0.37, GameSkin.SMOG) == DeskWindow.shapes(sz, 0.37, GameSkin.SMOG), "desk window: deterministic")
 
@@ -8263,6 +8269,9 @@ func _test_desk_window() -> void:
 	check(desk.shown_clock() != "" and win.size.is_equal_approx(DeskWindow.SIZE), "desk window: full size with the clock showing (%s)" % win)
 	check(win.position.x > title_rect.position.x + title_w + DeskWindow.FRAME * 4.0, "desk window: clear of the title words (%s, words end %.0f)" % [win, title_rect.position.x + title_w])
 	check(win.end.x < clock_rect.end.x - clock_w - DeskWindow.FRAME * 4.0, "desk window: clear of the clock number")
+	var wide_clock: String = String(desk.sim.content["calibration"]["clock"]["label"]).format({"n": 999})
+	var wide_w: float = desk._clock.get_theme_font("font").get_string_size(wide_clock, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._clock.get_theme_font_size("font_size")).x
+	check(win.end.x < clock_rect.end.x - wide_w - DeskWindow.FRAME * 4.0, "desk window: clear of even a 3-digit clock number (%s)" % wide_clock)
 	check(win.position.y >= title_rect.position.y - 0.5 and win.end.y <= below_y, "desk window: inside the title line, above the rules")
 	# Start over: a new run starts under a clean sky again.
 	desk.sim = ShiftSim.new(content, 7)

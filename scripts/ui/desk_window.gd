@@ -32,7 +32,10 @@ var smog := 0.0:
 			return
 		smog = nv
 		queue_redraw()
-var smog_col := GameSkin.SMOG  ## the desk sets its C_SMOG
+var smog_col := GameSkin.SMOG:  ## the desk sets its C_SMOG
+	set(v):
+		smog_col = v
+		queue_redraw()
 
 
 func _init() -> void:
