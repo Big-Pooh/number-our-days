@@ -312,7 +312,12 @@ func _fit_ending() -> void:
 		floor_size -= 1
 		_size_ending(floor_size)
 	if not _roll_text.fit_content:  # a short list gives the room it does not need to the words around it
-		_roll_text.custom_minimum_size.y = minf(ROLL_MIN_H, _roll_text.get_content_height()) if GameSettings.large_text else ROLL_MIN_H
+		var keep := minf(ROLL_MIN_H, _roll_text.get_content_height()) if GameSettings.large_text else ROLL_MIN_H
+		# The longest recap at normal size: the list, which scrolls, gives the few px the card is short of.
+		_roll_text.custom_minimum_size.y = keep
+		var over := _overlay.get_combined_minimum_size().y - (size.y - 2.0 * MARGIN)
+		if over > 0.0 and not GameSettings.large_text:
+			_roll_text.custom_minimum_size.y = maxf(keep - over, ROLL_MIN_H / 2.0)
 
 
 func _size_ending(floor_size: int) -> void:

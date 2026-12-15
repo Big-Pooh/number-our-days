@@ -12,7 +12,7 @@ const DISSENT := ["refuse", "fudge"]
 ##   stamps      "rules" = follow today's rules; "approve_all" = stamp APPROVE without reading the rules
 ##   slip        chance per file of stamping the opposite of what they meant
 ##   cares_from  first shift on which they deny a file the rules allow when it would leave too few years
-##               (0 = never). "Too few" is a line of their own, LINE_MIN..LINE_MAX years, drawn once a run.
+##               (0 = never; only with stamps "rules": an "approve_all" persona never cares, whatever this says). "Too few" is a line of their own, LINE_MIN..LINE_MAX years, drawn once a run.
 ##   peek        chance per shift of looking into the Glass
 ##   directives  per shift, the options they could live with; one is picked at random
 const PERSONAS := {
