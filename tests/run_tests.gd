@@ -164,6 +164,7 @@ func _run() -> void:
 	await _test_desk_window()
 	_test_settings_pure()
 	await _test_desk_settings()
+	await _test_desk_large_text()
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
@@ -9185,3 +9186,177 @@ func _test_desk_settings() -> void:
 	GameSettings.load_saved()
 	GameSettings.apply_audio()
 	check(not AudioServer.is_bus_mute(0) and not GameSettings.reduced_motion, "settings: the suite goes on at the defaults")
+
+
+## Backlog "Settings", slice 2: large text. At 1280x720 every file, slip, Glass line, rules list, button and centred
+## card still fits with no scrolling; T changes it at once and back; a key pressed mid-shift says what it set.
+func _test_desk_large_text() -> void:
+	DirAccess.remove_absolute(settings_test_path)
+	GameSettings.load_saved()
+	check(not GameSettings.large_text, "large text: off by default")
+	GameSettings.large_text = true
+	check(GameSettings.save() == OK, "large text: saved")
+	GameSettings.large_text = false
+	GameSettings.load_saved()
+	check(GameSettings.large_text, "large text: read back")
+	GameSettings.large_text = false
+	GameSettings.save()
+	var words: Dictionary = content["shifts"]["title_screen"]
+	check(String(words.get("text_normal", "")) != "" and String(words.get("text_large", "")) != "", "large text: the switch's words are in data")
+
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	var ts: TitleScreen = desk._title_screen
+	check(ts.text_button.text == "%s  (T)" % words["text_normal"], "large text: the start screen shows the switch")
+	var r := ts.text_button.get_global_rect()
+	check(Rect2(Vector2.ZERO, frame.size).encloses(r) and not r.intersects(ts.motion_button.get_global_rect()) and not r.intersects(ts.begin_button.get_global_rect()) and not r.intersects(ts.quit_button.get_global_rect()), "large text: the switch is on screen, clear of the other buttons (%s)" % r)
+	ts.text_button.pressed.emit()
+	check(GameSettings.large_text and ts.text_button.text == "%s  (T)" % words["text_large"], "large text: the switch turns it on and says so")
+	check(not desk._note.visible, "large text: no note on the start screen, the switch says it")
+
+	var normal := {}  # each text's size with large text off, read from the same desk below
+	var sized := {"file": desk._file_text, "rules": desk._rules_text, "slip": desk._citation_text, "card": desk._overlay_text}
+	var worst := _worst_case_file(String(content["citizens"]["named"][0]["id"]), desk._file_text.get_theme_font("bold_font"), GameSkin.FILE_FONT)
+	var files_ok := true
+	var cards_ok := true
+	var rules_ok := true
+	var slips_ok := true
+	var ghosts_ok := true
+	var buttons_ok := true
+	var real_min := 99
+	var card_min := 99
+	desk.sim = ShiftSim.new(content, 7)
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		await process_frame
+		cards_ok = _large_card_ok(desk, "intro") and cards_ok
+		card_min = mini(card_min, desk._overlay_text.get_theme_font_size("normal_font_size"))
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			var i: int = desk.case_index
+			var real: Dictionary = desk.sim.cases[i]
+			for c: Dictionary in [worst, real]:
+				desk.sim.cases[i] = c
+				desk._show_case()
+				await process_frame
+				var h: float = desk._file_text.get_content_height()
+				files_ok = _check_soft(h <= desk._file_text.size.y, "large text: day %d file %d %s (%.0f px of %.0f)" % [desk.sim.day, i + 1, "worst case" if c == worst else "real", h, desk._file_text.size.y]) and files_ok
+			if desk.sim.hint_for(i) == "":  # a tutorial tip fills the file: it may stay at the normal size
+				real_min = mini(real_min, desk._file_text.get_theme_font_size("normal_font_size"))
+			rules_ok = _check_soft(desk._rules_text.get_content_height() <= desk._rules_text.size.y and desk._rules_text.get_theme_font_size("normal_font_size") > GameSkin.LABEL_FONT, "large text: day %d rules" % desk.sim.day) and rules_ok
+			var glass_btn: Button = desk._glass_btn
+			buttons_ok = _check_soft(glass_btn.size.x <= desk._glass_view.size.x + 0.5 and glass_btn.get_combined_minimum_size().x <= glass_btn.size.x + 0.5 and glass_btn.get_theme_font_size("font_size") >= GameSkin.BUTTON_FONT, "large text: day %d Glass button" % desk.sim.day) and buttons_ok
+			var file_size: int = desk._file_text.get_theme_font_size("normal_font_size")
+			var v := Rules.correct_verdict(real, desk.sim.shift["rules"])
+			var last: bool = i == desk.sim.cases.size() - 1  # stamped right: the directive card repeats a wrong one's slip
+			desk._stamp(v if last else ("deny" if v == "approve" else "approve"))
+			ghosts_ok = ghosts_ok and desk._ghost_text.get_theme_font_size("normal_font_size") == file_size
+			await process_frame
+			slips_ok = _check_soft(desk._citation.get_combined_minimum_size().y <= desk.CITATION_H, "large text: day %d slip %.0f px" % [desk.sim.day, desk._citation.get_combined_minimum_size().y]) and slips_ok
+		await process_frame
+		cards_ok = _large_card_ok(desk, "directive") and cards_ok
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+		await process_frame
+		cards_ok = _large_card_ok(desk, "summary") and cards_ok
+	check(files_ok, "large text: the worst-case file and every real file fit their card at 1280x720")
+	check(real_min > GameSkin.FILE_FONT, "large text: every real file without a tutorial tip reads larger than normal (smallest %d)" % real_min)
+	check(cards_ok, "large text: every intro, directive and summary fits its card, buttons included")
+	check(card_min > GameSkin.CARD_FONT, "large text: every intro card reads larger than normal (smallest %d)" % card_min)
+	check(rules_ok, "large text: every shift's rules fit, larger than normal")
+	check(slips_ok, "large text: every slip fits the space kept for it")
+	check(buttons_ok, "large text: the Glass button never widens its column")
+	check(ghosts_ok, "large text: the stamped file leaves at the size it was read at")
+
+	# The slip at its longest (the latest shift's rules all broken), and the longest Glass lines with a denied line.
+	var slip_lines: Array[String] = []
+	for k in 3:
+		slip_lines.append("The longest reason a slip can hold, written out in full, number %d." % k)
+	desk._show_citation({"title": "Citation", "name": worst["name"], "lines": slip_lines, "footer": "Accuracy is kindness, and the Board is kind."}, 5)
+	await process_frame
+	check(desk._citation.get_combined_minimum_size().y <= desk.CITATION_H, "large text: a three-line slip steps down until it fits (%.0f px)" % desk._citation.get_combined_minimum_size().y)
+	var glass_ok := true
+	for id: String in content["glass"]["levels"]:
+		var lv: Dictionary = content["glass"]["levels"][id]
+		for line: Variant in lv["approved"].values() + lv["idle"]:
+			for wear: float in [-1.0, 0.5]:
+				desk._refresh_glass(String(line).replace("{name}", worst["name"]), wear, String(lv["denied"]).replace("{name}", worst["name"]))
+				await process_frame
+				var gl: Label = desk._glass_text
+				var dl: Label = desk._glass_denied
+				var room: float = desk._glass_view.size.y - desk.GLASS_DENIED_H
+				glass_ok = _check_soft(gl.get_line_count() * gl.get_line_height() <= room and dl.get_line_count() * dl.get_line_height() <= desk.GLASS_DENIED_H and gl.get_rect().end.y <= room + 0.5 and dl.get_rect().position.y >= room - 0.5, "large text: Glass %s '%s' (%d px, %d lines, %s of %.0f; denied %d px, %s)" % [id, String(line).left(20), gl.get_theme_font_size("font_size"), gl.get_line_count(), gl.get_rect(), room, dl.get_theme_font_size("font_size"), dl.get_rect()]) and glass_ok
+	check(glass_ok, "large text: every Glass line and its denied line fit the Glass")
+
+	# T mid-shift: the same file back at its normal size, and a note that says so; the sim is untouched.
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	desk._begin_cases()
+	await process_frame
+	desk._stamp("deny")  # past the tutorial tips, so the file is really larger
+	desk._stamp("approve")
+	await process_frame
+	var before: Array = desk.sim.history.duplicate(true)
+	var large_h: float = desk._file_text.get_content_height()
+	check(desk.handle_key(KEY_T) and not GameSettings.large_text, "large text: T works mid-shift")
+	await process_frame
+	for k: String in sized:
+		normal[k] = (sized[k] as Control).get_theme_font_size("normal_font_size")
+	check(normal == {"file": 20, "rules": 16, "slip": 15, "card": 20} and desk._glass_text.get_theme_font_size("font_size") == 16 and desk._glass_denied.get_theme_font_size("font_size") == 15 and desk._glass_btn.get_theme_font_size("font_size") == 18 and desk._file_text.get_theme_font_size("italics_font_size") == 16, "large text: off puts every text back at its normal size %s" % normal)
+	check(desk._file_text.get_content_height() < large_h and desk.sim.history == before and desk.case_index == 2, "large text: only the size changed (%.0f px, was %.0f)" % [desk._file_text.get_content_height(), large_h])
+	check(desk._note.visible and desk._note_text.text == "%s  (T)" % words["text_normal"], "settings note: T mid-shift says what it set")
+	check(desk._note.mouse_filter == Control.MOUSE_FILTER_IGNORE, "settings note: takes no click")
+	check(_note_clear(desk), "settings note: covers no words on the desk (%s)" % desk._note.get_global_rect())
+	desk.handle_key(KEY_M)
+	check(desk._note_text.text == "%s  (M)" % words["sound_off"], "settings note: M says sound off")
+	desk.handle_key(KEY_M)
+	desk.handle_key(KEY_R)
+	check(desk._note_text.text == "%s  (R)" % words["motion_reduced"], "settings note: R says motion reduced")
+	desk.handle_key(KEY_T)
+	desk.handle_key(KEY_R)
+	desk.handle_key(KEY_R)  # the widest words, at large text
+	check(desk._note_text.text == "%s  (R)" % words["motion_reduced"] and _note_clear(desk), "settings note: the widest words still fit between the title and the window (%s)" % desk._note.get_global_rect())
+	desk.handle_key(KEY_T)
+	desk.handle_key(KEY_R)
+	desk._note_tween.custom_step(desk.NOTE_HOLD + desk.NOTE_FADE + 0.1)
+	check(not desk._note.visible, "settings note: gone after a moment")
+	# The pip legend inside the file follows the setting too.
+	desk.handle_key(KEY_T)
+	check(String(desk._file_text.text).contains("[font_size=%d]" % GameSkin.LEGEND_FONT_LARGE) == String(desk._file_text.text).contains("[font_size="), "large text: the pip legend grows with the file")
+	# The ending card keeps its normal sizes for now (slice 3): the protected fit holds.
+	desk.sim = play(9, "approve_all", _all("refuse"), true)
+	desk._show_ending()
+	await process_frame
+	await process_frame
+	check(desk._overlay_text.get_theme_font_size("normal_font_size") == GameSkin.CARD_FONT and desk._overlay.size.y <= 720.0 - 2.0 * desk.MARGIN + 0.5, "large text: the ending card still fits")
+	desk._finish_reveal()
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+	DirAccess.remove_absolute(settings_test_path)
+	GameSettings.load_saved()
+	GameSettings.apply_audio()
+	check(not GameSettings.large_text and not AudioServer.is_bus_mute(0), "large text: the suite goes on at the defaults")
+
+
+## A centred card at large text: its words need no scrolling, its buttons stay inside it, and it has not grown.
+func _large_card_ok(desk: Control, what: String) -> bool:
+	var t: RichTextLabel = desk._overlay_text
+	var ok: bool = desk._overlay.visible and t.get_content_height() <= t.size.y and desk._overlay.size.is_equal_approx(desk.OVERLAY_SIZE)
+	for b: Button in desk._overlay_buttons.get_children():
+		ok = ok and desk._overlay.get_global_rect().encloses(b.get_global_rect())
+	return _check_soft(ok, "large text: day %d %s (%d px font, %.0f px of %.0f, card %s)" % [desk.sim.day, what, t.get_theme_font_size("normal_font_size"), t.get_content_height(), t.size.y, desk._overlay.size])
+
+
+## The settings note sits in the title line: right of the title's words, left of the window, above the file.
+func _note_clear(desk: Control) -> bool:
+	var r: Rect2 = desk._note.get_global_rect()
+	var t: Label = desk._title
+	var words_end: float = t.global_position.x + t.get_theme_font("font").get_string_size("COMFORT BUREAU  -  SHIFT 7", HORIZONTAL_ALIGNMENT_LEFT, -1, t.get_theme_font_size("font_size")).x
+	return desk._note.visible and r.position.x > words_end and r.end.x < desk._window.get_global_rect().position.x and r.position.y >= 0.0 and r.end.y <= desk._file_slot.get_global_rect().position.y

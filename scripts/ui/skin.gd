@@ -26,6 +26,19 @@ const PAD := 16
 ## Default font sizes the desk uses for its widgets (the Theme carries them for slice 2).
 const BUTTON_FONT := 18
 const LABEL_FONT := 16
+## Large text (TextFit): the size each text aims for; its normal size is the one it is built with.
+const FILE_FONT := 20
+const FILE_FONT_LARGE := 25
+const CARD_FONT := 20
+const CARD_FONT_LARGE := 25
+const RULES_FONT_LARGE := 20
+const GLASS_FONT_LARGE := 20
+const GLASS_DENIED_FONT := 15
+const GLASS_DENIED_FONT_LARGE := 19
+const SLIP_FONT := 15
+const SLIP_FONT_LARGE := 19
+const BUTTON_FONT_LARGE := 22
+const LEGEND_FONT_LARGE := 18
 
 ## Title screen (title_screen.gd keeps its names as aliases): the pastel dome and its buttons.
 const TITLE_SKY_TOP := Color("#f6d6df")
@@ -36,7 +49,7 @@ const TITLE_DOME_FILL := Color(1, 1, 1, 0.28)
 const TITLE_DOME_RIM := Color(1, 1, 1, 0.75)
 const TITLE_TOWERS: Array[Color] = [Color("#bfe3f0"), Color("#e7c6e8"), Color("#c9e4c5"), Color("#f1c6d3")]
 const TITLE_BUTTON_FONT := 22
-const TITLE_SETTING_FONT := 16  ## the small sound / motion switches in the start screen's corner
+const TITLE_SETTING_FONT := 16  ## the small sound / motion / text switches in the start screen's corner
 const TITLE_BUTTON_BORDER := 3
 const TITLE_BUTTON_CORNER := 8
 
