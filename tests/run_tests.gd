@@ -4440,12 +4440,15 @@ func _test_cameo_fate() -> void:
 				sim.decide(c, v)
 				if is_her:
 					came = true
-					var h: Dictionary = sim.history[-1]
 					if v == "approve" and sd % 4 == 0:
-						h["years_after"] = 0.0  # her years spent: the roll call lists her among the dead
-					died = died or (v == "approve" and ShiftSim._roll_dead(float(h["years_after"])))
+						sim.history[-1]["years_after"] = 0.0  # her years spent: the roll call lists her among the dead
 			sim.choose_directive(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"])
 			sim.end_shift()
+		# Expected "died" from what the player reads: a roll-call line with her name marked dead (reviewers 12-15:
+		# not a copy of the code's own rule).
+		var rc := sim.roll_call()
+		for i in (rc["lines"] as Array).size():
+			died = died or (String(rc["lines"][i]).contains(String(cam["name"])) and bool(rc["dead"][i]))
 		var got := sim.cameo_fate_lines()
 		var want: Array[String] = []
 		if came and not died:
@@ -4460,6 +4463,23 @@ func _test_cameo_fate() -> void:
 	check(shown > 0 and hidden_dead > 0 and bad == 0, "cameo fate: the line shows exactly when she came and no approval of hers spent her years; never when she died or never came (%d bad)" % bad)
 	var nobody := ShiftSim.new(content, 1)
 	check(nobody.cameo_fate_lines().is_empty(), "cameo fate: an empty history gives no line")
+	# A whole run where she never came (every cameo tag cleared): no line. Then the 0.05 boundary directly.
+	var never := play(9, "approve_all", _all("refuse"), true)
+	for h: Dictionary in never.history:
+		h["cameo"] = ""
+	check(never.cameo_fate_lines().is_empty(), "cameo fate: a full run where she never came gives no line")
+	var edge := play(9, "approve_all", _all("refuse"), true)
+	for h: Dictionary in edge.history:
+		h["cameo"] = ""
+	var ai := -1
+	for i in edge.history.size():
+		if ai < 0 and edge.history[i]["verdict"] == "approve" and not bool(edge.history[i]["named"]):
+			ai = i
+	edge.history[ai]["cameo"] = String(cam["id"])
+	edge.history[ai]["years_after"] = 0.04
+	var at_004 := edge.cameo_fate_lines().is_empty()
+	edge.history[ai]["years_after"] = 0.06
+	check(ai >= 0 and at_004 and edge.cameo_fate_lines() == [expect], "cameo fate: an approval leaving her 0.04 years (prints 0.0, dead) hides the line; 0.06 (prints 0.1) shows it")
 	# Desk: every ending, Mira gone, both story-flag lines and her fate line: it shows last in the recap and
 	# the card fits without scrolling (1280x720).
 	var packed: PackedScene = load("res://scenes/main.tscn")
