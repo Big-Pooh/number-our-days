@@ -303,8 +303,9 @@ func cameo_summary_lines() -> Array[String]:
 
 ## The cameo fate lines for the ending card's recap (data/citizens.json cameos ending_fate; Milestone 3
 ## slice 2b-i-2): one per cameo who came to the desk at least once in the run, unless an approval of hers
-## spent her years to 0.0 (then the roll call already lists her among the dead, so the ending never says
-## both; same _roll_dead rule as roll_call). Concluded files never count as her visit (conclude() writes
+## spent her years to 0.0 (then the roll call lists her among the dead, so the ending never says both; same
+## _roll_dead rule, but ANY approval here, her LATEST in roll_call: they differ only if she comes back after
+## dying, never seen in 4000 approve-all seeds; see the backlog follow-up). Concluded files never count as her visit (conclude() writes
 ## "cameo": ""). Her files are rule-DENY files, so the dead branch needs a clerk who approves one that costs
 ## all its years: rare, but kept on purpose. In data order. [] when none. Pure; reads only history.
 func cameo_fate_lines() -> Array[String]:
@@ -939,7 +940,9 @@ func named_fate_line(citizen_id: String) -> String:
 ## calibration level: "Years of Life", "Dead"), whatever the day: {"title", "lines", "dead", "payoffs",
 ## "named", "named_dead", "fates"}. lines: one per approved unnamed file, in the order stamped (a name that
 ## appears on more than one line reads roll_call.same_name, "{name} of District {district}", on each of
-## them; a name used once stays bare); named: one per named citizen (data order; Mira is the only one),
+## them; a name used once stays bare), except a recurring cameo (history "cameo" id, never the name): she is
+## one person, so all her approvals share one line at her first one, bare name, the sum of the years taken
+## and the years left (or dead) of her latest approved file; named: one per named citizen (data order; Mira is the only one),
 ## shown last, with every year she spent at the desk, approved or not; title: roll_call.title_none instead
 ## when no line is dead; fates: her named_fate_line for
 ## each (parallel to named; "" when none), shown under her line instead of in the recap.
@@ -951,13 +954,29 @@ func roll_call() -> Dictionary:
 	var lines: Array[String] = []
 	var dead: Array[bool] = []  # parallel to lines: that name's years were spent to 0.0 (the "dead" format)
 	var uses := {}
+	var cameo_spent := {}  # cameo id -> years taken over all her approvals
+	var cameo_left := {}  # cameo id -> years left on her latest approved file
 	for h: Dictionary in history:
 		if h["verdict"] == "approve" and not bool(h.get("named", false)):
+			var cam := String(h.get("cameo", ""))
+			if cam != "":
+				var left_now := float(h.get("years_after", 0.0))
+				cameo_spent[cam] = float(cameo_spent.get(cam, 0.0)) + float(h.get("years_before", 0.0)) - left_now
+				cameo_left[cam] = left_now
+				continue
 			uses[String(h.get("name", ""))] = int(uses.get(String(h.get("name", "")), 0)) + 1
 	var same := String(rc.get("same_name", ""))
 	var seen := {}  # "name|district" -> lines so far: a second one in the SAME district gets " (2)" (QA 12-08)
+	var cameo_listed := {}
 	for h: Dictionary in history:
 		if h["verdict"] == "approve" and not bool(h.get("named", false)):
+			var cam := String(h.get("cameo", ""))
+			if cam != "":
+				if not cameo_listed.has(cam):
+					cameo_listed[cam] = true
+					lines.append(_roll_line(rc, String(h.get("name", "")), float(cameo_spent[cam]), float(cameo_left[cam])))
+					dead.append(_roll_dead(float(cameo_left[cam])))
+				continue
 			var before := float(h.get("years_before", 0.0))
 			var after := float(h.get("years_after", 0.0))
 			var who := String(h.get("name", ""))
