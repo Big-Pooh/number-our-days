@@ -101,6 +101,9 @@ const KEY_GLASS := KEY_G
 ## The player's settings (GameSettings): these work at any moment, on every card; the start screen shows them as switches.
 const KEY_SOUND := KEY_M
 const KEY_MOTION := KEY_R
+const KEY_TEXT := KEY_T
+const NOTE_HOLD := 1.4  ## a settings key pressed mid-shift shows what it set this long,
+const NOTE_FADE := 0.4  ## then fades
 
 var sim: ShiftSim
 var case_index := 0
@@ -179,6 +182,10 @@ var _swap_tween: Tween  ## the reveal swap's new words typing in on file 1
 var _swap_from := -1  ## where the swapped words start (visible_characters) in the last swap; -1 = none (test hook)
 var _title_screen: TitleScreen
 var crt: CrtOverlay  ## the full-screen CRT/dither pass (null when GameSkin.CRT_ON is false)
+var _note: PanelContainer  ## what a settings key just set, for a moment, in the title line
+var _note_text: Label
+var _note_tween: Tween
+var _fit_queued := false  ## _fit_texts already waits for the end of this frame
 var _heartbeat: Heartbeat
 var _stamp_sound: StampSound
 var _lounge: LoungeMusic  ## the lounge loop under every shift; its tempo is ShiftSim.tempo_bpm()
@@ -220,11 +227,67 @@ func _quit_game() -> void:
 func _toggle_sound() -> void:
 	GameSettings.muted = not GameSettings.muted
 	_settings_changed()
+	_show_note(_title_screen.sound_button.text)
 
 
 func _toggle_motion() -> void:
 	GameSettings.reduced_motion = not GameSettings.reduced_motion
 	_settings_changed()
+	_show_note(_title_screen.motion_button.text)
+
+
+func _toggle_text() -> void:
+	GameSettings.large_text = not GameSettings.large_text
+	_settings_changed()
+	if not _overlay.visible and case_index < sim.cases.size():  # the pip legend's size is written into the file's text
+		_stop_swap_type()
+		_file_text.text = _file_bb(sim.cases[case_index], _file_level())
+	_show_note(_title_screen.text_button.text)
+
+
+## Says what a settings key just set. Nothing on the start screen: its switches already say it.
+func _show_note(words: String) -> void:
+	if _title_screen.is_open:
+		return
+	if _note_tween:
+		_note_tween.kill()
+	_note_text.text = words
+	TextFit.set_size(_note_text, "font_size", GameSkin.BUTTON_FONT if GameSettings.large_text else GameSkin.LABEL_FONT)
+	_note.reset_size()
+	var w := _window.get_global_rect()
+	_note.global_position = Vector2(w.position.x - GAP - _note.size.x, w.get_center().y - _note.size.y / 2.0)
+	if _ending_sky.visible:  # the ending card covers the title line: its bottom left corner is empty
+		_note.global_position = _overlay.get_global_rect().end - Vector2(_overlay.size.x - MARGIN, MARGIN + _note.size.y)
+	_note.modulate.a = 1.0
+	_note.visible = true
+	_note_tween = create_tween()
+	_note_tween.tween_interval(NOTE_HOLD)
+	_note_tween.tween_property(_note, "modulate:a", 0.0, NOTE_FADE)
+	_note_tween.tween_callback(func() -> void: _note.visible = false)
+
+
+## Asks for _fit_texts at the end of this frame, when texts and layout are in place (before anything is drawn).
+## Called whenever a sized text, or the room it has, changes.
+func _request_fit() -> void:
+	if not _fit_queued:
+		_fit_queued = true
+		_fit_texts.call_deferred()
+
+
+## Large text (TextFit): each text takes the largest size its room allows; at normal text size nothing changes.
+## The stamps, the pips, the title line and the bottom line keep their size (the bottom line has no width to spare), and so
+## does the ending card for now (backlog "Settings, slice 3").
+func _fit_texts() -> void:
+	_fit_queued = false
+	TextFit.rich(_file_text, GameSkin.FILE_FONT, GameSkin.FILE_FONT_LARGE, _file_text.size.y)
+	TextFit.rich(_rules_text, GameSkin.LABEL_FONT, GameSkin.RULES_FONT_LARGE, _rules_text.size.y)
+	TextFit.label(_glass_text, GameSkin.LABEL_FONT, GameSkin.GLASS_FONT_LARGE, _glass_view.size.y - (GLASS_DENIED_H if _glass_denied.visible else 0.0))
+	TextFit.label(_glass_denied, GameSkin.GLASS_DENIED_FONT, GameSkin.GLASS_DENIED_FONT_LARGE, GLASS_DENIED_H)
+	TextFit.buttons([_glass_btn], GameSkin.BUTTON_FONT, GameSkin.BUTTON_FONT_LARGE, _glass_view.size.x)
+	TextFit.rich(_citation_text, GameSkin.SLIP_FONT, GameSkin.SLIP_FONT_LARGE, CITATION_H - _citation.get_theme_stylebox("panel").get_minimum_size().y)
+	var full := _ending_sky.visible
+	TextFit.buttons(_overlay_buttons.get_children(), GameSkin.BUTTON_FONT, GameSkin.BUTTON_FONT if full else GameSkin.BUTTON_FONT_LARGE, OVERLAY_SIZE.x - 2.0 * MARGIN)
+	TextFit.rich(_overlay_text, GameSkin.CARD_FONT, GameSkin.CARD_FONT if full else GameSkin.CARD_FONT_LARGE, _overlay_text.size.y)
 
 
 func _settings_changed() -> void:
@@ -246,7 +309,8 @@ func _apply_settings() -> void:
 		_stop_tilt()
 		if _rolling_up and _roll_tween:
 			_roll_tween.kill()  # stops where it is; a roll-up still in its pause keeps waiting (_roll_up decides then)
-	_title_screen.show_settings(GameSettings.muted, still)
+	_title_screen.show_settings(GameSettings.muted, still, GameSettings.large_text)
+	_request_fit()
 
 
 # ---------- UI construction ----------
@@ -344,7 +408,7 @@ func _build_ui() -> void:
 	_glass_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_glass_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_glass_view.add_child(_glass_text)
-	_glass_denied = _label("", 15)
+	_glass_denied = _label("", GameSkin.GLASS_DENIED_FONT)
 	_glass_denied.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_glass_denied.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	_glass_denied.offset_top = -GLASS_DENIED_H
@@ -446,7 +510,7 @@ func _build_ui() -> void:
 	_roll_named.scroll_active = false
 	_roll_named.visible = false
 	ov.add_child(_roll_named)
-	_overlay_text = _rich(20)
+	_overlay_text = _rich(GameSkin.CARD_FONT)
 	_overlay_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	# Lay the whole text out before typing it in, so centred lines never shift as characters appear (QA 12-13).
 	_overlay_text.visible_characters_behavior = TextServer.VC_CHARS_AFTER_SHAPING
@@ -472,6 +536,27 @@ func _build_ui() -> void:
 	_overlay_buttons.add_theme_constant_override("separation", GAP)
 	ov.add_child(_overlay_buttons)
 	add_child(_overlay)
+	_build_note()
+	for c: Control in [_file_text, _rules_text, _glass_view, _overlay_text]:  # none of these grows with its text
+		c.resized.connect(_request_fit)
+	# The slip's height follows its text, so only a new width asks again (a height would ask for ever).
+	var slip_w := [-1.0]
+	_citation_text.resized.connect(func() -> void:
+		if _citation_text.size.x != slip_w[0]:
+			slip_w[0] = _citation_text.size.x
+			_request_fit())
+
+
+## The settings note: in the title line between the words and the window, or in the ending card's
+## bottom left corner (_show_note places it), above any card.
+func _build_note() -> void:
+	_note = PanelContainer.new()
+	_note.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameSkin.style_note(_note)
+	_note_text = _label("", GameSkin.LABEL_FONT)
+	_note.add_child(_note_text)
+	_note.visible = false
+	add_child(_note)
 
 
 ## A small grey slot in the desk's top-right corner (outside the layout, so nothing moves): once a named
@@ -513,6 +598,7 @@ func _build_title_screen() -> void:
 	_title_screen.quit_pressed.connect(_quit_game)
 	_title_screen.sound_pressed.connect(_toggle_sound)
 	_title_screen.motion_pressed.connect(_toggle_motion)
+	_title_screen.text_pressed.connect(_toggle_text)
 	add_child(_title_screen)
 
 
@@ -535,7 +621,7 @@ func _build_file_slot() -> void:
 	_shake.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_shake.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_file_slot.add_child(_shake)
-	_file_text = _rich(20)
+	_file_text = _rich(GameSkin.FILE_FONT)
 	_file_text.visible_characters_behavior = TextServer.VC_CHARS_AFTER_SHAPING  # the swap types in without re-wrapping lines
 	_file_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# From calibration "years" the price is a link: hovering or clicking it plays a heartbeat.
@@ -563,7 +649,7 @@ func _build_file_slot() -> void:
 	_file_card.mouse_entered.connect(_touch_file)
 	_file_card.mouse_exited.connect(_untilt_if_left)
 	_shake.add_child(_file_card)
-	_ghost_text = _rich(20)
+	_ghost_text = _rich(GameSkin.FILE_FONT)
 	_ghost_text.scroll_active = false
 	_ghost_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_ghost_portrait = _portrait(PORTRAIT_SIZE)
@@ -622,6 +708,7 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 		_ghost_tween.kill()
 	var col := C_DEAD if dead else (C_GOOD if verdict == "approve" else C_DENY)
 	_ghost_text.text = old_text
+	TextFit.copy_rich(_file_text, _ghost_text)
 	_ghost_portrait.visible = old_wear >= 0.0
 	_ghost_portrait.dead = dead
 	if old_wear >= 0.0:
@@ -765,7 +852,7 @@ func _pip_legend(c: Dictionary, level := "") -> String:
 			ring = ""  # shape not cached (tag's fallback): keep the old small muted letter instead
 		else:
 			legend = legend.substr(ShiftSim.PIP_STAKE.length())
-	return "   %s[font_size=%d][color=#%s]%s[/color][/font_size]" % [ring, LEGEND_FONT, C_RECAP.to_html(false), _bb_escape(legend)]
+	return "   %s[font_size=%d][color=#%s]%s[/color][/font_size]" % [ring, GameSkin.LEGEND_FONT_LARGE if GameSettings.large_text else LEGEND_FONT, C_RECAP.to_html(false), _bb_escape(legend)]
 
 
 ## The next file slides in from the right (under the ghost, if one is leaving).
@@ -804,7 +891,7 @@ func _build_citation_slip() -> void:
 	_citation = PanelContainer.new()
 	_citation.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	_citation.add_theme_stylebox_override("panel", GameSkin.citation_box(PAD * 0.75))
-	_citation_text = _rich(15)
+	_citation_text = _rich(GameSkin.SLIP_FONT)
 	_citation_text.fit_content = true
 	_citation_text.scroll_active = false
 	_citation_text.add_theme_color_override("default_color", C_CITATION)
@@ -830,6 +917,7 @@ func _show_citation(slip: Dictionary, file_no: int) -> void:
 		_citation.visible = false
 		return
 	_citation_text.text = _citation_bbcode(slip, file_no)
+	_request_fit()
 	_citation.visible = true
 	_citation.modulate.a = 0.0
 	_citation_tween = create_tween()
@@ -1008,7 +1096,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-## Maps a keycode to the button it presses (M and R: the settings switches). Returns true if a button was pressed.
+## Maps a keycode to the button it presses (M, R and T: the settings switches). Returns true if a button was pressed.
 ## Test hook: tests/run_tests.gd calls this directly.
 ## Note for tests: right after _ready the start screen is open, so the first Enter presses Begin
 ## (it reveals shift 1's intro card); call _show_intro or _begin_cases to skip it.
@@ -1018,6 +1106,9 @@ func handle_key(keycode: Key) -> bool:
 		return true
 	if keycode == KEY_MOTION:
 		_toggle_motion()
+		return true
+	if keycode == KEY_TEXT:
+		_toggle_text()
 		return true
 	if _title_screen and _title_screen.is_open:
 		if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
@@ -1065,6 +1156,7 @@ func _set_overlay_full(on: bool) -> void:
 	_overlay.offset_right = -MARGIN if on else OVERLAY_SIZE.x / 2.0
 	_overlay.offset_top = MARGIN if on else -OVERLAY_SIZE.y / 2.0
 	_overlay.offset_bottom = -MARGIN if on else OVERLAY_SIZE.y / 2.0
+	_request_fit()  # every card opens here; its words and buttons are in place by the end of the frame
 	_roll_text.visible = on
 	_roll_payoff.visible = on
 	_roll_named.visible = on
@@ -1156,6 +1248,7 @@ func _show_case() -> void:
 	var concluded := sim.is_concluded(c)
 	_stop_swap_type()
 	_file_text.text = _file_bb(c, _file_level())
+	_request_fit()
 	_file_portrait.visible = bool(c["named"])
 	_file_portrait.dead = concluded
 	if c["named"]:
@@ -1224,6 +1317,7 @@ func _touch_file() -> void:
 	if was != "" and case_index < sim.cases.size():
 		var before := _file_text.get_parsed_text()
 		_file_text.text = _file_bb(sim.cases[case_index])
+		_request_fit()
 		# Only the swapped words type in: everything before the first changed character stays on the page.
 		var after := _file_text.get_parsed_text()
 		var at := 0
@@ -1361,6 +1455,7 @@ func _refresh_glass(text: String, portrait_wear := -1.0, denied := "", portrait_
 	_glass_denied.text = denied
 	_glass_denied.visible = denied != ""
 	_glass_text.offset_bottom = -GLASS_DENIED_H if _glass_denied.visible else 0.0
+	_request_fit()
 
 
 func _show_directive() -> void:

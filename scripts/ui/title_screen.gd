@@ -8,6 +8,7 @@ signal begin_pressed
 signal quit_pressed
 signal sound_pressed
 signal motion_pressed
+signal text_pressed
 
 ## Palette lives in scripts/ui/skin.gd (GameSkin; backlog "Skin layer", slice 2a); these names stay.
 const C_INK := GameSkin.INK
@@ -39,6 +40,7 @@ var begin_button: Button
 var quit_button: Button
 var sound_button: Button  ## small switches, bottom right; show_settings() writes their words
 var motion_button: Button
+var text_button: Button
 var title_label: Label
 var art: Node2D
 var _row: HBoxContainer
@@ -95,7 +97,8 @@ func setup(text: Dictionary, can_quit: bool) -> void:
 	add_child(_settings)
 	sound_button = _setting_button(sound_pressed)
 	motion_button = _setting_button(motion_pressed)
-	show_settings(false, false)
+	text_button = _setting_button(text_pressed)
+	show_settings(false, false, false)
 
 	_layout_art()
 	resized.connect(_layout_art)
@@ -109,10 +112,11 @@ func setup(text: Dictionary, can_quit: bool) -> void:
 	_tween.parallel().tween_property(_settings, "modulate:a", 1.0, FADE_IN)
 
 
-## Writes what the two switches are set to now (words in data "title_screen"; the keys work all game long).
-func show_settings(muted: bool, reduced_motion: bool) -> void:
+## Writes what the switches are set to now (words in data "title_screen"; the keys work all game long).
+func show_settings(muted: bool, reduced_motion: bool, large_text: bool) -> void:
 	sound_button.text = "%s  (M)" % String(_text.get("sound_off" if muted else "sound_on", "Sound"))
 	motion_button.text = "%s  (R)" % String(_text.get("motion_reduced" if reduced_motion else "motion_full", "Motion"))
+	text_button.text = "%s  (T)" % String(_text.get("text_large" if large_text else "text_normal", "Text"))
 
 
 ## Fades out and stops taking input at once (the desk underneath is live immediately).
@@ -125,7 +129,8 @@ func close() -> void:
 	quit_button.disabled = true
 	sound_button.disabled = true
 	motion_button.disabled = true
-	for c: Control in [_row, begin_button, quit_button, title_label, _settings, sound_button, motion_button]:
+	text_button.disabled = true
+	for c: Control in [_row, begin_button, quit_button, title_label, _settings, sound_button, motion_button, text_button]:
 		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if _tween:
 		_tween.kill()
