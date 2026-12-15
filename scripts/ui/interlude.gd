@@ -42,6 +42,8 @@ var progress := 0.0:
 ## Reduced motion: the scene is a still picture at `start` (same sky, heaps and robot); set while open, it stops there.
 var still := false:
 	set(v):
+		if v == still:
+			return
 		still = v
 		if is_open:
 			_sweep()

@@ -14,8 +14,8 @@ static var reduced_motion := false
 
 static func load_saved() -> void:
 	var cfg := ConfigFile.new()
-	if FileAccess.file_exists(path):
-		cfg.load(path)  # on an error cfg stays empty: defaults
+	if FileAccess.file_exists(path) and cfg.load(path) != OK:
+		cfg = ConfigFile.new()  # damaged: drop what was read before the error too
 	muted = _flag(cfg, "muted")
 	reduced_motion = _flag(cfg, "reduced_motion")
 

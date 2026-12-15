@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Settings: two small switches on the start screen turn the sound off (key M) and reduce motion (key R). Both keys work at any moment and the choice is remembered. Reduced motion stops the stamp slam, shake, tilting and sliding files, the flickering lamp, the blinking sealed-room light and the moving robot; the rules and the timing stay the same.
 - Internal: six human-like test players (they misread files, get curious on some shifts, change their minds about directives) now check that a normal person can reach each of the six endings. No change on screen.
 - Ending words: if you denied Mira everything, the ending now says what that cost her ("She never reached her mother's river."); if you approved her, her fate line now fits the years shown above it (it could say "nearly every year" with half of them left); the line for meeting the quota is clearer.
 - If you approved Nell Lark on more than one shift, the ending roll call now treats her as one person: one entry with all the years you took from her, and she counts once in "still counting down" (before, she counted as two).

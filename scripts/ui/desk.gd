@@ -167,6 +167,7 @@ var _type_tween: Tween  ## the directive typing in over the sealed room (test ho
 var _sky_tween: Tween  ## THE ending tween: the final sky, then the roll-call reveal (test hook)
 var _reveal_marks: Array[int] = []  ## _roll_text.visible_characters after each dead name (test hook)
 var _reveal_named_dead := false  ## Mira's line is a death: the reveal flatlines on it
+var _rolling_up := false  ## _roll_tween is past its pause and moving the list
 var _roll_user_scrolled := false  ## the player scrolled the roll call this ending: no automatic scroll pulls it back
 var _named_revealed := false  ## _reveal_named ran for this ending (a skip calls it too, never twice)
 var _reveal_living := 0  ## the "others" count shown after the dead
@@ -243,6 +244,8 @@ func _apply_settings() -> void:
 	if still:
 		_stop_shake()
 		_stop_tilt()
+		if _rolling_up and _roll_tween:
+			_roll_tween.kill()  # stops where it is; a roll-up still in its pause keeps waiting (_roll_up decides then)
 	_title_screen.show_settings(GameSettings.muted, still)
 
 
@@ -1723,6 +1726,7 @@ func _show_roll_call(rc: Dictionary) -> void:
 		if i < fates.size() and String(fates[i]) != "":
 			named_txt += "\n[i][font_size=%d]%s[/font_size][/i]" % [RECAP_FONT, _bb_escape(String(fates[i]))]
 	_roll_named.text = "[center]%s[/center]" % named_txt
+	_rolling_up = false
 	_roll_tween = create_tween()
 	_roll_tween.tween_interval(_reveal_total() + ROLL_SCROLL_DELAY)  # counted from when the whole reveal is in
 	_roll_tween.tween_callback(_roll_up)
@@ -1732,8 +1736,12 @@ func _show_roll_call(rc: Dictionary) -> void:
 func _roll_up() -> void:
 	var bar := _roll_text.get_v_scroll_bar()
 	var over := bar.max_value - bar.page - bar.value
-	if over <= 1.0 or not _roll_text.visible or GameSettings.reduced_motion:  # reduced: the player scrolls it
+	if over <= 1.0 or not _roll_text.visible:
 		return
+	if GameSettings.reduced_motion:  # same last row, without the scroll (no key scrolls the list)
+		bar.value = bar.max_value - bar.page
+		return
+	_rolling_up = true
 	_roll_tween = create_tween()
 	_roll_tween.tween_property(bar, "value", bar.max_value - bar.page, over * ROLL_SCROLL_PER_PX)
 

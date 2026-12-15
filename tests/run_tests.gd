@@ -7,7 +7,6 @@ extends SceneTree
 
 const GOLDEN_PATH := "res://tests/golden/replay.json"
 const SLICE_DAYS := 7
-const SETTINGS_TEST_PATH := "user://test_settings.cfg"
 ## Drawn-width budget (px, the file card's bold font) for a request label. _test_label_budget proves an
 ## unbreakable label this wide still fits every file at 1280x720 (incl. the long day-1 tip), and that every
 ## real label stays inside it. Raise only with that test green.
@@ -24,6 +23,7 @@ var failed := 0
 var content: Dictionary
 var _watchdog := SuiteWatchdog.new()
 var _suite_start_ms := 0
+var settings_test_path := "user://test_settings_%d.cfg" % OS.get_process_id()  # per process: suites may overlap
 
 
 func _initialize() -> void:
@@ -38,8 +38,8 @@ func _finalize() -> void:
 
 
 func _run() -> void:
-	GameSettings.path = SETTINGS_TEST_PATH  # never the real player's settings (a muted or reduced-motion dev machine)
-	DirAccess.remove_absolute(SETTINGS_TEST_PATH)
+	GameSettings.path = settings_test_path  # never the real player's settings (a muted or reduced-motion dev machine)
+	DirAccess.remove_absolute(settings_test_path)
 	content = Content.load_all(true)
 	_test_content()
 	_test_rules()
@@ -9017,8 +9017,8 @@ func _test_desk_window() -> void:
 
 ## Backlog "Settings", slice 1 (sound off, reduced motion): the stored values and the drawings' still forms.
 func _test_settings_pure() -> void:
-	check(GameSettings.path == SETTINGS_TEST_PATH, "settings: the suite never touches the player's own file")
-	DirAccess.remove_absolute(SETTINGS_TEST_PATH)
+	check(GameSettings.path == settings_test_path, "settings: the suite never touches the player's own file")
+	DirAccess.remove_absolute(settings_test_path)
 	GameSettings.muted = true
 	GameSettings.reduced_motion = true
 	GameSettings.load_saved()
@@ -9034,10 +9034,17 @@ func _test_settings_pure() -> void:
 	var odd := ConfigFile.new()
 	odd.set_value(GameSettings.SECTION, "muted", "yes")
 	odd.set_value(GameSettings.SECTION, "reduced_motion", 1)
-	odd.save(SETTINGS_TEST_PATH)
+	odd.save(settings_test_path)
 	GameSettings.load_saved()
 	check(not GameSettings.muted and not GameSettings.reduced_motion, "settings: values of the wrong type mean the defaults")
-	DirAccess.remove_absolute(SETTINGS_TEST_PATH)
+	var f := FileAccess.open(settings_test_path, FileAccess.WRITE)
+	f.store_string("[settings]\nmuted=true\nx=}\n")
+	f.close()
+	Engine.print_error_messages = false  # the parse error is expected (tools/test.sh fails on any ERROR line)
+	GameSettings.load_saved()
+	Engine.print_error_messages = true
+	check(not GameSettings.muted, "settings: a damaged file means the defaults, not the part before the damage")
+	DirAccess.remove_absolute(settings_test_path)
 
 	var lamp := DeskLamp.new()
 	root.add_child(lamp)
@@ -9136,7 +9143,29 @@ func _test_desk_settings() -> void:
 	check(desk._interlude.is_open and desk._interlude._tween == null, "settings: the robot's scene stands still behind the summary")
 	desk.handle_key(KEY_R)
 	check(desk._interlude._tween != null and desk._sealed_room.still == false and desk._lamp.still == false, "settings: full motion reaches every drawing")
+	# The ending's roll-up: R stops it where it is; with motion already reduced the list jumps to its last row.
+	desk._show_ending()
+	desk._finish_reveal()
+	var many: Array[String] = []
+	var flags := []
+	for i in 60:
+		many.append("Name %d" % i)
+		flags.append(true)
+	desk._show_roll_call({"title": "T", "lines": many, "dead": flags, "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": [""]})
+	await process_frame
+	await process_frame
+	var bar: VScrollBar = desk._roll_text.get_v_scroll_bar()
+	bar.value = 0.0
+	var last: float = bar.max_value - bar.page
+	check(last > 50.0, "settings: the test list overflows (%.0f px)" % last)
+	desk._roll_tween.kill()
+	desk._roll_up()
+	desk._roll_tween.custom_step(1.0)
+	var rolled: float = bar.value
 	desk.handle_key(KEY_R)
+	check(rolled > 0.0 and rolled < last and not desk._roll_tween.is_valid() and is_equal_approx(bar.value, rolled), "settings: R stops the ending's roll-up where it is")
+	desk._roll_up()
+	check(is_equal_approx(bar.value, last) and not desk._roll_tween.is_valid(), "settings: reduced motion shows the last row without scrolling")
 	frame.queue_free()
 	await process_frame
 
@@ -9152,7 +9181,7 @@ func _test_desk_settings() -> void:
 	desk2.queue_free()
 	await process_frame
 	# Leave the rest of the suite at the defaults.
-	DirAccess.remove_absolute(SETTINGS_TEST_PATH)
+	DirAccess.remove_absolute(settings_test_path)
 	GameSettings.load_saved()
 	GameSettings.apply_audio()
 	check(not AudioServer.is_bus_mute(0) and not GameSettings.reduced_motion, "settings: the suite goes on at the defaults")

@@ -25,6 +25,8 @@ var corner := 0.0:
 ## Reduced motion: the light stays on instead of blinking.
 var still := false:
 	set(v):
+		if v == still:
+			return
 		still = v
 		_restart()
 var _lit := true
