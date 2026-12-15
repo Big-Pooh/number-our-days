@@ -35,9 +35,13 @@
       "summary_denied": "{name} went home without it. She said she understood. She did not look as if she did.",
       "summary_concluded": "{name}'s file came to the desk already stamped. Nobody came with it."}
   ],
-  "_doc_cameos": "Recurring citizens who are NOT named files (named stays false, so Mira's rules never touch them): on every shift whose rules include `rule`, one unnamed file the rules already DENY (one already in her district first; never the file a one-death dry run of the doomed dealing would pick, so a child is never the doomed file while a cameo-rule shift has doomed <= 1, pinned by a test) takes her name, age and district. Only words change, never a number, so no verdict, score or golden plan moves. Milestone 3 'Second named citizen', slice 1 (2026-12-14): she appears; her fate lines come in slice 2.",
+  "_doc_cameos": "Recurring citizens who are NOT named files (named stays false, so Mira's rules never touch them): on every shift whose rules include `rule`, one unnamed file the rules already DENY (one already in her district first; never the file a one-death dry run of the doomed dealing would pick, so a child is never the doomed file while a cameo-rule shift has doomed <= 1, pinned by a test) takes her name, age and district. Only words change, never a number, so no verdict, score or golden plan moves. Milestone 3 'Second named citizen', slice 1 (2026-12-14): she appears; her fate lines come in slice 2. Slice 2b-i (2026-12-14 panel): age pinned (never + shift), `requests` = the requests her file prefers (a child asks for small things; a file with one is taken first, then any rule-DENY file whose request is not in `never_requests`, any rule-DENY file only when the shift has neither, so she still shows on >= 90% of her rule's shifts), `summary_denied` = the end-of-shift line when you deny her (approving her gets no new line: the cited line names her). Slice 2b-i-2 (2026-12-15): `ending_fate` = her line in the ending card's recap, shown when she came to the desk at least once and no approval of hers spent her years to 0.0 (a child is never shown dead twice: if she died, her name is already among the roll call's dead).",
   "cameos": [
-    {"id": "nell", "name": "Nell Lark", "age": 8, "district": 7, "rule": "r_district7",
+    {"id": "nell", "name": "Nell Lark", "age": 9, "district": 7, "rule": "r_district7",
+      "requests": ["sun_lamp", "dream_sleep", "festival_pass", "joy_infusion"],
+      "never_requests": ["youth_cream", "private_pod"],
+      "summary_denied": "{name} went home to District 7. She left a drawing of the dome on your desk.",
+      "ending_fate": "{name} grew up in District 7. Nobody ever finished the renovation.",
       "arc": "A child in District 7. The renovation rule denies everything her district asks for."}
   ]
 }

@@ -66,7 +66,9 @@ const RECAL_ROW_GAP := GameSkin.RECAL_ROW_GAP
 const OVERLAY_SIZE := Vector2(760, 440)
 const EMBLEM_LINE_FONT := 28  ## the ending text's blank line under the title, where the image sits (~33 px); larger breaks the protected 1280x720 worst-case ending fit
 const ROLL_MIN_H := 120.0  ## the ending card's roll call takes the room the ending text leaves, at least this
+const ROLL_ROOM_LARGE := 160.0  ## at large text the words around a longer roll call leave it this much (title and ~5 rows)
 const ROLL_FONT := GameSkin.ROLL_FONT
+const NAMED_FONT := GameSkin.NAMED_FONT
 const ROLL_COLUMNS := 2  ## 2 since Ending polish (d): "Name of District 7  -  55.0 Years of Life taken  -  Dead" wrapped in 3
 const ROLL_SCROLL_DELAY := GameSkin.ROLL_SCROLL_DELAY  ## a long roll call rolls up by itself like end credits, after this pause
 const OVERLAY_BORDER := 3
@@ -98,6 +100,12 @@ const C_ROLL_DEAD := C_INK  ## dead names stand out from the muted living ones
 const KEY_APPROVE := KEY_A
 const KEY_DENY := KEY_D
 const KEY_GLASS := KEY_G
+## The player's settings (GameSettings): these work at any moment, on every card; the start screen shows them as switches.
+const KEY_SOUND := KEY_M
+const KEY_MOTION := KEY_R
+const KEY_TEXT := KEY_T
+const NOTE_HOLD := 1.4  ## a settings key pressed mid-shift shows what it set this long,
+const NOTE_FADE := 0.4  ## then fades
 
 var sim: ShiftSim
 var case_index := 0
@@ -162,8 +170,10 @@ var _ending_emblem: EndingEmblem  ## ending card only: the ending's wordless ima
 var _sealed_room: SealedRoom  ## directive card only: the Board's dark sealed room with its blinking light (test hook)
 var _type_tween: Tween  ## the directive typing in over the sealed room (test hook)
 var _sky_tween: Tween  ## THE ending tween: the final sky, then the roll-call reveal (test hook)
+var _roll_dead: Array[String] = []  ## the roll call's dead names as listed: the widest limits its font (_fit_ending)
 var _reveal_marks: Array[int] = []  ## _roll_text.visible_characters after each dead name (test hook)
 var _reveal_named_dead := false  ## Mira's line is a death: the reveal flatlines on it
+var _rolling_up := false  ## _roll_tween is past its pause and moving the list
 var _roll_user_scrolled := false  ## the player scrolled the roll call this ending: no automatic scroll pulls it back
 var _named_revealed := false  ## _reveal_named ran for this ending (a skip calls it too, never twice)
 var _reveal_living := 0  ## the "others" count shown after the dead
@@ -175,6 +185,10 @@ var _swap_tween: Tween  ## the reveal swap's new words typing in on file 1
 var _swap_from := -1  ## where the swapped words start (visible_characters) in the last swap; -1 = none (test hook)
 var _title_screen: TitleScreen
 var crt: CrtOverlay  ## the full-screen CRT/dither pass (null when GameSkin.CRT_ON is false)
+var _note: PanelContainer  ## what a settings key just set, for a moment, in the title line
+var _note_text: Label
+var _note_tween: Tween
+var _fit_queued := false  ## _fit_texts already waits for the end of this frame
 var _heartbeat: Heartbeat
 var _stamp_sound: StampSound
 var _lounge: LoungeMusic  ## the lounge loop under every shift; its tempo is ShiftSim.tempo_bpm()
@@ -193,6 +207,8 @@ func _ready() -> void:
 	_show_intro()
 	_build_crt()  # before the title screen: the title stays the desk's last child; the CanvasLayer draws on top anyway
 	_build_title_screen()
+	GameSettings.load_saved()
+	_apply_settings()
 	# The window's close button goes through the same safe quit as the Quit button (shutdown hang follow-up).
 	get_tree().set_auto_accept_quit(false)
 
@@ -207,6 +223,149 @@ func _notification(what: int) -> void:
 func _quit_game() -> void:
 	get_viewport().gui_disable_input = true  # no silent stamps during the ~1 s wait (QA 2026-12-12)
 	ToneVoice.quit_safely(get_tree())
+
+
+# ---------- Settings ----------
+
+func _toggle_sound() -> void:
+	GameSettings.muted = not GameSettings.muted
+	_settings_changed()
+	_show_note(_title_screen.sound_button.text)
+
+
+func _toggle_motion() -> void:
+	GameSettings.reduced_motion = not GameSettings.reduced_motion
+	_settings_changed()
+	_show_note(_title_screen.motion_button.text)
+
+
+func _toggle_text() -> void:
+	GameSettings.large_text = not GameSettings.large_text
+	_settings_changed()
+	if not _overlay.visible and case_index < sim.cases.size():  # the pip legend's size is written into the file's text
+		_stop_swap_type()
+		_file_text.text = _file_bb(sim.cases[case_index], _file_level())
+	if _ending_sky.visible and not _roll_user_scrolled:  # the list gets a new length: back to its last row
+		if not _reveal_skippable():
+			_queue_roll_up()
+		elif _roll_text.visible_characters < 0:  # mid-reveal, the count line already shown: keep it in view
+			get_tree().process_frame.connect(_reveal_others, CONNECT_ONE_SHOT)  # once the new sizes are laid out
+	_show_note(_title_screen.text_button.text)
+
+
+## Says what a settings key just set. Nothing on the start screen: its switches already say it.
+func _show_note(words: String) -> void:
+	if _title_screen.is_open:
+		return
+	if _note_tween:
+		_note_tween.kill()
+	_note_text.text = words
+	TextFit.set_size(_note_text, "font_size", GameSkin.BUTTON_FONT if GameSettings.large_text else GameSkin.LABEL_FONT)
+	_note.reset_size()
+	var w := _window.get_global_rect()
+	_note.global_position = Vector2(w.position.x - GAP - _note.size.x, w.get_center().y - _note.size.y / 2.0)
+	if _ending_sky.visible:  # the ending card covers the title line: its bottom left corner is empty
+		_note.global_position = _overlay.get_global_rect().end - Vector2(_overlay.size.x - MARGIN, MARGIN + _note.size.y)
+	_note.modulate.a = 1.0
+	_note.visible = true
+	_note_tween = create_tween()
+	_note_tween.tween_interval(NOTE_HOLD)
+	_note_tween.tween_property(_note, "modulate:a", 0.0, NOTE_FADE)
+	_note_tween.tween_callback(func() -> void: _note.visible = false)
+
+
+## Asks for _fit_texts at the end of this frame, when texts and layout are in place (before anything is drawn).
+## Called whenever a sized text, or the room it has, changes.
+func _request_fit() -> void:
+	if not _fit_queued:
+		_fit_queued = true
+		_fit_texts.call_deferred()
+
+
+## Large text (TextFit): each text takes the largest size its room allows; at normal text size nothing changes.
+## The stamps, the pips, the title line, the bottom line (no width to spare) and the ending's button keep their size.
+func _fit_texts() -> void:
+	_fit_queued = false
+	TextFit.rich(_file_text, GameSkin.FILE_FONT, GameSkin.FILE_FONT_LARGE, _file_text.size.y)
+	TextFit.rich(_rules_text, GameSkin.LABEL_FONT, GameSkin.RULES_FONT_LARGE, _rules_text.size.y)
+	TextFit.label(_glass_text, GameSkin.LABEL_FONT, GameSkin.GLASS_FONT_LARGE, _glass_view.size.y - (GLASS_DENIED_H if _glass_denied.visible else 0.0))
+	TextFit.label(_glass_denied, GameSkin.GLASS_DENIED_FONT, GameSkin.GLASS_DENIED_FONT_LARGE, GLASS_DENIED_H)
+	TextFit.buttons([_glass_btn], GameSkin.BUTTON_FONT, GameSkin.BUTTON_FONT_LARGE, _glass_view.size.x)
+	TextFit.rich(_citation_text, GameSkin.SLIP_FONT, GameSkin.SLIP_FONT_LARGE, CITATION_H - _citation.get_theme_stylebox("panel").get_minimum_size().y)
+	var full := _ending_sky.visible
+	TextFit.buttons(_overlay_buttons.get_children(), GameSkin.BUTTON_FONT, GameSkin.BUTTON_FONT if full else GameSkin.BUTTON_FONT_LARGE, OVERLAY_SIZE.x - 2.0 * MARGIN)
+	if full:
+		if _overlay.is_visible_in_tree():  # a hidden card has no layout to measure; showing it lays it out and asks again
+			_fit_ending()
+	else:
+		TextFit.rich(_overlay_text, GameSkin.CARD_FONT, GameSkin.CARD_FONT_LARGE, _overlay_text.size.y)
+
+
+## The ending card at large text (backlog "Settings", slice 3): no words on it are smaller than one floor size, the
+## biggest that leaves the button on the card and the roll call its room, so the smallest words grow first and the
+## ending's own text only when all the rest has caught up. The roll call scrolls, so a longer one is also held by
+## its width: no cell may wrap (_scroll_to_dead_row counts rows).
+func _fit_ending() -> void:
+	var floor_size := GameSkin.CARD_FONT_LARGE if GameSettings.large_text else 0
+	_size_ending(floor_size)
+	while floor_size > ROLL_FONT and _ending_height() > size.y - 2.0 * MARGIN:
+		floor_size -= 1
+		_size_ending(floor_size)
+	if not _roll_text.fit_content:  # a short list gives the room it does not need to the words around it
+		_roll_text.custom_minimum_size.y = minf(ROLL_MIN_H, _roll_text.get_content_height()) if GameSettings.large_text else ROLL_MIN_H
+
+
+func _size_ending(floor_size: int) -> void:
+	TextFit.set_table(_roll_text, _roll_size(floor_size), ROLL_FONT)
+	var small := maxi(RECAP_FONT, floor_size)
+	TextFit.set_rich(_roll_payoff, small, RECAP_FONT)
+	TextFit.set_rich(_roll_named, maxi(NAMED_FONT, floor_size), NAMED_FONT)
+	TextFit.set_inline(_roll_named, small)
+	TextFit.set_rich(_overlay_text, maxi(GameSkin.CARD_FONT, floor_size), GameSkin.CARD_FONT)
+	TextFit.set_inline(_overlay_text, small, EMBLEM_LINE_FONT)
+
+
+## The roll call's size for this floor: at most what keeps its widest name on one line of its column.
+func _roll_size(floor_size: int) -> int:
+	var font := _roll_text.get_theme_font("normal_font")
+	var column := (_roll_text.size.x - _roll_text.get_v_scroll_bar().get_combined_minimum_size().x) / ROLL_COLUMNS - GAP
+	var s := maxi(ROLL_FONT, floor_size)
+	while s > ROLL_FONT and _roll_dead.any(func(l: String) -> bool: return font.get_string_size(l, HORIZONTAL_ALIGNMENT_LEFT, -1, s).x > column):
+		s -= 1
+	return s
+
+
+## The height the ending card needs at its present sizes, the roll call at most ROLL_ROOM_LARGE of it.
+func _ending_height() -> float:
+	var h := _overlay.get_theme_stylebox("panel").get_minimum_size().y + _overlay_buttons.get_combined_minimum_size().y
+	for t: RichTextLabel in [_roll_text, _roll_payoff, _roll_named, _overlay_text]:
+		if t.visible:
+			var need := float(t.get_content_height())
+			h += GAP + (minf(need, ROLL_ROOM_LARGE) if t == _roll_text else need)
+	return h
+
+
+func _settings_changed() -> void:
+	GameSettings.save()  # a failed save (e.g. a private browser window) only costs the next session's choice
+	_apply_settings()
+
+
+## Puts GameSettings to work at once, whatever is on screen. Reduced motion stops what moves, shakes or flickers
+## (stamp slam, shake, tilt, sliding files, lamp, sealed-room light, robot, roll-up); fades and typing stay: they
+## carry the order things are told in. Nothing here touches the sim, and no wait gets shorter or longer.
+func _apply_settings() -> void:
+	GameSettings.apply_audio()
+	var still := GameSettings.reduced_motion
+	_lamp.still = still
+	_sealed_room.still = still
+	_interlude.still = still
+	if still:
+		_stop_shake()
+		_stop_tilt()
+		if _rolling_up and _roll_tween:
+			_roll_tween.kill()  # stops where it is; a roll-up still in its pause keeps waiting (_roll_up decides then)
+	_title_screen.show_settings(GameSettings.muted, still, GameSettings.large_text)
+	_request_fit()
 
 
 # ---------- UI construction ----------
@@ -304,7 +463,7 @@ func _build_ui() -> void:
 	_glass_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_glass_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_glass_view.add_child(_glass_text)
-	_glass_denied = _label("", 15)
+	_glass_denied = _label("", GameSkin.GLASS_DENIED_FONT)
 	_glass_denied.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_glass_denied.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	_glass_denied.offset_top = -GLASS_DENIED_H
@@ -401,12 +560,12 @@ func _build_ui() -> void:
 	_roll_payoff.scroll_active = false
 	_roll_payoff.visible = false
 	ov.add_child(_roll_payoff)
-	_roll_named = _rich(18)
+	_roll_named = _rich(NAMED_FONT)
 	_roll_named.fit_content = true
 	_roll_named.scroll_active = false
 	_roll_named.visible = false
 	ov.add_child(_roll_named)
-	_overlay_text = _rich(20)
+	_overlay_text = _rich(GameSkin.CARD_FONT)
 	_overlay_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	# Lay the whole text out before typing it in, so centred lines never shift as characters appear (QA 12-13).
 	_overlay_text.visible_characters_behavior = TextServer.VC_CHARS_AFTER_SHAPING
@@ -432,6 +591,31 @@ func _build_ui() -> void:
 	_overlay_buttons.add_theme_constant_override("separation", GAP)
 	ov.add_child(_overlay_buttons)
 	add_child(_overlay)
+	_build_note()
+	for c: Control in [_file_text, _rules_text, _glass_view]:  # none of these grows with its text
+		c.resized.connect(_request_fit)
+	# The slip's height, and the ending text's, follow their words, so only a new width asks again: a height would
+	# ask for ever (trying a size out resizes them). On the centred cards a new height means a new room. (A window that
+	# only changes height refits the ending card through the desk's own texts behind it, which resize too.)
+	for t: RichTextLabel in [_citation_text, _overlay_text]:
+		var last := [Vector2(-1.0, -1.0)]
+		t.resized.connect(func() -> void:
+			var new_room: bool = t.size.x != last[0].x or (not t.fit_content and t.size.y != last[0].y)
+			last[0] = t.size
+			if new_room:
+				_request_fit())
+
+
+## The settings note: in the title line between the words and the window, or in the ending card's
+## bottom left corner (_show_note places it), above any card.
+func _build_note() -> void:
+	_note = PanelContainer.new()
+	_note.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameSkin.style_note(_note)
+	_note_text = _label("", GameSkin.LABEL_FONT)
+	_note.add_child(_note_text)
+	_note.visible = false
+	add_child(_note)
 
 
 ## A small grey slot in the desk's top-right corner (outside the layout, so nothing moves): once a named
@@ -471,6 +655,9 @@ func _build_title_screen() -> void:
 	_title_screen.setup(sim.content["shifts"].get("title_screen", {}), not OS.has_feature("web"))
 	_title_screen.begin_pressed.connect(_close_title)
 	_title_screen.quit_pressed.connect(_quit_game)
+	_title_screen.sound_pressed.connect(_toggle_sound)
+	_title_screen.motion_pressed.connect(_toggle_motion)
+	_title_screen.text_pressed.connect(_toggle_text)
 	add_child(_title_screen)
 
 
@@ -493,7 +680,7 @@ func _build_file_slot() -> void:
 	_shake.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_shake.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_file_slot.add_child(_shake)
-	_file_text = _rich(20)
+	_file_text = _rich(GameSkin.FILE_FONT)
 	_file_text.visible_characters_behavior = TextServer.VC_CHARS_AFTER_SHAPING  # the swap types in without re-wrapping lines
 	_file_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# From calibration "years" the price is a link: hovering or clicking it plays a heartbeat.
@@ -521,7 +708,7 @@ func _build_file_slot() -> void:
 	_file_card.mouse_entered.connect(_touch_file)
 	_file_card.mouse_exited.connect(_untilt_if_left)
 	_shake.add_child(_file_card)
-	_ghost_text = _rich(20)
+	_ghost_text = _rich(GameSkin.FILE_FONT)
 	_ghost_text.scroll_active = false
 	_ghost_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_ghost_portrait = _portrait(PORTRAIT_SIZE)
@@ -580,6 +767,7 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 		_ghost_tween.kill()
 	var col := C_DEAD if dead else (C_GOOD if verdict == "approve" else C_DENY)
 	_ghost_text.text = old_text
+	TextFit.copy_rich(_file_text, _ghost_text)
 	_ghost_portrait.visible = old_wear >= 0.0
 	_ghost_portrait.dead = dead
 	if old_wear >= 0.0:
@@ -594,11 +782,12 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 	_stamp_mark.pivot_offset = _stamp_mark.size / 2.0
 	# The mark slams down from up to 1.8x, never wider than the file (CONCLUDED is a long word).
 	_slam_from = clampf(_file_slot.size.x / maxf(_stamp_mark.size.x, 1.0), 1.0, SLAM_SCALE)
-	if verdict == "concluded":  # pre-stamped: the mark is already down, the file only leaves
+	var flat := verdict == "concluded" or GameSettings.reduced_motion  # no slam, no squash
+	if flat:  # pre-stamped: the mark is already down, the file only leaves
 		_slam_from = 1.0
 	# It lands squashed (wider and flatter, never wider than the file), then springs back during the hold.
 	_squash_to = Vector2(clampf(_file_slot.size.x / maxf(_stamp_mark.size.x, 1.0), 1.0, SQUASH.x), SQUASH.y)
-	if verdict == "concluded":
+	if flat:
 		_squash_to = Vector2.ONE
 	_stamp_mark.scale = Vector2(_slam_from, _slam_from)
 	_stamp_mark.modulate.a = 1.0 if verdict == "concluded" else 0.0  # a pre-inked mark never blinks
@@ -606,11 +795,11 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 	_ghost_tween.tween_property(_stamp_mark, "scale", _squash_to, SLAM_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	_ghost_tween.parallel().tween_property(_stamp_mark, "modulate:a", 1.0, SLAM_TIME * 0.6)
 	_ghost_tween.tween_property(_stamp_mark, "scale", Vector2.ONE, GHOST_HOLD).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	var away := Vector2(-_file_slot.size.x * 0.35, 30.0)
+	var away := Vector2.ZERO if GameSettings.reduced_motion else Vector2(-_file_slot.size.x * 0.35, 30.0)  # reduced: it only fades
 	_ghost_tween.tween_property(_file_ghost, "position", away, GHOST_TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	_ghost_tween.parallel().tween_property(_file_ghost, "modulate:a", 0.0, GHOST_TIME)
 	_ghost_tween.tween_callback(func(): _file_ghost.visible = false)
-	if verdict != "concluded":
+	if verdict != "concluded" and not GameSettings.reduced_motion:
 		_bump(_approve if verdict == "approve" else _deny)
 		_shake_desk(SLAM_TIME, SHAKE_DEAD if dead else 1.0)
 
@@ -629,6 +818,7 @@ func _shake_desk(delay: float, strength: float) -> void:
 func _tilt_card(on: bool) -> void:
 	if _tilt_tween:
 		_tilt_tween.kill()
+	on = on and not GameSettings.reduced_motion
 	_file_card.pivot_offset = _file_card.size / 2.0
 	_tilt_tween = create_tween()
 	_tilt_tween.tween_property(_file_card, "rotation_degrees", TILT_DEG if on else 0.0, TILT_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
@@ -721,7 +911,7 @@ func _pip_legend(c: Dictionary, level := "") -> String:
 			ring = ""  # shape not cached (tag's fallback): keep the old small muted letter instead
 		else:
 			legend = legend.substr(ShiftSim.PIP_STAKE.length())
-	return "   %s[font_size=%d][color=#%s]%s[/color][/font_size]" % [ring, LEGEND_FONT, C_RECAP.to_html(false), _bb_escape(legend)]
+	return "   %s[font_size=%d][color=#%s]%s[/color][/font_size]" % [ring, GameSkin.LEGEND_FONT_LARGE if GameSettings.large_text else LEGEND_FONT, C_RECAP.to_html(false), _bb_escape(legend)]
 
 
 ## The next file slides in from the right (under the ghost, if one is leaving).
@@ -729,7 +919,7 @@ func _slide_in_card(delay: float) -> void:
 	if _card_tween:
 		_card_tween.kill()
 	_stop_tilt()
-	_file_card.position = Vector2(maxf(_file_slot.size.x, 200.0) * 0.5, 0.0)
+	_file_card.position = Vector2.ZERO if GameSettings.reduced_motion else Vector2(maxf(_file_slot.size.x, 200.0) * 0.5, 0.0)
 	_file_card.modulate.a = 0.0
 	_card_tween = create_tween()
 	_card_tween.tween_interval(delay)
@@ -760,7 +950,7 @@ func _build_citation_slip() -> void:
 	_citation = PanelContainer.new()
 	_citation.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	_citation.add_theme_stylebox_override("panel", GameSkin.citation_box(PAD * 0.75))
-	_citation_text = _rich(15)
+	_citation_text = _rich(GameSkin.SLIP_FONT)
 	_citation_text.fit_content = true
 	_citation_text.scroll_active = false
 	_citation_text.add_theme_color_override("default_color", C_CITATION)
@@ -786,6 +976,7 @@ func _show_citation(slip: Dictionary, file_no: int) -> void:
 		_citation.visible = false
 		return
 	_citation_text.text = _citation_bbcode(slip, file_no)
+	_request_fit()
 	_citation.visible = true
 	_citation.modulate.a = 0.0
 	_citation_tween = create_tween()
@@ -964,11 +1155,20 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-## Maps a keycode to the button it presses. Returns true if a button was pressed.
+## Maps a keycode to the button it presses (M, R and T: the settings switches). Returns true if a button was pressed.
 ## Test hook: tests/run_tests.gd calls this directly.
 ## Note for tests: right after _ready the start screen is open, so the first Enter presses Begin
 ## (it reveals shift 1's intro card); call _show_intro or _begin_cases to skip it.
 func handle_key(keycode: Key) -> bool:
+	if keycode == KEY_SOUND:
+		_toggle_sound()
+		return true
+	if keycode == KEY_MOTION:
+		_toggle_motion()
+		return true
+	if keycode == KEY_TEXT:
+		_toggle_text()
+		return true
 	if _title_screen and _title_screen.is_open:
 		if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
 			return _press(_title_screen.begin_button)
@@ -1015,6 +1215,7 @@ func _set_overlay_full(on: bool) -> void:
 	_overlay.offset_right = -MARGIN if on else OVERLAY_SIZE.x / 2.0
 	_overlay.offset_top = MARGIN if on else -OVERLAY_SIZE.y / 2.0
 	_overlay.offset_bottom = -MARGIN if on else OVERLAY_SIZE.y / 2.0
+	_request_fit()  # every card opens here; its words and buttons are in place by the end of the frame
 	_roll_text.visible = on
 	_roll_payoff.visible = on
 	_roll_named.visible = on
@@ -1106,6 +1307,7 @@ func _show_case() -> void:
 	var concluded := sim.is_concluded(c)
 	_stop_swap_type()
 	_file_text.text = _file_bb(c, _file_level())
+	_request_fit()
 	_file_portrait.visible = bool(c["named"])
 	_file_portrait.dead = concluded
 	if c["named"]:
@@ -1174,6 +1376,7 @@ func _touch_file() -> void:
 	if was != "" and case_index < sim.cases.size():
 		var before := _file_text.get_parsed_text()
 		_file_text.text = _file_bb(sim.cases[case_index])
+		_request_fit()
 		# Only the swapped words type in: everything before the first changed character stays on the page.
 		var after := _file_text.get_parsed_text()
 		var at := 0
@@ -1311,6 +1514,7 @@ func _refresh_glass(text: String, portrait_wear := -1.0, denied := "", portrait_
 	_glass_denied.text = denied
 	_glass_denied.visible = denied != ""
 	_glass_text.offset_bottom = -GLASS_DENIED_H if _glass_denied.visible else 0.0
+	_request_fit()
 
 
 func _show_directive() -> void:
@@ -1409,6 +1613,9 @@ func _show_summary() -> void:
 	var named := sim.named_summary_lines()
 	if not named.is_empty():
 		txt += "\n\n[i]%s[/i]" % _bb_escape("\n".join(named))
+	var cameo := sim.cameo_summary_lines()  # Nell Lark, when denied this shift: her own italic line after Mira's
+	if not cameo.is_empty():
+		txt += ("\n" if not named.is_empty() else "\n\n") + "[i]%s[/i]" % _bb_escape("\n".join(cameo))
 	_overlay_text.text = txt + "[/center]"
 	_interlude.open(sim.smog())  # between shifts, the robot sweeps outside behind the card
 	_lounge.duck(_interlude.is_open)  # outside the dome: (nearly) silence while the robot sweeps
@@ -1437,6 +1644,7 @@ func _show_ending() -> void:
 	# "Your choices": what the clerk did, so the ending reads as a consequence (data/endings.json recap).
 	var lines := sim.recap()
 	lines.append_array(sim.flag_recap())
+	lines.append_array(sim.cameo_fate_lines())  # Nell Lark's fate, last in the recap (slice 2b-i-2)
 	if not lines.is_empty():
 		var title := String(sim.content["endings"].get("recap", {}).get("title", ""))
 		txt += "\n[center][color=#%s][font_size=%d]%s%s[/font_size][/color][/center]" % [C_RECAP.to_html(false), RECAP_FONT, ("[b]%s[/b]\n" % _bb_escape(title)) if title != "" else "", _bb_escape("\n".join(lines))]
@@ -1589,10 +1797,17 @@ func _finish_reveal() -> void:
 		_heartbeat.stop()
 	_reveal_named()  # a skip still lets a dead Mira flatline (once)
 	if _roll_tween and _roll_tween.is_valid():
+		_queue_roll_up()
+
+
+## Rolls the list up after the usual pause (an earlier roll-up, waiting or moving, gives way).
+func _queue_roll_up() -> void:
+	if _roll_tween:
 		_roll_tween.kill()
-		_roll_tween = create_tween()
-		_roll_tween.tween_interval(ROLL_SCROLL_DELAY)
-		_roll_tween.tween_callback(_roll_up)
+	_rolling_up = false
+	_roll_tween = create_tween()
+	_roll_tween.tween_interval(ROLL_SCROLL_DELAY)
+	_roll_tween.tween_callback(_roll_up)
 
 
 ## The ending card's words, faded in over the final sky (the buttons are not among them).
@@ -1610,6 +1825,8 @@ func _show_roll_call(rc: Dictionary) -> void:
 	_roll_payoff.text = ""
 	_roll_named.text = ""
 	_roll_text.visible_characters = -1
+	_request_fit()
+	_roll_dead.clear()
 	_reveal_marks.clear()
 	_reveal_living = 0
 	_reveal_named_dead = false
@@ -1631,6 +1848,7 @@ func _show_roll_call(rc: Dictionary) -> void:
 			dead_lines.append(String(lines[i]))
 		else:
 			living_lines.append(String(lines[i]))
+	_roll_dead = dead_lines
 	_reveal_living = living_lines.size()
 	# No dead names: the list is just the title and the count, so it shrinks to fit and leaves no gap (QA 12-09).
 	_roll_text.size_flags_vertical = Control.SIZE_EXPAND_FILL if not dead_lines.is_empty() else Control.SIZE_SHRINK_BEGIN
@@ -1672,6 +1890,7 @@ func _show_roll_call(rc: Dictionary) -> void:
 		if i < fates.size() and String(fates[i]) != "":
 			named_txt += "\n[i][font_size=%d]%s[/font_size][/i]" % [RECAP_FONT, _bb_escape(String(fates[i]))]
 	_roll_named.text = "[center]%s[/center]" % named_txt
+	_rolling_up = false
 	_roll_tween = create_tween()
 	_roll_tween.tween_interval(_reveal_total() + ROLL_SCROLL_DELAY)  # counted from when the whole reveal is in
 	_roll_tween.tween_callback(_roll_up)
@@ -1683,6 +1902,10 @@ func _roll_up() -> void:
 	var over := bar.max_value - bar.page - bar.value
 	if over <= 1.0 or not _roll_text.visible:
 		return
+	if GameSettings.reduced_motion:  # same last row, without the scroll (no key scrolls the list)
+		bar.value = bar.max_value - bar.page
+		return
+	_rolling_up = true
 	_roll_tween = create_tween()
 	_roll_tween.tween_property(bar, "value", bar.max_value - bar.page, over * ROLL_SCROLL_PER_PX)
 

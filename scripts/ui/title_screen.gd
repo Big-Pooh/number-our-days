@@ -6,12 +6,17 @@ extends Control
 
 signal begin_pressed
 signal quit_pressed
+signal sound_pressed
+signal motion_pressed
+signal text_pressed
 
 ## Palette lives in scripts/ui/skin.gd (GameSkin; backlog "Skin layer", slice 2a); these names stay.
 const C_INK := GameSkin.INK
 const C_ACCENT := GameSkin.ACCENT
 const FADE_IN := 0.6
 const FADE_OUT := 0.35
+const SETTING_SIZE := Vector2(210, 32)
+const SETTING_MARGIN := 24
 
 ## The dome scene, as fractions of the screen. Towers: [centre x, width, height] (inside the dome).
 const HORIZON := 0.8
@@ -33,15 +38,21 @@ const ARC_STEPS := 48
 var is_open := true
 var begin_button: Button
 var quit_button: Button
+var sound_button: Button  ## small switches, bottom right; show_settings() writes their words
+var motion_button: Button
+var text_button: Button
 var title_label: Label
 var art: Node2D
 var _row: HBoxContainer
+var _settings: VBoxContainer
+var _text: Dictionary = {}
 var _polys: Array[Polygon2D] = []
 var _tween: Tween
 
 
 ## text: the "title_screen" dict from data/shifts.json. can_quit: false on the web (no window to close).
 func setup(text: Dictionary, can_quit: bool) -> void:
+	_text = text
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	art = Node2D.new()
@@ -76,14 +87,36 @@ func setup(text: Dictionary, can_quit: bool) -> void:
 	quit_button.visible = can_quit
 	row.add_child(quit_button)
 
+	_settings = VBoxContainer.new()
+	_settings.add_theme_constant_override("separation", 6)
+	_settings.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_settings.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_settings.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_settings.offset_right = -SETTING_MARGIN
+	_settings.offset_bottom = -SETTING_MARGIN
+	add_child(_settings)
+	sound_button = _setting_button(sound_pressed)
+	motion_button = _setting_button(motion_pressed)
+	text_button = _setting_button(text_pressed)
+	show_settings(false, false, false)
+
 	_layout_art()
 	resized.connect(_layout_art)
 	# The art covers the desk from frame 0; only the words fade in.
 	title_label.modulate.a = 0.0
 	row.modulate.a = 0.0
+	_settings.modulate.a = 0.0
 	_tween = create_tween()
 	_tween.tween_property(title_label, "modulate:a", 1.0, FADE_IN)
 	_tween.parallel().tween_property(row, "modulate:a", 1.0, FADE_IN)
+	_tween.parallel().tween_property(_settings, "modulate:a", 1.0, FADE_IN)
+
+
+## Writes what the switches are set to now (words in data "title_screen"; the keys work all game long).
+func show_settings(muted: bool, reduced_motion: bool, large_text: bool) -> void:
+	sound_button.text = "%s  (M)" % String(_text.get("sound_off" if muted else "sound_on", "Sound"))
+	motion_button.text = "%s  (R)" % String(_text.get("motion_reduced" if reduced_motion else "motion_full", "Motion"))
+	text_button.text = "%s  (T)" % String(_text.get("text_large" if large_text else "text_normal", "Text"))
 
 
 ## Fades out and stops taking input at once (the desk underneath is live immediately).
@@ -94,7 +127,10 @@ func close() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	begin_button.disabled = true
 	quit_button.disabled = true
-	for c: Control in [_row, begin_button, quit_button, title_label]:
+	sound_button.disabled = true
+	motion_button.disabled = true
+	text_button.disabled = true
+	for c: Control in [_row, begin_button, quit_button, title_label, _settings, sound_button, motion_button, text_button]:
 		c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if _tween:
 		_tween.kill()
@@ -149,6 +185,15 @@ static func _ellipse(c: Vector2, r: Vector2, a0: float, a1: float) -> PackedVect
 		var a := lerpf(a0, a1, float(i) / ARC_STEPS)
 		pts.append(c + Vector2(cos(a) * r.x, sin(a) * r.y))
 	return pts
+
+
+func _setting_button(sig: Signal) -> Button:
+	var b := _button("", false)
+	b.custom_minimum_size = SETTING_SIZE
+	b.add_theme_font_size_override("font_size", GameSkin.TITLE_SETTING_FONT)
+	b.pressed.connect(func(): sig.emit())
+	_settings.add_child(b)
+	return b
 
 
 func _button(text: String, primary: bool) -> Button:

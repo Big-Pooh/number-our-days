@@ -26,6 +26,19 @@ const PAD := 16
 ## Default font sizes the desk uses for its widgets (the Theme carries them for slice 2).
 const BUTTON_FONT := 18
 const LABEL_FONT := 16
+## Large text (TextFit): the size each text aims for; its normal size is the one it is built with.
+const FILE_FONT := 20
+const FILE_FONT_LARGE := 25
+const CARD_FONT := 20
+const CARD_FONT_LARGE := 25
+const RULES_FONT_LARGE := 20
+const GLASS_FONT_LARGE := 20
+const GLASS_DENIED_FONT := 15
+const GLASS_DENIED_FONT_LARGE := 19
+const SLIP_FONT := 15
+const SLIP_FONT_LARGE := 19
+const BUTTON_FONT_LARGE := 22
+const LEGEND_FONT_LARGE := 18
 
 ## Title screen (title_screen.gd keeps its names as aliases): the pastel dome and its buttons.
 const TITLE_SKY_TOP := Color("#f6d6df")
@@ -36,6 +49,7 @@ const TITLE_DOME_FILL := Color(1, 1, 1, 0.28)
 const TITLE_DOME_RIM := Color(1, 1, 1, 0.75)
 const TITLE_TOWERS: Array[Color] = [Color("#bfe3f0"), Color("#e7c6e8"), Color("#c9e4c5"), Color("#f1c6d3")]
 const TITLE_BUTTON_FONT := 22
+const TITLE_SETTING_FONT := 16  ## the small sound / motion / text switches in the start screen's corner
 const TITLE_BUTTON_BORDER := 3
 const TITLE_BUTTON_CORNER := 8
 
@@ -67,6 +81,7 @@ const RECAP_FONT := 16
 const STAMP_FONT := 26
 const CONSEQUENCE_FONT := 18  ## the consequence line; the largest size the 1280x720 one-line fit allows
 const ROLL_FONT := 14
+const NAMED_FONT := 18  ## the named citizen's line under the roll call
 const PIP_PX := 12  ## a Vitality pip shape's size on the file (art pass slice 2b; the 20 px text's "•" is ~7 px)
 
 ## Feel timings (seconds) and motion. The sim is updated instantly; these only animate what you see.
@@ -209,6 +224,11 @@ static func title_button_boxes(primary: bool) -> Dictionary[String, StyleBoxFlat
 ## A title-screen button's text colour in every state.
 static func title_button_font(primary: bool) -> Color:
 	return Color.WHITE if primary else INK
+
+
+## The settings note's box (desk._build_note): the concluded slot's small grey tag.
+static func style_note(p: PanelContainer) -> void:
+	p.add_theme_stylebox_override("panel", concluded_box(PAD * 0.75, 4))
 
 
 ## A desk Label's font size and ink (desk._label calls this; slice 2b moved the per-node overrides here).

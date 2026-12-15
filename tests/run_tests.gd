@@ -16,12 +16,14 @@ const REQUEST_LABEL_BUDGET_PX := 340.0
 ## Run tools/test.sh with an outer timeout above this (e.g. 600 s) so the watchdog can speak first.
 const SUITE_WATCHDOG_S := 300.0
 const SuiteWatchdog := preload("res://tests/suite_watchdog.gd")
+const PlausiblePlayer := preload("res://tests/plausible_player.gd")
 
 var passed := 0
 var failed := 0
 var content: Dictionary
 var _watchdog := SuiteWatchdog.new()
 var _suite_start_ms := 0
+var settings_test_path := "user://test_settings_%d.cfg" % OS.get_process_id()  # per process: suites may overlap
 
 
 func _initialize() -> void:
@@ -36,6 +38,8 @@ func _finalize() -> void:
 
 
 func _run() -> void:
+	GameSettings.path = settings_test_path  # never the real player's settings (a muted or reduced-motion dev machine)
+	DirAccess.remove_absolute(settings_test_path)
 	content = Content.load_all(true)
 	_test_content()
 	_test_rules()
@@ -46,6 +50,7 @@ func _run() -> void:
 	_test_balance_pass()
 	_test_endings_honesty()
 	_test_reachability_sweep()
+	_test_plausible_players()
 	_test_honest_fallbacks()
 	await _test_boot()
 	await _test_desk_citation()
@@ -125,6 +130,9 @@ func _run() -> void:
 	_test_unnamed_death_dealing()
 	_test_cameo_child()
 	_test_cameo_roll_call()
+	await _test_cameo_roll_merge()
+	await _test_cameo_summary()
+	await _test_cameo_fate()
 	await _test_citation_reserved_space()
 	await _test_worst_case_file_fit()
 	await _test_label_budget()
@@ -154,6 +162,10 @@ func _run() -> void:
 	await _test_desk_your_clock()
 	_test_desk_window_pure()
 	await _test_desk_window()
+	_test_settings_pure()
+	await _test_desk_settings()
+	await _test_desk_large_text()
+	await _test_large_text_ending()
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
@@ -162,6 +174,7 @@ func _run() -> void:
 	_test_ending_polish_texts()
 	_test_ending_card_words()
 	_test_playtest2_copy()
+	_test_narrative_pass()
 	await _test_no_stranger_card()
 	_test_ending_label_honesty()
 	_test_compliance_floor_measure()
@@ -906,6 +919,73 @@ func _start_years_mira() -> float:
 		if String(n["id"]) == "mira":
 			return float(n["years_left"])
 	return -1.0
+
+
+# ---------- plausible players (Milestone 4, Endings tuning) ----------
+
+## The sweeps above use perfect, single-minded bots. These six play like people (tests/plausible_player.gd:
+## misread files, uneven curiosity, mixed directives, their own line for "too few years") and each must still
+## reach the ending that fits them on a solid share of runs. Floors sit under the rates measured 2026-12-15 over 1000 seeds.
+func _test_plausible_players() -> void:
+	const SEEDS := 200
+	const PLAYER_SEED := 5000  # offset, so a player's dice never mirror the sim's
+	var floors := {  # ending id: minimum runs of SEEDS (measured share of 1000 runs)
+		"whistleblower": 175,  # 94%: the rest looked into the Glass fewer than twice (Dead Air)
+		"caretaker": 175,  # 96%
+		"dead_air": 195,  # 100%
+		"empty_tray": 130,  # 75%: the rest kept enough conscience to end Caretaker
+		"rubber_stamp": 95,  # 58%: the rest keep compliance >= 0 and earn the seat
+		"model_employee": 195,  # 100%
+	}
+	for e: Dictionary in content["endings"]["endings"]:
+		var id := String(e["id"])
+		if not bool(e.get("in_slice", false)):
+			continue
+		var key := "plausible_" + id
+		check(PlausiblePlayer.PERSONAS.has(key) and floors.has(id), "plausible players: in-slice ending %s has a persona and a floor" % id)
+		if not PlausiblePlayer.PERSONAS.has(key) or not floors.has(id):
+			continue
+		var persona: Dictionary = PlausiblePlayer.PERSONAS[key]
+		check((persona["directives"] as Array).size() == SLICE_DAYS, "plausible players: %s answers every shift's directive" % key)
+		var hits := 0
+		var slips := 0
+		var unknown := 0
+		var plans := {}
+		for s in SEEDS:
+			var r: Dictionary = PlausiblePlayer.run(content, s, persona, PLAYER_SEED + s)
+			hits += 1 if String(r["ending"]) == id else 0
+			slips += int(r["slips"])
+			unknown += int(r["unknown"])
+			plans[str(r["directives"])] = true
+		check(hits >= int(floors[id]), "plausible players: %s reaches %s on >= %d of %d seeds (got %d)" % [key, id, floors[id], SEEDS, hits])
+		check(unknown == 0, "plausible players: every directive option %s picks exists (%d do not)" % [key, unknown])
+		check(slips >= SEEDS, "plausible players: %s misreads at least one file a run on average (got %d in %d runs)" % [key, slips, SEEDS])
+		check(plans.size() > 1, "plausible players: %s does not answer every run alike (%d plans)" % [key, plans.size()])
+		print("  measured: %s -> %s on %d of %d seeds" % [key, id, hits, SEEDS])  # for docs/DAILY.md
+	# Caring is what earns Caretaker: the same clerk who never weighs years gets there far less often.
+	var careless: Dictionary = (PlausiblePlayer.PERSONAS["plausible_caretaker"] as Dictionary).duplicate(true)
+	careless["cares_from"] = 0
+	var kind_hits := 0
+	var careless_hits := 0
+	var spared := 0
+	for s in SEEDS:
+		var kind: Dictionary = PlausiblePlayer.run(content, s, PlausiblePlayer.PERSONAS["plausible_caretaker"], PLAYER_SEED + s)
+		spared += int(kind["spared"])
+		kind_hits += 1 if String(kind["ending"]) == "caretaker" else 0
+		careless_hits += 1 if String(PlausiblePlayer.run(content, s, careless, PLAYER_SEED + s)["ending"]) == "caretaker" else 0
+	check(spared > 0, "plausible players: the caretaker spares files the rules allow (got %d)" % spared)
+	check(careless_hits * 2 < kind_hits, "plausible players: without caring, the same clerk reaches Caretaker less than half as often (%d vs %d of %d)" % [careless_hits, kind_hits, SEEDS])
+	print("  measured: plausible_caretaker without caring -> caretaker on %d of %d seeds" % [careless_hits, SEEDS])
+	# Looking is what earns Whistleblower: the same clerk who never peeks broadcasts something nobody can read.
+	var blind: Dictionary = (PlausiblePlayer.PERSONAS["plausible_whistleblower"] as Dictionary).duplicate(true)
+	blind["peek"] = 0.0
+	var blind_air := 0
+	for s in SEEDS:
+		blind_air += 1 if String(PlausiblePlayer.run(content, s, blind, PLAYER_SEED + s)["ending"]) == "dead_air" else 0
+	check(blind_air == SEEDS, "plausible players: without looking into the Glass, the same clerk always ends Dead Air (%d of %d)" % [blind_air, SEEDS])
+	# Same seeds, same run (a failure above can be replayed).
+	var again: Dictionary = PlausiblePlayer.PERSONAS["plausible_caretaker"]
+	check(PlausiblePlayer.run(content, 3, again, 9) == PlausiblePlayer.run(content, 3, again, 9), "plausible players: a run repeats exactly for the same seeds")
 
 
 # ---------- boot smoke ----------
@@ -4245,9 +4325,8 @@ func _test_deny_under_tips() -> void:
 ## the District 7 rule. Only words change: a twin run on the same seed without cameos deals the same
 ## numbers, the same verdicts and ends on the same scores (so the golden replay cannot move).
 ## Second named citizen, slice 2 (a, history half)+(f): her decisions carry "cameo" in history ("" for
-## every other file); wrongly approving her makes the end-of-shift cited line name her; her roll-call
-## lines are still one per approval (merging them waits on a protected-check migration allowance: the
-## repeated-name check pins one line per approved unnamed file).
+## every other file); wrongly approving her makes the end-of-shift cited line name her. Slice 2b-ii: all her
+## approvals share one roll-call line (see _test_cameo_roll_merge for what it says).
 func _test_cameo_roll_call() -> void:
 	const SEEDS := 120
 	var cams: Array = content["citizens"].get("cameos", [])
@@ -4287,16 +4366,402 @@ func _test_cameo_roll_call() -> void:
 			sim.choose_directive(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"])
 			sim.end_shift()
 		var approved := 0
+		var hers_approved := 0
 		for h: Dictionary in sim.history:
 			if h["verdict"] == "approve" and not bool(h["named"]):
 				approved += 1
-		if sim.roll_call()["lines"].size() != approved:
+				hers_approved += 1 if String(h["cameo"]) != "" else 0
+		if sim.roll_call()["lines"].size() != approved - maxi(hers_approved - 1, 0):
 			lines_bad += 1
 	print("  cameo history: her wrongful approval cited on %d shifts over %d seeds" % [cited_seen, SEEDS])
 	check(bad_tag == 0, "cameo history: decide() history carries the file's cameo id, \"\" for every other file (%d bad)" % bad_tag)
 	# (f) is a regression pin on the name (cited_summary_line reads h["name"]); only bad_tag covers the new key.
 	check(cited_seen > 0 and cited_seen * 10 >= due * 9 and cited_bad == 0, "cameo history: wrongly approving her makes the cited summary line name her (%d of %d bad; on %d of %d District 7 rule shifts)" % [cited_bad, cited_seen, cited_seen, due])
-	check(lines_bad == 0, "cameo history: the roll call still has one line per approved unnamed file (%d bad)" % lines_bad)
+	# INTENT CHANGE (Second named citizen 2b-ii, 2026-12-15, allowed by the 12-14 panel): was one line per approved
+	# unnamed file; now her approvals share one line, every other file keeps its own. Still an exact count.
+	check(lines_bad == 0, "cameo history: the roll call has one line per approved unnamed file, all of hers on one (%d bad)" % lines_bad)
+
+
+## Second named citizen, slice 2b-ii (2026-12-15; conditions from the 12-14 panel): one roll-call line for
+## all her approvals, at her first one, bare name, the exact sum taken, left/dead from her latest approved
+## file; every other line is the same as in a cameo-free twin; the desk's "{n} still counting down" counts her once.
+func _test_cameo_roll_merge() -> void:
+	const SEEDS := 60
+	var cams: Array = content["citizens"].get("cameos", [])
+	if cams.is_empty():
+		check(false, "cameo merge: data has a cameo")
+		return
+	var id := String(cams[0]["id"])
+	var nm := String(cams[0]["name"])
+	var cit: Dictionary = content["citizens"]
+	var apart := true
+	for part: String in nm.split(" "):
+		apart = apart and not (cit["first_names"] as Array).has(part) and not (cit["last_names"] as Array).has(part)
+	check(apart, "cameo merge: neither of her names is in the generated name lists (the merge key is the cameo id)")
+	var twice := 0
+	var bad := 0
+	var others_bad := 0
+	var two: ShiftSim = null
+	for sd in SEEDS:
+		var sim := play(sd, "approve_all", _all("refuse"), true)
+		var rc := sim.roll_call()
+		var rows := _roll_rows(sim)
+		var hers: Array[int] = []
+		for i in rows.size():
+			if String(rows[i]["first"]["cameo"]) == id:
+				hers.append(i)
+		var count := 0
+		for h: Dictionary in sim.history:
+			count += 1 if h["verdict"] == "approve" and String(h["cameo"]) == id else 0
+		var named_lines := 0
+		for l: String in rc["lines"]:
+			named_lines += 1 if l.contains(nm) else 0
+		if rc["lines"].size() != rows.size() or rc["dead"].size() != rows.size() or named_lines != mini(count, 1) or hers.size() != named_lines:
+			bad += 1
+			continue
+		if count > 1:
+			twice += 1
+			two = sim if two == null else two
+		if count > 0 and String(rc["lines"][hers[0]]) != _living_line(nm, float(rows[hers[0]]["spent"]), float(rows[hers[0]]["last"]["years_after"])):
+			bad += 1
+		# The same run with her files left out of the history: every other line, and its dead mark, is untouched.
+		var twin := play(sd, "approve_all", _all("refuse"), true)
+		twin.history = twin.history.filter(func(h: Dictionary) -> bool: return String(h["cameo"]) == "")
+		var tw := twin.roll_call()
+		var lines: Array = (rc["lines"] as Array).duplicate()
+		var dead: Array = (rc["dead"] as Array).duplicate()
+		if not hers.is_empty():
+			lines.remove_at(hers[0])
+			dead.remove_at(hers[0])
+		if lines != Array(tw["lines"]) or dead != Array(tw["dead"]):
+			others_bad += 1
+	print("  cameo merge: approved on two or more shifts in %d of %d runs" % [twice, SEEDS])
+	check(twice > 0 and bad == 0, "cameo merge: one line at her first approval, bare name, the sum taken, her latest years left (%d bad)" % bad)
+	check(others_bad == 0, "cameo merge: every other roll-call line and dead mark is the same without her files (%d bad)" % others_bad)
+	if two == null:
+		return
+	# Exact figures, and left/dead follow the latest approved file. A denied visit adds nothing.
+	var idx: Array[int] = []
+	for i in two.history.size():
+		if String(two.history[i]["cameo"]) == id:
+			idx.append(i)
+	var a: Dictionary = two.history[idx[0]]
+	var b: Dictionary = two.history[idx[1]]
+	a.merge({"years_before": 40.0, "years_after": 38.5}, true)
+	b.merge({"years_before": 30.0, "years_after": 27.7}, true)
+	var both := two.roll_call()
+	var at: int = (both["lines"] as Array).find(_living_line(nm, 3.8, 27.7))
+	check(at >= 0 and not bool(both["dead"][at]), "cameo merge: 1.5 + 2.3 reads 3.8 taken, 27.7 left")
+	b["years_after"] = 0.0
+	var gone := two.roll_call()
+	var truth: Dictionary = content["calibration"]["levels"][-1]["labels"]
+	check(String(gone["lines"][at]) == "%s  -  31.5 %s taken  -  %s" % [nm, truth["currency"], truth["retired"]] and bool(gone["dead"][at]) and gone["dead"].size() == gone["lines"].size(), "cameo merge: her latest approval spending her years marks her one line dead: %s" % gone["lines"][at])
+	b["years_after"] = 27.7
+	b["verdict"] = "deny"
+	check(String(two.roll_call()["lines"][at]) == _living_line(nm, 1.5, 38.5), "cameo merge: a denied second visit adds nothing to her line")
+	b["verdict"] = "approve"
+	# Two different people who share her name (no cameo tag) are still two lines.
+	a["cameo"] = ""
+	b["cameo"] = ""
+	var strangers := 0
+	for l: String in two.roll_call()["lines"]:
+		strangers += 1 if l.begins_with(nm + " of District 7") else 0
+	check(strangers == 2, "cameo merge: the merge reads the cameo id, never the name (%d lines)" % strangers)
+	a["cameo"] = id
+	b["cameo"] = id
+	# Desk: the living count on the ending card counts her once.
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	desk.sim = two
+	desk._show_ending()
+	await process_frame
+	var living := (both["dead"] as Array).count(false)
+	var want := String(content["endings"]["roll_call"]["others"]).replace("{n}", str(living))
+	check(("\n" + desk.shown_roll_call()).contains("\n" + want), "cameo merge (desk): the living count has her once: %s" % want)
+	desk.queue_free()
+	await process_frame
+
+
+## A living roll-call line as the player reads it (truth labels).
+func _living_line(who: String, spent: float, left: float) -> String:
+	return "%s  -  %.1f %s taken  -  %.1f left" % [who, spent, content["calibration"]["levels"][-1]["labels"]["currency"], left]
+
+
+## The roll-call rows expected from a run's history, worked out from the request data and not from the sim's
+## own code: one per approved unnamed file in stamp order ("first" == "last"), except that all approvals of one
+## cameo id share the row of her first; "spent" = the years taken, summed over the row.
+func _roll_rows(sim: ShiftSim) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	var row_of := {}
+	for h: Dictionary in sim.history:
+		if h["verdict"] != "approve" or bool(h["named"]):
+			continue
+		var cost := float(Content.request_by_id(content, String(h["request"])).get("years_cost", 0.0))
+		var spent := minf(cost, float(h["years_before"]))
+		var cam := String(h["cameo"])
+		if cam != "" and row_of.has(cam):
+			var row: Dictionary = rows[int(row_of[cam])]
+			row["spent"] = float(row["spent"]) + spent
+			row["last"] = h
+			continue
+		if cam != "":
+			row_of[cam] = rows.size()
+		rows.append({"first": h, "last": h, "spent": spent})
+	return rows
+
+
+## Second named citizen, slice 2b-i (2026-12-14 panel): her data (pinned age 9, small requests only) and the
+## end-of-shift line when you deny her (sim: exactly when her file was denied this shift; the desk: in
+## italics after Mira's line, and the card still fits in the worst case).
+func _test_cameo_summary() -> void:
+	const SEEDS := 120
+	var cams: Array = content["citizens"].get("cameos", [])
+	if cams.is_empty():
+		check(false, "cameo summary: data has a cameo")
+		return
+	var cam: Dictionary = cams[0]
+	var req_ids := {}
+	for r: Dictionary in content["requests"]["requests"]:
+		req_ids[String(r["id"])] = bool(r.get("gold", false))
+	var small: Array = cam.get("requests", [])
+	var small_ok := not small.is_empty()
+	for id in small:
+		small_ok = small_ok and req_ids.has(String(id)) and not bool(req_ids[String(id)]) and String(id) != "private_pod"
+	check(int(cam["age"]) == 9, "cameo summary: her age is pinned at 9 in data (12-14 panel)")
+	check(small_ok, "cameo summary: her small requests are known request ids, never Youth Cream, gold or the Private Pod")
+	var line := String(cam.get("summary_denied", ""))
+	check(line.contains("{name}") and not line.contains("[") and line.length() <= 90, "cameo summary: summary_denied names her, has no BBCode and stays one short line")
+	var expect := line.replace("{name}", String(cam["name"]))
+	var denied_ok := 0
+	var bad := 0
+	for sd in SEEDS:
+		var sim := ShiftSim.new(content, sd)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			var hers := false
+			var deny_her := (sd + d) % 2 == 0
+			for c in sim.cases:
+				if sim.is_concluded(c):
+					sim.conclude(c)
+					continue
+				var is_her := String(c.get("cameo", "")) != ""
+				hers = hers or is_her
+				sim.decide(c, ("deny" if deny_her else "approve") if is_her else Rules.correct_verdict(c, sim.shift["rules"]))
+			var got := sim.cameo_summary_lines()
+			if hers and deny_her:
+				if got == [expect]:
+					denied_ok += 1
+				else:
+					bad += 1
+			elif not got.is_empty():
+				bad += 1
+			sim.choose_directive(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"])
+			sim.end_shift()
+	print("  cameo summary: her deny line on %d shifts over %d seeds" % [denied_ok, SEEDS])
+	check(denied_ok > 0 and bad == 0, "cameo summary: the line shows exactly on shifts where her file was denied; approving her or her absence gives none (%d bad)" % bad)
+	# Desk: worst case on her shift: Mira on her most worn line, a cited stranger with a name 3 letters longer
+	# than any generated name, and Nell denied. Her line shows in italics after Mira's and the card fits.
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	var longest := 0
+	for f: String in content["citizens"]["first_names"]:
+		for l: String in content["citizens"]["last_names"]:
+			longest = maxi(longest, f.length() + 1 + l.length())
+	var found := false
+	for sd in 60:
+		var w := ShiftSim.new(Content.load_all(), sd)
+		for d in SLICE_DAYS:
+			w.start_shift()
+			var has_her := false
+			for c in w.cases:
+				has_her = has_her or String(c.get("cameo", "")) != ""
+			if not has_her or not w.cases.any(func(c: Dictionary) -> bool: return bool(c["named"])):
+				_play_shift(w, "", false, "comply")
+				continue
+			w.named_years["mira"] = 0.01
+			for c in w.cases:
+				if w.is_concluded(c):
+					w.conclude(c)
+					continue
+				var correct := Rules.correct_verdict(c, w.shift["rules"])
+				var v := "approve" if bool(c["named"]) else ("deny" if correct == "approve" else "approve")
+				if String(c.get("cameo", "")) != "":
+					v = "deny"
+				w.decide(c, v)
+			w.choose_directive("refuse")
+			w.end_shift()
+			for i in range(w.history.size() - 1, -1, -1):
+				if bool(w.history[i]["cited"]) and not bool(w.history[i]["named"]) and String(w.history[i].get("cameo", "")) == "":
+					w.history[i]["name"] = "W".repeat(longest + 3)
+					break
+			desk.sim = w
+			desk._show_summary()
+			await process_frame
+			var raw := String(desk._overlay_text.text)
+			var mira := w.named_summary_lines()
+			var nell := w.cameo_summary_lines()
+			check(nell == [expect] and mira.size() == 1 and raw.contains("[i]%s[/i]\n[i]%s[/i]" % [mira[0], nell[0]]), "cameo summary (desk): her line shows in its own italics right after Mira's (seed %d, shift %d)" % [sd, w.day])
+			check(w.cited_summary_line().contains("WWW") and desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "cameo summary (desk): the card fits with Mira's most worn line, a long cited name and her line (1280x720)")
+			found = true
+			break
+		if found:
+			break
+	check(found, "cameo summary (desk): found a shift with both Mira and her file")
+	desk.queue_free()
+	await process_frame
+
+
+## Milestone 3 "Second named citizen", slice 2b-i-2 (2026-12-15): Nell's ending fate line (cameos
+## ending_fate) in the ending card's recap, by her verdicts; plus QA 12-14: her deny line on a shift card
+## where Mira has no line.
+func _test_cameo_fate() -> void:
+	const SEEDS := 120
+	var cams: Array = content["citizens"].get("cameos", [])
+	if cams.is_empty():
+		check(false, "cameo fate: data has a cameo")
+		return
+	var cam: Dictionary = cams[0]
+	var line := String(cam.get("ending_fate", ""))
+	check(line.contains("{name}") and not line.contains("[") and line.length() <= 90, "cameo fate: ending_fate names her, has no BBCode and stays one short line")
+	var expect := line.replace("{name}", String(cam["name"]))
+	# Sim: over whole runs with her verdicts varied, the line shows exactly when she came to the desk and
+	# no approval of hers left her at 0.0 years; never when she never came.
+	var shown := 0
+	var hidden_dead := 0
+	var bad := 0
+	for sd in SEEDS:
+		var sim := ShiftSim.new(content, sd)
+		var came := false
+		var died := false
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			for c in sim.cases:
+				if sim.is_concluded(c):
+					sim.conclude(c)
+					continue
+				var is_her := String(c.get("cameo", "")) != ""
+				var v := Rules.correct_verdict(c, sim.shift["rules"])
+				if is_her:
+					v = "approve" if (sd + d) % 3 == 0 else "deny"
+				sim.decide(c, v)
+				if is_her:
+					came = true
+					if v == "approve" and sd % 4 == 0:
+						sim.history[-1]["years_after"] = 0.0  # her years spent: the roll call lists her among the dead
+			sim.choose_directive(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"])
+			sim.end_shift()
+		# Expected "died" from what the player reads: a roll-call line with her name marked dead (reviewers 12-15:
+		# not a copy of the code's own rule).
+		var rc := sim.roll_call()
+		for i in (rc["lines"] as Array).size():
+			died = died or (String(rc["lines"][i]).contains(String(cam["name"])) and bool(rc["dead"][i]))
+		var got := sim.cameo_fate_lines()
+		var want: Array[String] = []
+		if came and not died:
+			want.append(expect)
+		if got != want:
+			bad += 1
+		elif not want.is_empty():
+			shown += 1
+		elif came:
+			hidden_dead += 1
+	print("  cameo fate: line on %d runs, held back (she died) on %d, of %d" % [shown, hidden_dead, SEEDS])
+	check(shown > 0 and hidden_dead > 0 and bad == 0, "cameo fate: the line shows exactly when she came and no approval of hers spent her years; never when she died or never came (%d bad)" % bad)
+	var nobody := ShiftSim.new(content, 1)
+	check(nobody.cameo_fate_lines().is_empty(), "cameo fate: an empty history gives no line")
+	# A whole run where she never came (every cameo tag cleared): no line. Then the 0.05 boundary directly.
+	var never := play(9, "approve_all", _all("refuse"), true)
+	for h: Dictionary in never.history:
+		h["cameo"] = ""
+	check(never.cameo_fate_lines().is_empty(), "cameo fate: a full run where she never came gives no line")
+	var edge := play(9, "approve_all", _all("refuse"), true)
+	for h: Dictionary in edge.history:
+		h["cameo"] = ""
+	var ai := -1
+	for i in edge.history.size():
+		if ai < 0 and edge.history[i]["verdict"] == "approve" and not bool(edge.history[i]["named"]):
+			ai = i
+	edge.history[ai]["cameo"] = String(cam["id"])
+	edge.history[ai]["years_after"] = 0.04
+	var at_004 := edge.cameo_fate_lines().is_empty()
+	edge.history[ai]["years_after"] = 0.06
+	check(ai >= 0 and at_004 and edge.cameo_fate_lines() == [expect], "cameo fate: an approval leaving her 0.04 years (prints 0.0, dead) hides the line; 0.06 (prints 0.1) shows it")
+	# Desk: every ending, Mira gone, both story-flag lines and her fate line: it shows last in the recap and
+	# the card fits without scrolling (1280x720).
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	var shows := true
+	var fits := true
+	for e: Dictionary in content["endings"]["endings"]:
+		var s2 := play(9, "approve_all", _all("refuse"), true)
+		var tagged := false
+		for h: Dictionary in s2.history:
+			if not bool(h["named"]) and not tagged:
+				h["cameo"] = String(cam["id"])
+				h["verdict"] = "deny"
+				tagged = true
+		s2.flags = {}
+		for f: String in content["endings"]["recap"]["flag_lines"]:
+			s2.flags[f] = true
+		for cond: Dictionary in e["conditions"]:
+			if cond.has("flag"):
+				s2.flags[cond["flag"]] = true
+			else:
+				s2.scores[cond["score"]] = int(cond["value"]) + (1 if String(cond["op"]).begins_with(">") else -1)
+		if (e["conditions"] as Array).is_empty():
+			s2.scores["compliance"] = 0
+		s2.named_years["mira"] = 0.0
+		desk.sim = s2
+		desk._show_ending()
+		await process_frame
+		var txt: String = desk.shown_card()
+		shows = shows and _check_soft(s2.ending()["id"] == e["id"] and s2.cameo_fate_lines() == [expect] and txt.strip_edges().ends_with(expect), "cameo fate (desk): ending %s shows her line last in the recap" % e["id"])
+		fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "cameo fate (desk): ending %s with Mira gone, both flag lines and her line fits without scrolling" % e["id"])
+	check(shows, "cameo fate (desk): every ending card shows her fate line, last in the recap")
+	check(fits, "cameo fate (desk): every ending card with her fate line fits (1280x720)")
+	# QA 12-14: her deny line on a shift card where Mira has no line: its own italic block after a blank line.
+	var deny_line := String(cam.get("summary_denied", "")).replace("{name}", String(cam["name"]))
+	var found := false
+	for sd in 60:
+		var w := ShiftSim.new(Content.load_all(), sd)
+		for d in SLICE_DAYS:
+			w.start_shift()
+			var has_her := false
+			for c in w.cases:
+				has_her = has_her or String(c.get("cameo", "")) != ""
+			if not has_her:
+				_play_shift(w, "", false, "comply")
+				continue
+			for c in w.cases:
+				if w.is_concluded(c):
+					w.conclude(c)
+					continue
+				w.decide(c, "deny" if String(c.get("cameo", "")) != "" else Rules.correct_verdict(c, w.shift["rules"]))
+			w.choose_directive("refuse")
+			w.end_shift()
+			# Mira comes every shift: drop her entries for this shift so the card has no Mira line (test setup).
+			w.history = w.history.filter(func(h: Dictionary) -> bool: return not (bool(h["named"]) and int(h["day"]) == w.day))
+			desk.sim = w
+			desk._show_summary()
+			await process_frame
+			var raw := String(desk._overlay_text.text)
+			check(w.named_summary_lines().is_empty() and w.cameo_summary_lines() == [deny_line] and raw.contains("\n\n[i]%s[/i]" % deny_line), "cameo summary (desk): without a Mira line hers opens its own italic block after a blank line (seed %d, shift %d)" % [sd, w.day])
+			check(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "cameo summary (desk): the card with only her line fits (1280x720)")
+			found = true
+			break
+		if found:
+			break
+	check(found, "cameo summary (desk): found a shift with her file and no Mira file")
+	desk.queue_free()
+	await process_frame
 
 
 func _test_cameo_child() -> void:
@@ -4328,6 +4793,8 @@ func _test_cameo_child() -> void:
 	var others_moved := 0
 	var scores_moved := 0
 	var doomed_her := 0
+	var adult_req := 0
+	var never_req := 0
 	for sd in SEEDS:
 		var sim := ShiftSim.new(content, sd)
 		var twin := ShiftSim.new(bare, sd)
@@ -4346,9 +4813,18 @@ func _test_cameo_child() -> void:
 						others_moved += 1
 					continue
 				here += 1
-				if bool(c["named"]) or String(c["name"]) != String(cam["name"]) or int(c["district"]) != 7 or int(c["age"]) != int(cam["age"]) + d \
+				# MIGRATED (Second named citizen slice 2b-i, 2026-12-14 21:16Z run; streamliner 12-14 P1, designer +
+				# narrative + first-time player accept, QA + code reviewer signed this run): INTENT CHANGE, her age is
+				# pinned (was int(cam["age"]) + d: a child aged 9 -> 11 -> 15 in one week read as a bug). Same strictness
+				# (exact age); the request clause is ADDED (tightening): only the cameo's small requests.
+				if bool(c["named"]) or String(c["name"]) != String(cam["name"]) or int(c["district"]) != 7 or int(c["age"]) != int(cam["age"]) \
 						or Rules.correct_verdict(c, sim.shift["rules"]) != "deny":
 					bad_file += 1
+				# ADDED (slice 2b-i): a small request is preferred (the fallback keeps her >= 90% presence).
+				if cam.has("requests") and not (cam["requests"] as Array).has(String(c["request"]["id"])):
+					adult_req += 1
+					if (cam.get("never_requests", []) as Array).has(String(c["request"]["id"])):
+						never_req += 1
 				if CaseGen.doomed_years(c):
 					doomed_her += 1
 				var a := c.duplicate()
@@ -4385,7 +4861,16 @@ func _test_cameo_child() -> void:
 	check(doomed_her == 0, "cameo: her file is never the doomed one (a child never dies of a stamp while shifts deal one death; got %d)" % doomed_her)
 	check(due > 0 and shown * 10 >= due * 9, "cameo: she is on at least 90%% of the shifts whose rules include the District 7 rule (%d of %d)" % [shown, due])
 	check(wrong_day == 0 and twice == 0, "cameo: never on a shift without that rule, never twice in one shift (%d, %d)" % [wrong_day, twice])
-	check(bad_file == 0, "cameo: her file is unnamed, District 7, age %d + shift - 1 and a rule DENY (%d bad)" % [int(cam["age"]), bad_file])
+	check(bad_file == 0, "cameo: her file is unnamed, District 7, age %d on every shift (pinned) and a rule DENY (%d bad)" % [int(cam["age"]), bad_file])
+	print("  cameo: she carries a non-small request on %d of %d shifts, a never_requests one on %d (last resorts)" % [adult_req, shown, never_req])
+	check(never_req * 6 <= shown, "cameo: she carries Youth Cream or the Private Pod on at most 1 in 6 of her shifts (measured 49 of 368 on 12-14; the rest are shifts with no other free rule-DENY file) ; %d of %d)" % [never_req, shown])
+	check(shown > 0 and adult_req * 4 <= shown, "cameo: she carries one of her small requests on at least 3 in 4 of her shifts (%d of %d not)" % [adult_req, shown])
+	# The pick itself: a small-request file wins over an earlier District 7 file; none small -> the slice-1 pick.
+	var r_d7: Array = [{"id": "r_district7", "text": "", "field": "district", "op": "==", "value": 7}]
+	var mk := func(dist: int, req: String) -> Dictionary: return {"named": false, "district": dist, "request": {"id": req}}
+	var row: Array = [mk.call(7, "youth_cream"), mk.call(7, "sun_lamp")]
+	var row2: Array = [mk.call(3, "youth_cream"), mk.call(7, "private_pod")]
+	check(CaseGen._cameo_pick(row, r_d7, cam, {}, cam["requests"]) == 1 and CaseGen._cameo_pick(row2, r_d7, cam, {}, cam["requests"]) == -1 and CaseGen._cameo_pick(row2, r_d7, cam, {}, []) == 1, "cameo: _cameo_pick prefers her small requests and falls back to the District 7 file")
 	check(numbers_moved == 0 and others_moved == 0, "cameo: only her name, age and district differ from the cameo-free deal; every other file is identical (%d, %d)" % [numbers_moved, others_moved])
 	check(scores_moved == 0, "cameo: every seed ends on the same scores with or without her (%d moved)" % scores_moved)
 
@@ -5848,22 +6333,22 @@ func _test_roll_call_sim() -> void:
 	var want: Array[String] = []
 	var deaths := 0
 	var ok := true
-	for h: Dictionary in aa.history:
-		if h["verdict"] == "approve" and not h["named"]:
-			var before := float(h["years_before"])
-			var cost := float(Content.request_by_id(content, String(h["request"])).get("years_cost", 0.0))
-			var spent := minf(cost, before)
-			var line: String = r["lines"][want.size()] if want.size() < r["lines"].size() else ""
-			want.append(line)
-			var shown := _roll_name(aa, h)  # 2c-ii migration (logged): a repeated name carries its district
-			ok = ok and _check_soft(line.begins_with(shown + "  -  ") and line.contains("%.1f %s taken" % [spent, cur]), "roll call: line for %s shows the years taken: %s" % [h["name"], line])
-			ok = ok and _check_soft(line.ends_with("  -  " + dead) == bool(h["killed"]), "roll call: %s reads %s exactly when the approval killed: %s" % [h["name"], dead, line])
-			if bool(h["killed"]):
-				deaths += 1
-			else:
-				ok = ok and _check_soft(line.ends_with("%.1f left" % float(h["years_after"])), "roll call: a living name shows the years left: %s" % line)
+	# INTENT CHANGE (Second named citizen 2b-ii, 2026-12-15, allowed by the 12-14 panel): the rows come from _roll_rows:
+	# still one per approved unnamed file, except that all approvals of one cameo id (Nell Lark) share one row (years
+	# summed, status from her latest). Same exact comparisons on every row.
+	for row: Dictionary in _roll_rows(aa):
+		var h: Dictionary = row["last"]
+		var line: String = r["lines"][want.size()] if want.size() < r["lines"].size() else ""
+		want.append(line)
+		var shown := _roll_name(aa, h)  # 2c-ii migration (logged): a repeated name carries its district
+		ok = ok and _check_soft(line.begins_with(shown + "  -  ") and line.contains("  -  %.1f %s taken" % [float(row["spent"]), cur]), "roll call: line for %s shows the years taken: %s" % [h["name"], line])
+		ok = ok and _check_soft(line.ends_with("  -  " + dead) == bool(h["killed"]), "roll call: %s reads %s exactly when the approval killed: %s" % [h["name"], dead, line])
+		if bool(h["killed"]):
+			deaths += 1
+		else:
+			ok = ok and _check_soft(line.ends_with("  -  %.1f left" % float(h["years_after"])), "roll call: a living name shows the years left: %s" % line)
 	check(ok, "roll call (approve-all): every approved unnamed file, in stamp order, years taken + true status")
-	check(r["lines"].size() == want.size() and want.size() > 20, "roll call: one line per approved unnamed file (%d)" % want.size())
+	check(r["lines"].size() == want.size() and want.size() > 20, "roll call: one line per approved unnamed file, a cameo's on one (%d)" % want.size())
 	# An unnamed death (rarer: not every seed has one) reads Dead in the truth label.
 	var found := false
 	for sd in 40:
@@ -5924,12 +6409,15 @@ func _test_roll_call_sim() -> void:
 ## The name a roll-call line shows for a history entry: bare, or "{name} of District {district}"
 ## (roll_call.same_name) when that name was approved more than once this run (independent of the sim code).
 ## A second file with the same name AND district adds " (2)" (then " (3)"), so two people never read as one.
+## A cameo's files (Nell Lark) are one person on one line: always her bare name, and never counted for others.
 func _roll_name(sim: ShiftSim, h: Dictionary) -> String:
+	if String(h["cameo"]) != "":
+		return String(h["name"])
 	var n := 0
 	var nth := 0  # same name AND district, up to and including this entry
 	var reached := false
 	for o: Dictionary in sim.history:
-		if o["verdict"] == "approve" and not o["named"] and o["name"] == h["name"]:
+		if o["verdict"] == "approve" and not o["named"] and String(o["cameo"]) == "" and o["name"] == h["name"]:
 			n += 1
 			if not reached and int(o["district"]) == int(h["district"]):
 				nth += 1
@@ -6564,13 +7052,16 @@ func _test_roll_words_sim() -> void:
 		var s2 := play(sd, "approve_all", _all("refuse"), true)
 		var lines: Array = s2.roll_call()["lines"]
 		var k := 0
-		for h: Dictionary in s2.history:
-			if h["verdict"] == "approve" and not h["named"]:
-				var shown := _roll_name(s2, h)
-				if shown != String(h["name"]):
-					dup_seen += 1
-				names_ok = names_ok and _check_soft(String(lines[k]).begins_with(shown + "  -  "), "seed %d: %s" % [sd, lines[k]])
-				k += 1
+		# INTENT CHANGE (Second named citizen 2b-ii, 2026-12-15, allowed by the 12-14 panel): rows from _roll_rows (one
+		# per approved unnamed file, a cameo's approvals on one row) + the row count; same comparison on every row.
+		for row: Dictionary in _roll_rows(s2):
+			var h: Dictionary = row["first"]
+			var shown := _roll_name(s2, h)
+			if shown != String(h["name"]):
+				dup_seen += 1
+			names_ok = names_ok and _check_soft(k < lines.size() and String(lines[k]).begins_with(shown + "  -  "), "seed %d: %s" % [sd, shown])
+			k += 1
+		names_ok = names_ok and _check_soft(k == lines.size(), "seed %d: %d rows for %d lines" % [sd, k, lines.size()])
 	check(names_ok and dup_seen > 0, "a repeated name reads '<name> of District <n>' on each of its lines, a unique one stays bare (%d repeated lines over 10 seeds)" % dup_seen)
 	var bare := content.duplicate(true)
 	bare["endings"]["roll_call"].erase("same_name")
@@ -6578,11 +7069,11 @@ func _test_roll_words_sim() -> void:
 	b.content = bare
 	var plain := true
 	var j := 0
-	for h: Dictionary in b.history:
-		if h["verdict"] == "approve" and not h["named"]:
-			plain = plain and String(b.roll_call()["lines"][j]).begins_with(String(h["name"]) + "  -  ")
-			j += 1
-	check(plain, "no same_name in data -> names stay bare, no crash")
+	# INTENT CHANGE (Second named citizen 2b-ii, 2026-12-15, allowed by the 12-14 panel): rows from _roll_rows, as above.
+	for row: Dictionary in _roll_rows(b):
+		plain = plain and j < b.roll_call()["lines"].size() and String(b.roll_call()["lines"][j]).begins_with(String(row["first"]["name"]) + "  -  ")
+		j += 1
+	check(plain and j == b.roll_call()["lines"].size(), "no same_name in data -> names stay bare, no crash")
 	# Two people with the same name AND district still read as two (QA 12-08).
 	var twin := play(9, "approve_all", _all("refuse"), true)
 	var picked: Array[Dictionary] = []
@@ -6798,6 +7289,65 @@ func _test_playtest2_copy() -> void:
 	var notes: Array = mira["requests_by_day"]
 	check(String(mira["id"]) == "mira" and String(notes[1]["note"]) == "Same desk as last time. Good. I keep dreaming of the old river. Something kinder, please." and String(notes[1]["request"]) == "dream_sleep", "copy: Mira's day-2 note verbatim, still on the dream request")
 	check(not String(notes[0]["note"]).contains("last time"), "copy: Mira's day-1 note does not claim an earlier visit")
+
+
+## Narrative pass 2026-12-15: directives stay short, and the rewritten ending lines are true in every run that
+## shows them: "never reached her mother's river" only when no trip outside was ever approved for Mira, and
+## the two echoes (river, quiet balcony) point at notes she really hands over the desk.
+func _test_narrative_pass() -> void:
+	for d: Dictionary in content["directives"]["directives"]:
+		var n := String(d["text"]).split(" ", false).size()
+		check(n < 30, "narrative: directive %s is under 30 words (%d)" % [d["id"], n])
+	var fate: Dictionary = content["endings"]["recap"]["named_fate"]
+	var kept := String(fate["by_wear"][0])
+	check(kept == "{name} kept her years. She never reached her mother's river. Some mornings she waves at the {glass}.", "narrative: Mira's untouched fate line verbatim")
+	check(String(fate["by_wear"][3]) == "{name} spent year after year at your desk. The balcony is very quiet now.", "narrative: Mira's nearly-gone fate line verbatim")
+	check(String(content["endings"]["roll_call"]["payoffs"]["d_quota"]["comply"]) == "You met the quota. Nobody at the Bureau ever said what the approvals cost.", "narrative: quota payoff verbatim")
+	# The roll call prints her years spent and left just above this line, so its words must fit the numbers
+	# (code reviewer + QA 12-15: "nearly every year" showed with 6.5 of 12 years left). Half-year steps = her costs.
+	var probe := ShiftSim.new(content, 3)
+	probe.start_shift()
+	var start := float(probe.named_years["mira"])
+	var honest := true
+	var seen := {}
+	for k in range(0, int(start * 2.0) + 1):
+		var spent := k * 0.5
+		probe.named_years["mira"] = start - spent
+		var l := probe.named_fate_line("mira")
+		seen[l] = true
+		honest = honest and _check_soft(l.contains("kept her years") == (k == 0), "fate words: 'kept' at %.1f spent" % spent)
+		honest = honest and _check_soft(l.contains("every year she had") == (spent >= start), "fate words: 'every year' at %.1f spent" % spent)
+		honest = honest and _check_soft(not l.contains("a little of her life") or spent <= 1.5, "fate words: 'a little' at %.1f spent" % spent)
+		honest = honest and _check_soft(not l.contains("some of her best years") or (spent > 1.0 and spent < start * 0.5), "fate words: 'some' at %.1f spent" % spent)
+		honest = honest and _check_soft(not l.contains("year after year") or (spent >= 5.0 and spent < start), "fate words: 'year after year' at %.1f spent" % spent)
+		honest = honest and _check_soft(not l.contains("most of her years") and not l.contains("nearly every"), "fate words: no share claim at %.1f spent" % spent)
+	check(honest and seen.size() == 5, "narrative: Mira's fate words fit the years spent at every half year (%d lines seen)" % seen.size())
+	var notes: Array = content["citizens"]["named"][0]["requests_by_day"]
+	check(String(notes[5]["request"]) == "private_pod" and String(notes[5]["note"]).contains("Mother's river"), "narrative: day 6 asks for the trip to Mother's river")
+	check(String(notes[6]["note"]).contains("The balcony is very quiet now."), "narrative: day 7's note says the balcony is quiet")
+	# Mira alone is stamped by hand: deny all, approve only one day, approve all; everyone else by the rules.
+	for only in range(-1, SLICE_DAYS + 1):
+		var sim := ShiftSim.new(content, 7)
+		var asked := 0
+		var trips := 0
+		for day in SLICE_DAYS:
+			sim.start_shift()
+			for c: Dictionary in sim.cases:
+				if sim.is_concluded(c):
+					sim.conclude(c)
+					continue
+				var verdict := Rules.correct_verdict(c, sim.shift["rules"])
+				if String(c.get("citizen", "")) == "mira":
+					verdict = "approve" if only == SLICE_DAYS or day == only else "deny"
+					if String(c["request"]["id"]) == "private_pod":
+						asked += 1
+						trips += int(verdict == "approve")
+				sim.decide(c, verdict)
+			sim.choose_directive("comply")
+			sim.end_shift()
+		var says_never := sim.named_fate_line("mira").contains("never reached")
+		check(says_never == (only == -1), "narrative: (Mira approved on %d) the river line shows only when she was denied every day" % only)
+		check(not says_never or (asked == 2 and trips == 0), "narrative: (Mira approved on %d) she asked for the trip twice and never got it" % only)
 
 
 ## Ending card words (c), 2026-12-10: when no approved unnamed citizen died, the roll call is titled
@@ -8465,3 +9015,507 @@ func _test_desk_window() -> void:
 	check(is_equal_approx(desk.shown_window_smog(), desk.sim.smog()), "desk window: Start over resets the sky")
 	frame.queue_free()
 	await process_frame
+
+
+## Backlog "Settings", slice 1 (sound off, reduced motion): the stored values and the drawings' still forms.
+func _test_settings_pure() -> void:
+	check(GameSettings.path == settings_test_path, "settings: the suite never touches the player's own file")
+	DirAccess.remove_absolute(settings_test_path)
+	GameSettings.muted = true
+	GameSettings.reduced_motion = true
+	GameSettings.load_saved()
+	check(not GameSettings.muted and not GameSettings.reduced_motion, "settings: no file = sound on, full motion")
+	for pair: Array in [[true, false], [false, true], [true, true], [false, false]]:
+		GameSettings.muted = pair[0]
+		GameSettings.reduced_motion = pair[1]
+		check(GameSettings.save() == OK, "settings: saved %s" % [pair])
+		GameSettings.muted = not pair[0]
+		GameSettings.reduced_motion = not pair[1]
+		GameSettings.load_saved()
+		check(GameSettings.muted == pair[0] and GameSettings.reduced_motion == pair[1], "settings: read back %s" % [pair])
+	var odd := ConfigFile.new()
+	odd.set_value(GameSettings.SECTION, "muted", "yes")
+	odd.set_value(GameSettings.SECTION, "reduced_motion", 1)
+	odd.save(settings_test_path)
+	GameSettings.load_saved()
+	check(not GameSettings.muted and not GameSettings.reduced_motion, "settings: values of the wrong type mean the defaults")
+	var f := FileAccess.open(settings_test_path, FileAccess.WRITE)
+	f.store_string("[settings]\nmuted=true\nx=}\n")
+	f.close()
+	Engine.print_error_messages = false  # the parse error is expected (tools/test.sh fails on any ERROR line)
+	GameSettings.load_saved()
+	Engine.print_error_messages = true
+	check(not GameSettings.muted, "settings: a damaged file means the defaults, not the part before the damage")
+	DirAccess.remove_absolute(settings_test_path)
+
+	var lamp := DeskLamp.new()
+	root.add_child(lamp)
+	lamp.flicker = 0.5
+	check(lamp.is_processing(), "settings: the lamp flickers at full motion")
+	lamp.still = true
+	var dim := lamp.light()
+	check(not lamp.is_processing() and is_equal_approx(dim, 1.0 - 0.5 * DeskLamp.DIP_DEPTH), "settings: reduced motion holds the lamp dimmed, no flicker")
+	lamp.flicker = 1.0
+	check(not lamp.is_processing() and lamp.light() < dim, "settings: the still lamp dims further as the clock runs down")
+	lamp.flicker = 0.0
+	check(is_equal_approx(lamp.light(), 1.0), "settings: an unworn clock keeps the still lamp full")
+	lamp.flicker = 0.5
+	lamp.still = false
+	check(lamp.is_processing(), "settings: full motion brings the flicker back")
+	lamp.free()
+
+	var il := Interlude.new()
+	root.add_child(il)
+	il.setup({"seconds": 20, "start": 0.35})
+	il.still = true
+	il.open(0.5)
+	check(il.is_open and il.visible and il._tween == null and is_equal_approx(il.progress, 0.35) and il.heap_count() > 0, "settings: reduced motion shows the robot's scene as a still picture")
+	il.still = false
+	check(il._tween != null and il._tween.is_running(), "settings: full motion lets the robot sweep on")
+	il._tween.custom_step(2.0)
+	var at := il.progress
+	il.still = true
+	check(il._tween == null and at > 0.35 and is_equal_approx(il.progress, at), "settings: switching mid-sweep stops the robot where it is")
+	il.close()
+	il.still = false
+	check(il._tween == null, "settings: a closed scene never starts sweeping")
+	il.free()
+
+
+func _test_desk_settings() -> void:
+	var txt: Dictionary = content["shifts"]["title_screen"]
+	for k: String in ["sound_on", "sound_off", "motion_full", "motion_reduced"]:
+		check(String(txt.get(k, "")) != "", "settings: data/shifts.json title_screen has %s" % k)
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	var ts: TitleScreen = desk._title_screen
+	check(ts.sound_button.text == "%s  (M)" % txt["sound_on"] and ts.motion_button.text == "%s  (R)" % txt["motion_full"], "settings: the start screen shows both switches")
+	check(not AudioServer.is_bus_mute(0), "settings: sound starts on")
+	var screen := Rect2(Vector2.ZERO, frame.size)
+	for b: Button in [ts.sound_button, ts.motion_button]:
+		var r := b.get_global_rect()
+		check(screen.encloses(r) and not r.intersects(ts.begin_button.get_global_rect()) and not r.intersects(ts.quit_button.get_global_rect()), "settings: '%s' is on screen, clear of Begin and Quit (%s)" % [b.text, r])
+		check(b.focus_mode == Control.FOCUS_NONE, "settings: '%s' never takes Enter" % b.text)
+	check(not ts.sound_button.get_global_rect().intersects(ts.motion_button.get_global_rect()), "settings: the switches do not overlap")
+	ts.sound_button.pressed.emit()
+	check(AudioServer.is_bus_mute(0) and ts.sound_button.text == "%s  (M)" % txt["sound_off"] and ts.is_open, "settings: the sound switch mutes and says so")
+	check(desk.handle_key(KEY_M) and not AudioServer.is_bus_mute(0) and ts.sound_button.text == "%s  (M)" % txt["sound_on"], "settings: M on the start screen unmutes")
+	check(desk.handle_key(KEY_R) and GameSettings.reduced_motion and ts.motion_button.text == "%s  (R)" % txt["motion_reduced"], "settings: R on the start screen reduces motion")
+	var w := ts.motion_button.size.x
+	check(ts.motion_button.get_combined_minimum_size().x <= w + 0.5 and screen.encloses(ts.motion_button.get_global_rect()), "settings: the longest switch text fits")
+
+	# Reduced motion on the desk: nothing slides, slams, shakes or tilts; the sim is stamped just the same.
+	ts.begin_button.pressed.emit()
+	desk.sim = ShiftSim.new(Content.load_all(), 7)
+	desk._show_intro()
+	desk._begin_cases()
+	check(desk._file_card.position == Vector2.ZERO, "settings: reduced motion fades the file in where it lies")
+	await _settle()
+	desk._tilt_card(true)
+	desk._tilt_tween.custom_step(1.0)
+	check(is_zero_approx(desk._file_card.rotation_degrees), "settings: reduced motion never tilts the file")
+	var twin := ShiftSim.new(Content.load_all(), 7)
+	twin.start_shift()
+	twin.decide(twin.cases[0], "approve")
+	desk._stamp("approve")
+	check(desk.sim.history == twin.history, "settings: a stamp counts the same with reduced motion")
+	check(desk._shake_tween == null and desk._stamp_mark.scale == Vector2.ONE and desk._squash_to == Vector2.ONE and desk._approve.scale == Vector2.ONE, "settings: no shake, slam, squash or button bump")
+	desk._ghost_tween.custom_step(desk.SLAM_TIME + desk.GHOST_HOLD + desk.GHOST_TIME * 0.5)
+	check(desk._file_ghost.visible and desk._file_ghost.position == Vector2.ZERO and desk._file_ghost.modulate.a < 1.0, "settings: the stamped file fades out without sliding")
+	await _settle()
+	# Back to full motion mid-shift, then reduced again mid-shake: the desk comes to rest at once.
+	check(desk.handle_key(KEY_R) and not GameSettings.reduced_motion, "settings: R works mid-shift")
+	desk._stamp("deny")
+	desk._shake_tween.custom_step(desk.SLAM_TIME + desk.SHAKE_STEP * 1.5)
+	check(desk._shake.position != Vector2.ZERO and desk._squash_to.y < 1.0, "settings: full motion shakes again")
+	desk.handle_key(KEY_R)
+	check(desk._shake_tween == null and desk._shake.position == Vector2.ZERO, "settings: reducing motion mid-shake stops it at rest")
+	# On cards: the keys press no card button, and the drawings under them are told.
+	desk._show_directive()
+	await process_frame
+	check(desk._sealed_room.is_visible_in_tree() and desk._sealed_room.still and not desk._sealed_room.is_processing() and desk._sealed_room.is_lit(), "settings: the sealed room's light stays on, no blink")
+	var typing: bool = desk.is_typing()
+	var n_dirs: int = desk._overlay_buttons.get_child_count()
+	check(typing and desk.handle_key(KEY_M) and AudioServer.is_bus_mute(0) and desk.is_typing() and desk._sealed_room.visible and desk._overlay_buttons.get_child_count() == n_dirs, "settings: M on a directive only mutes")
+	desk._show_summary()
+	check(desk._interlude.is_open and desk._interlude._tween == null, "settings: the robot's scene stands still behind the summary")
+	desk.handle_key(KEY_R)
+	check(desk._interlude._tween != null and desk._sealed_room.still == false and desk._lamp.still == false, "settings: full motion reaches every drawing")
+	# The ending's roll-up: R stops it where it is; with motion already reduced the list jumps to its last row.
+	desk._show_ending()
+	desk._finish_reveal()
+	var many: Array[String] = []
+	var flags := []
+	for i in 60:
+		many.append("Name %d" % i)
+		flags.append(true)
+	desk._show_roll_call({"title": "T", "lines": many, "dead": flags, "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": [""]})
+	await process_frame
+	await process_frame
+	var bar: VScrollBar = desk._roll_text.get_v_scroll_bar()
+	bar.value = 0.0
+	var last: float = bar.max_value - bar.page
+	check(last > 50.0, "settings: the test list overflows (%.0f px)" % last)
+	desk._roll_tween.kill()
+	desk._roll_up()
+	desk._roll_tween.custom_step(1.0)
+	var rolled: float = bar.value
+	desk.handle_key(KEY_R)
+	check(rolled > 0.0 and rolled < last and not desk._roll_tween.is_valid() and is_equal_approx(bar.value, rolled), "settings: R stops the ending's roll-up where it is")
+	desk._roll_up()
+	check(is_equal_approx(bar.value, last) and not desk._roll_tween.is_valid(), "settings: reduced motion shows the last row without scrolling")
+	frame.queue_free()
+	await process_frame
+
+	# The next session opens with the saved choice (here: muted, reduced).
+	GameSettings.muted = false
+	GameSettings.reduced_motion = false
+	AudioServer.set_bus_mute(0, false)
+	var desk2: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk2)
+	await process_frame
+	check(GameSettings.muted and GameSettings.reduced_motion and AudioServer.is_bus_mute(0) and desk2._lamp.still, "settings: the next session starts with the saved choice")
+	check(desk2._title_screen.sound_button.text == "%s  (M)" % txt["sound_off"] and desk2._title_screen.motion_button.text == "%s  (R)" % txt["motion_reduced"], "settings: ...and the start screen says so")
+	desk2.queue_free()
+	await process_frame
+	# Leave the rest of the suite at the defaults.
+	DirAccess.remove_absolute(settings_test_path)
+	GameSettings.load_saved()
+	GameSettings.apply_audio()
+	check(not AudioServer.is_bus_mute(0) and not GameSettings.reduced_motion, "settings: the suite goes on at the defaults")
+
+
+## Backlog "Settings", slice 2: large text. At 1280x720 every file, slip, Glass line, rules list, button and centred
+## card still fits with no scrolling; T changes it at once and back; a key pressed mid-shift says what it set.
+func _test_desk_large_text() -> void:
+	DirAccess.remove_absolute(settings_test_path)
+	GameSettings.load_saved()
+	check(not GameSettings.large_text, "large text: off by default")
+	GameSettings.large_text = true
+	check(GameSettings.save() == OK, "large text: saved")
+	GameSettings.large_text = false
+	GameSettings.load_saved()
+	check(GameSettings.large_text, "large text: read back")
+	GameSettings.large_text = false
+	GameSettings.save()
+	var words: Dictionary = content["shifts"]["title_screen"]
+	check(String(words.get("text_normal", "")) != "" and String(words.get("text_large", "")) != "", "large text: the switch's words are in data")
+
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	var ts: TitleScreen = desk._title_screen
+	check(ts.text_button.text == "%s  (T)" % words["text_normal"], "large text: the start screen shows the switch")
+	var r := ts.text_button.get_global_rect()
+	check(Rect2(Vector2.ZERO, frame.size).encloses(r) and not r.intersects(ts.motion_button.get_global_rect()) and not r.intersects(ts.begin_button.get_global_rect()) and not r.intersects(ts.quit_button.get_global_rect()), "large text: the switch is on screen, clear of the other buttons (%s)" % r)
+	ts.text_button.pressed.emit()
+	check(GameSettings.large_text and ts.text_button.text == "%s  (T)" % words["text_large"], "large text: the switch turns it on and says so")
+	check(not desk._note.visible, "large text: no note on the start screen, the switch says it")
+
+	var normal := {}  # each text's size with large text off, read from the same desk below
+	var sized := {"file": desk._file_text, "rules": desk._rules_text, "slip": desk._citation_text, "card": desk._overlay_text}
+	var worst := _worst_case_file(String(content["citizens"]["named"][0]["id"]), desk._file_text.get_theme_font("bold_font"), GameSkin.FILE_FONT)
+	var files_ok := true
+	var cards_ok := true
+	var rules_ok := true
+	var slips_ok := true
+	var ghosts_ok := true
+	var buttons_ok := true
+	var real_min := 99
+	var card_min := 99
+	desk.sim = ShiftSim.new(content, 7)
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		await process_frame
+		cards_ok = _large_card_ok(desk, "intro") and cards_ok
+		card_min = mini(card_min, desk._overlay_text.get_theme_font_size("normal_font_size"))
+		desk._begin_cases()
+		while desk.case_index < desk.sim.cases.size():
+			var i: int = desk.case_index
+			var real: Dictionary = desk.sim.cases[i]
+			for c: Dictionary in [worst, real]:
+				desk.sim.cases[i] = c
+				desk._show_case()
+				await process_frame
+				var h: float = desk._file_text.get_content_height()
+				files_ok = _check_soft(h <= desk._file_text.size.y, "large text: day %d file %d %s (%.0f px of %.0f)" % [desk.sim.day, i + 1, "worst case" if c == worst else "real", h, desk._file_text.size.y]) and files_ok
+			if desk.sim.hint_for(i) == "":  # a tutorial tip fills the file: it may stay at the normal size
+				real_min = mini(real_min, desk._file_text.get_theme_font_size("normal_font_size"))
+			rules_ok = _check_soft(desk._rules_text.get_content_height() <= desk._rules_text.size.y and desk._rules_text.get_theme_font_size("normal_font_size") > GameSkin.LABEL_FONT, "large text: day %d rules" % desk.sim.day) and rules_ok
+			var glass_btn: Button = desk._glass_btn
+			buttons_ok = _check_soft(glass_btn.size.x <= desk._glass_view.size.x + 0.5 and glass_btn.get_combined_minimum_size().x <= glass_btn.size.x + 0.5 and glass_btn.get_theme_font_size("font_size") >= GameSkin.BUTTON_FONT, "large text: day %d Glass button" % desk.sim.day) and buttons_ok
+			var file_size: int = desk._file_text.get_theme_font_size("normal_font_size")
+			var v := Rules.correct_verdict(real, desk.sim.shift["rules"])
+			var last: bool = i == desk.sim.cases.size() - 1  # stamped right: the directive card repeats a wrong one's slip
+			desk._stamp(v if last else ("deny" if v == "approve" else "approve"))
+			ghosts_ok = ghosts_ok and desk._ghost_text.get_theme_font_size("normal_font_size") == file_size
+			await process_frame
+			slips_ok = _check_soft(desk._citation.get_combined_minimum_size().y <= desk.CITATION_H, "large text: day %d slip %.0f px" % [desk.sim.day, desk._citation.get_combined_minimum_size().y]) and slips_ok
+		await process_frame
+		cards_ok = _large_card_ok(desk, "directive") and cards_ok
+		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
+		desk._directive_chosen(d["options"][0]["id"])
+		await process_frame
+		cards_ok = _large_card_ok(desk, "summary") and cards_ok
+	check(files_ok, "large text: the worst-case file and every real file fit their card at 1280x720")
+	check(real_min > GameSkin.FILE_FONT, "large text: every real file without a tutorial tip reads larger than normal (smallest %d)" % real_min)
+	check(cards_ok, "large text: every intro, directive and summary fits its card, buttons included")
+	check(card_min > GameSkin.CARD_FONT, "large text: every intro card reads larger than normal (smallest %d)" % card_min)
+	check(rules_ok, "large text: every shift's rules fit, larger than normal")
+	check(slips_ok, "large text: every slip fits the space kept for it")
+	check(buttons_ok, "large text: the Glass button never widens its column")
+	check(ghosts_ok, "large text: the stamped file leaves at the size it was read at")
+
+	# The slip at its longest (the latest shift's rules all broken), and the longest Glass lines with a denied line.
+	var slip_lines: Array[String] = []
+	for k in 3:
+		slip_lines.append("The longest reason a slip can hold, written out in full, number %d." % k)
+	desk._show_citation({"title": "Citation", "name": worst["name"], "lines": slip_lines, "footer": "Accuracy is kindness, and the Board is kind."}, 5)
+	await process_frame
+	check(desk._citation.get_combined_minimum_size().y <= desk.CITATION_H, "large text: a three-line slip steps down until it fits (%.0f px)" % desk._citation.get_combined_minimum_size().y)
+	var glass_ok := true
+	for id: String in content["glass"]["levels"]:
+		var lv: Dictionary = content["glass"]["levels"][id]
+		for line: Variant in lv["approved"].values() + lv["idle"]:
+			for wear: float in [-1.0, 0.5]:
+				desk._refresh_glass(String(line).replace("{name}", worst["name"]), wear, String(lv["denied"]).replace("{name}", worst["name"]))
+				await process_frame
+				var gl: Label = desk._glass_text
+				var dl: Label = desk._glass_denied
+				var room: float = desk._glass_view.size.y - desk.GLASS_DENIED_H
+				glass_ok = _check_soft(gl.get_line_count() * gl.get_line_height() <= room and dl.get_line_count() * dl.get_line_height() <= desk.GLASS_DENIED_H and gl.get_rect().end.y <= room + 0.5 and dl.get_rect().position.y >= room - 0.5, "large text: Glass %s '%s' (%d px, %d lines, %s of %.0f; denied %d px, %s)" % [id, String(line).left(20), gl.get_theme_font_size("font_size"), gl.get_line_count(), gl.get_rect(), room, dl.get_theme_font_size("font_size"), dl.get_rect()]) and glass_ok
+	check(glass_ok, "large text: every Glass line and its denied line fit the Glass")
+
+	# T mid-shift: the same file back at its normal size, and a note that says so; the sim is untouched.
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	desk._begin_cases()
+	await process_frame
+	desk._stamp("deny")  # past the tutorial tips, so the file is really larger
+	desk._stamp("approve")
+	await process_frame
+	var before: Array = desk.sim.history.duplicate(true)
+	var large_h: float = desk._file_text.get_content_height()
+	check(desk.handle_key(KEY_T) and not GameSettings.large_text, "large text: T works mid-shift")
+	await process_frame
+	for k: String in sized:
+		normal[k] = (sized[k] as Control).get_theme_font_size("normal_font_size")
+	check(normal == {"file": 20, "rules": 16, "slip": 15, "card": 20} and desk._glass_text.get_theme_font_size("font_size") == 16 and desk._glass_denied.get_theme_font_size("font_size") == 15 and desk._glass_btn.get_theme_font_size("font_size") == 18 and desk._file_text.get_theme_font_size("italics_font_size") == 16, "large text: off puts every text back at its normal size %s" % normal)
+	check(desk._file_text.get_content_height() < large_h and desk.sim.history == before and desk.case_index == 2, "large text: only the size changed (%.0f px, was %.0f)" % [desk._file_text.get_content_height(), large_h])
+	check(desk._note.visible and desk._note_text.text == "%s  (T)" % words["text_normal"], "settings note: T mid-shift says what it set")
+	check(desk._note.mouse_filter == Control.MOUSE_FILTER_IGNORE, "settings note: takes no click")
+	check(_note_clear(desk), "settings note: covers no words on the desk (%s)" % desk._note.get_global_rect())
+	desk.handle_key(KEY_M)
+	check(desk._note_text.text == "%s  (M)" % words["sound_off"], "settings note: M says sound off")
+	desk.handle_key(KEY_M)
+	desk.handle_key(KEY_R)
+	check(desk._note_text.text == "%s  (R)" % words["motion_reduced"], "settings note: R says motion reduced")
+	desk.handle_key(KEY_T)
+	desk.handle_key(KEY_R)
+	desk.handle_key(KEY_R)  # the widest words, at large text
+	check(desk._note_text.text == "%s  (R)" % words["motion_reduced"] and _note_clear(desk), "settings note: the widest words still fit between the title and the window (%s)" % desk._note.get_global_rect())
+	desk.handle_key(KEY_T)
+	desk.handle_key(KEY_R)
+	desk._note_tween.custom_step(desk.NOTE_HOLD + desk.NOTE_FADE + 0.1)
+	check(not desk._note.visible, "settings note: gone after a moment")
+	# The pip legend inside the file follows the setting too.
+	desk.handle_key(KEY_T)
+	check(String(desk._file_text.text).contains("[font_size=%d]" % GameSkin.LEGEND_FONT_LARGE), "large text: the pip legend grows with the file")
+	# The fullest ending card: its ending text and button stay at their normal sizes (smaller words grow: _test_large_text_ending).
+	desk.sim = play(9, "approve_all", _all("refuse"), true)
+	desk._show_ending()
+	await process_frame
+	await process_frame
+	check(desk._overlay_text.get_theme_font_size("normal_font_size") == GameSkin.CARD_FONT and desk._ending_button.get_theme_font_size("font_size") == GameSkin.BUTTON_FONT and desk._overlay.size.y <= 720.0 - 2.0 * desk.MARGIN + 0.5, "large text: the ending card still fits")
+	desk._finish_reveal()
+	desk.handle_key(KEY_R)
+	desk.handle_key(KEY_R)
+	await process_frame
+	var on_end: Rect2 = desk._note.get_global_rect()
+	var note_ok: bool = desk._note.visible and desk._overlay.get_global_rect().encloses(on_end)
+	for c: Control in [desk._roll_text, desk._roll_payoff, desk._roll_named, desk._overlay_text, desk._ending_button]:
+		note_ok = note_ok and not on_end.intersects(c.get_global_rect())
+	check(note_ok, "settings note: on the ending it covers no words and no button (%s)" % on_end)
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+	DirAccess.remove_absolute(settings_test_path)
+	GameSettings.load_saved()
+	GameSettings.apply_audio()
+	check(not GameSettings.large_text and not AudioServer.is_bus_mute(0), "large text: the suite goes on at the defaults")
+
+
+## Backlog "Settings", slice 3: the ending card at large text. The smallest words grow first, nothing is ever smaller
+## than at normal size, the card and its button stay on screen, no roll-call cell wraps, and T works while it is up.
+func _test_large_text_ending() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var lim: float = 720.0 - 2.0 * desk.MARGIN
+	var base := {"roll": 14, "payoff": 16, "named": 18, "text": 20, "small": 16, "fate": 16}
+	var normal_ok := true
+	var fits := true
+	var grows := true
+	var orderly := true
+	for policy: String in ["approve_all", "rules", "kind"]:
+		for option: String in ["comply", "refuse", "fudge"]:
+			var sim := play(9, policy, _all(option), true)
+			if option != "comply":
+				sim.flags = {"robot_has_code": true, "code_copied": true}  # both flag lines: the longest recap
+			desk.sim = sim
+			GameSettings.large_text = false
+			desk._show_ending()
+			await process_frame
+			await process_frame
+			var words: String = desk._overlay_text.get_parsed_text()
+			normal_ok = _check_soft(_ending_sizes(desk) == base, "ending at normal size, %s/%s: %s" % [policy, option, _ending_sizes(desk)]) and normal_ok
+			GameSettings.large_text = true
+			desk._apply_settings()
+			await process_frame
+			await process_frame
+			var now := _ending_sizes(desk)
+			var id := "ending at large text, %s/%s %s" % [policy, option, now]
+			var floor_size: int = now["payoff"]
+			fits = _check_soft(desk._overlay.get_combined_minimum_size().y <= lim and desk._overlay.size.y <= lim + 0.5 and desk._ending_button.get_global_rect().end.y <= 720.0 - desk.MARGIN + 0.5, "%s: on screen (%.0f of %.0f)" % [id, desk._overlay.get_combined_minimum_size().y, lim]) and fits
+			grows = _check_soft(now["payoff"] > 16 and now["small"] > 16 and now["fate"] > 16 and now["roll"] > 14, id + ": the small words grew") and grows
+			orderly = _check_soft(now["small"] == floor_size and now["fate"] == floor_size and now["named"] == maxi(18, floor_size) and now["text"] == maxi(20, floor_size) and now["roll"] <= floor_size, id + ": the smallest grow first") and orderly
+			fits = _check_soft(desk._overlay_text.get_parsed_text() == words and desk._overlay_text.text.contains("[font_size=%d] [/font_size]" % desk.EMBLEM_LINE_FONT), id + ": same words, the image keeps its line") and fits
+	check(normal_ok, "large text, ending: off = every size as before")
+	check(fits, "large text, ending: the card and its button stay on screen, with the same words")
+	check(grows, "large text, ending: roll call, payoffs, fates and recap always read larger")
+	check(orderly, "large text, ending: the smallest words grow first")
+
+	# A long list of the widest dead names: larger, still one row per line, and every row can be scrolled to.
+	var widest: Array[String] = []
+	var flags := []
+	var font: Font = desk._roll_text.get_theme_font("normal_font")
+	var who := ""
+	for f: String in content["citizens"]["first_names"]:
+		for l: String in content["citizens"]["last_names"]:
+			if font.get_string_size("%s %s" % [f, l]).x > font.get_string_size(who).x:
+				who = "%s %s" % [f, l]
+	for i in 30:
+		widest.append("%s of District 12 (2)  -  55.0 Years of Life taken  -  Dead" % who)
+		flags.append(true)
+	var rc := {"title": "T", "lines": widest, "dead": flags, "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": ["F"]}
+	desk._show_roll_call(rc)
+	await process_frame
+	await process_frame
+	var roll: RichTextLabel = desk._roll_text
+	var rs: int = roll.get_theme_font_size("normal_font_size")
+	var long_h := roll.get_content_height()
+	var short_lines: Array[String] = []
+	for i in 30:
+		short_lines.append("A B")
+	rc["lines"] = short_lines
+	desk._show_roll_call(rc)
+	desk._fit_texts()
+	TextFit.set_table(roll, rs, desk.ROLL_FONT)
+	check(rs > 14 and long_h == roll.get_content_height(), "large text, ending: the widest dead names never wrap (%d px font, %d px vs %d px)" % [rs, long_h, roll.get_content_height()])
+	check(desk._overlay.size.y <= lim + 0.5, "large text, ending: a long list scrolls, the card does not grow")
+
+	# T mid-reveal with the count line under a long list already shown: it stays in view.
+	var bar := roll.get_v_scroll_bar()
+	GameSettings.large_text = false
+	desk.sim = play(9, "approve_all", _all("comply"), true)
+	desk._show_ending()
+	var many: Array[String] = []
+	for i in 61:
+		many.append("A B %d" % i)
+	desk._show_roll_call({"title": "T", "lines": many, "dead": range(61).map(func(i: int) -> bool: return i < 60), "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": ["F"]})
+	await process_frame
+	await process_frame
+	desk._reveal_others()
+	desk.handle_key(KEY_T)
+	for i in 3:
+		await process_frame
+	check(desk._reveal_skippable() and bar.max_value > bar.page and bar.value >= bar.max_value - bar.page - 1.0, "large text, ending: T mid-reveal keeps the count line in view (%.0f of %.0f)" % [bar.value, bar.max_value - bar.page])
+
+	# A window that gets lower (same width) fits the card again.
+	desk.sim = play(9, "approve_all", _all("refuse"), true)
+	frame.size.y = 960.0
+	desk._show_ending()
+	for i in 3:
+		await process_frame
+	var tall := _ending_sizes(desk)
+	frame.size.y = 720.0
+	for i in 3:
+		await process_frame
+	check(tall["payoff"] > _ending_sizes(desk)["payoff"] and desk._ending_button.get_global_rect().end.y <= 720.0 - desk.MARGIN + 0.5, "large text, ending: a lower window steps the words down (%s -> %s)" % [tall, _ending_sizes(desk)])
+
+	# T on the ending card: at once, back again, mid-reveal too; the list rolls to its new last row afterwards.
+	GameSettings.large_text = false
+	desk.sim = play(9, "approve_all", _all("comply"), true)
+	desk._show_ending()
+	await process_frame
+	await process_frame
+	var tw: Tween = desk._sky_tween
+	var shown_before := roll.visible_characters
+	desk.handle_key(KEY_T)
+	await process_frame
+	check(_ending_sizes(desk) != base and tw.is_valid() and tw.is_running() and desk._reveal_skippable() and shown_before >= 0 and roll.visible_characters == shown_before, "large text, ending: T mid-reveal resizes the words and the reveal goes on")
+	desk._finish_reveal()
+	desk._roll_tween.kill()
+	desk.handle_key(KEY_T)
+	check(desk._roll_tween.is_valid(), "large text, ending: T after the reveal rolls the list up again")
+	await process_frame
+	check(_ending_sizes(desk) == base, "large text, ending: T puts every size back (%s)" % _ending_sizes(desk))
+	desk._roll_user_scrolled = true
+	desk._roll_tween.kill()
+	desk.handle_key(KEY_T)
+	check(not desk._roll_tween.is_valid(), "large text, ending: no roll-up once the player has scrolled the list")
+	await process_frame
+	desk._show_intro()
+	await process_frame
+	await process_frame
+	check(_large_card_ok(desk, "intro after an ending"), "large text, ending: the next card fits as before")
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+	DirAccess.remove_absolute(settings_test_path)
+	GameSettings.load_saved()
+	check(not GameSettings.large_text, "large text, ending: the suite goes on at the defaults")
+
+
+## Every size on the ending card; "small" and "fate" are written into the text.
+func _ending_sizes(desk: Control) -> Dictionary:
+	var tag := RegEx.create_from_string("\\[font_size=(\\d+)\\]")
+	var in_text := tag.search_all(desk._overlay_text.text)
+	var in_named := tag.search_all(desk._roll_named.text)
+	return {
+		"roll": desk._roll_text.get_theme_font_size("normal_font_size"), "payoff": desk._roll_payoff.get_theme_font_size("italics_font_size"),
+		"named": desk._roll_named.get_theme_font_size("bold_font_size"), "text": desk._overlay_text.get_theme_font_size("normal_font_size"),
+		"small": int(in_text[-1].get_string(1)), "fate": int(in_named[-1].get_string(1)) if not in_named.is_empty() else -1}
+
+
+## A centred card at large text: its words need no scrolling, its buttons stay inside it, and it has not grown.
+func _large_card_ok(desk: Control, what: String) -> bool:
+	var t: RichTextLabel = desk._overlay_text
+	var ok: bool = desk._overlay.visible and t.get_content_height() <= t.size.y and desk._overlay.size.is_equal_approx(desk.OVERLAY_SIZE)
+	for b: Button in desk._overlay_buttons.get_children():
+		ok = ok and desk._overlay.get_global_rect().encloses(b.get_global_rect())
+	return _check_soft(ok, "large text: day %d %s (%d px font, %.0f px of %.0f, card %s)" % [desk.sim.day, what, t.get_theme_font_size("normal_font_size"), t.get_content_height(), t.size.y, desk._overlay.size])
+
+
+## The settings note sits in the title line: right of the title's words, left of the window, above the file.
+func _note_clear(desk: Control) -> bool:
+	var r: Rect2 = desk._note.get_global_rect()
+	var t: Label = desk._title
+	var words_end: float = t.global_position.x + t.get_theme_font("font").get_string_size("COMFORT BUREAU  -  SHIFT 7", HORIZONTAL_ALIGNMENT_LEFT, -1, t.get_theme_font_size("font_size")).x
+	return desk._note.visible and r.position.x > words_end and r.end.x < desk._window.get_global_rect().position.x and r.position.y >= 0.0 and r.end.y <= desk._file_slot.get_global_rect().position.y
