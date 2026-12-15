@@ -1,0 +1,83 @@
+extends RefCounted
+## A bot that plays like a person, not like a solver (Endings tuning, Milestone 4). It uses only what the
+## desk shows (today's rules, the file, its years line), never a hidden score, and it is inconsistent the
+## way people are: it misreads some files, looks into the Glass on some shifts, picks between directive
+## options it finds acceptable, and draws its own line for "too few years left". Its dice are its own
+## (player_seed), so they never touch the sim's rng. Test-only.
+
+const ANY := ["comply", "refuse", "fudge"]
+const DISSENT := ["refuse", "fudge"]
+
+## Persona keys (all required):
+##   stamps      "rules" = follow today's rules; "approve_all" = stamp APPROVE without reading the rules
+##   slip        chance per file of stamping the opposite of what they meant
+##   cares_from  first shift on which they deny a file the rules allow when it would leave too few years
+##               (0 = never). "Too few" is a line of their own, LINE_MIN..LINE_MAX years, drawn once a run.
+##   peek        chance per shift of looking into the Glass
+##   directives  per shift, the options they could live with; one is picked at random
+const PERSONAS := {
+	"plausible_whistleblower": {  # curious, follows the rules, stops nodding along after the reveal
+		"stamps": "rules", "slip": 0.1, "cares_from": 0, "peek": 0.5,
+		"directives": [ANY, ANY, ANY, ANY, DISSENT, DISSENT, ["refuse"]]},
+	"plausible_caretaker": {  # an ordinary clerk until the price turns into years, then protects people
+		"stamps": "rules", "slip": 0.1, "cares_from": 5, "peek": 0.3,
+		"directives": [ANY, ANY, ANY, ANY, DISSENT, DISSENT, ["fudge"]]},
+	"plausible_dead_air": {  # never curious, obeys, then broadcasts something they never looked at
+		"stamps": "rules", "slip": 0.1, "cares_from": 0, "peek": 0.0,
+		"directives": [["comply"], ["comply"], ANY, ["comply"], ["comply"], ["comply", "refuse"], ["refuse"]]},
+	"plausible_empty_tray": {  # kept approving after the reveal, opens the vents at the last minute
+		"stamps": "rules", "slip": 0.1, "cares_from": 0, "peek": 0.3,
+		"directives": [ANY, ANY, ANY, ANY, ANY, ANY, ["fudge"]]},
+	"plausible_rubber_stamp": {  # approves without reading, thanks the Board
+		"stamps": "approve_all", "slip": 0.05, "cares_from": 0, "peek": 0.3,
+		"directives": [ANY, ANY, ANY, ANY, ANY, ANY, ["comply"]]},
+	"plausible_model_employee": {  # tries to do the job well
+		"stamps": "rules", "slip": 0.1, "cares_from": 0, "peek": 0.3,
+		"directives": [["comply", "fudge"], ["comply", "fudge"], ANY, ["comply", "refuse"], ["comply"], ["comply"], ["comply"]]},
+}
+const LINE_MIN := 6
+const LINE_MAX := 12
+
+
+## Plays a whole run and returns {"ending", "slips" (files stamped against their intent), "spared" (files
+## the rules allowed but they denied on purpose), "peeks", "directives" (option ids), "scores"}.
+static func run(content: Dictionary, sim_seed: int, persona: Dictionary, player_seed: int) -> Dictionary:
+	var sim := ShiftSim.new(content, sim_seed)
+	var dice := RandomNumberGenerator.new()
+	dice.seed = player_seed
+	var line := dice.randi_range(LINE_MIN, LINE_MAX)
+	var out := {"slips": 0, "spared": 0, "peeks": 0, "directives": []}
+	while true:
+		sim.start_shift()
+		if dice.randf() < float(persona["peek"]) and sim.peek_glass():
+			out["peeks"] += 1
+		for c: Dictionary in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)
+				continue
+			var meant := Rules.correct_verdict(c, sim.shift["rules"])
+			if String(persona["stamps"]) == "approve_all":
+				meant = "approve"
+			elif meant == "approve" and _cares(sim, persona) and sim.years_after(c, "approve") < float(line):
+				meant = "deny"
+				out["spared"] += 1
+			if dice.randf() < float(persona["slip"]):
+				meant = "deny" if meant == "approve" else "approve"
+				out["slips"] += 1
+			sim.decide(c, meant)
+		var options: Array = persona["directives"][sim.day - 1]
+		var pick := String(options[dice.randi_range(0, options.size() - 1)])
+		sim.choose_directive(pick)
+		out["directives"].append(pick)
+		sim.end_shift()
+		if sim.is_finished():
+			break
+	out["ending"] = String(sim.ending()["id"])
+	out["scores"] = sim.scores.duplicate()
+	return out
+
+
+## They can only weigh years once the desk shows them as a number.
+static func _cares(sim: ShiftSim, persona: Dictionary) -> bool:
+	var from := int(persona["cares_from"])
+	return from > 0 and sim.day >= from and sim.years_as_number()
