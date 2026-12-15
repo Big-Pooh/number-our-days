@@ -126,6 +126,7 @@ func _run() -> void:
 	_test_cameo_child()
 	_test_cameo_roll_call()
 	await _test_cameo_summary()
+	await _test_cameo_fate()
 	await _test_citation_reserved_space()
 	await _test_worst_case_file_fit()
 	await _test_label_budget()
@@ -4400,6 +4401,154 @@ func _test_cameo_summary() -> void:
 		if found:
 			break
 	check(found, "cameo summary (desk): found a shift with both Mira and her file")
+	desk.queue_free()
+	await process_frame
+
+
+## Milestone 3 "Second named citizen", slice 2b-i-2 (2026-12-15): Nell's ending fate line (cameos
+## ending_fate) in the ending card's recap, by her verdicts; plus QA 12-14: her deny line on a shift card
+## where Mira has no line.
+func _test_cameo_fate() -> void:
+	const SEEDS := 120
+	var cams: Array = content["citizens"].get("cameos", [])
+	if cams.is_empty():
+		check(false, "cameo fate: data has a cameo")
+		return
+	var cam: Dictionary = cams[0]
+	var line := String(cam.get("ending_fate", ""))
+	check(line.contains("{name}") and not line.contains("[") and line.length() <= 90, "cameo fate: ending_fate names her, has no BBCode and stays one short line")
+	var expect := line.replace("{name}", String(cam["name"]))
+	# Sim: over whole runs with her verdicts varied, the line shows exactly when she came to the desk and
+	# no approval of hers left her at 0.0 years; never when she never came.
+	var shown := 0
+	var hidden_dead := 0
+	var bad := 0
+	for sd in SEEDS:
+		var sim := ShiftSim.new(content, sd)
+		var came := false
+		var died := false
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			for c in sim.cases:
+				if sim.is_concluded(c):
+					sim.conclude(c)
+					continue
+				var is_her := String(c.get("cameo", "")) != ""
+				var v := Rules.correct_verdict(c, sim.shift["rules"])
+				if is_her:
+					v = "approve" if (sd + d) % 3 == 0 else "deny"
+				sim.decide(c, v)
+				if is_her:
+					came = true
+					if v == "approve" and sd % 4 == 0:
+						sim.history[-1]["years_after"] = 0.0  # her years spent: the roll call lists her among the dead
+			sim.choose_directive(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"])
+			sim.end_shift()
+		# Expected "died" from what the player reads: a roll-call line with her name marked dead (reviewers 12-15:
+		# not a copy of the code's own rule).
+		var rc := sim.roll_call()
+		for i in (rc["lines"] as Array).size():
+			died = died or (String(rc["lines"][i]).contains(String(cam["name"])) and bool(rc["dead"][i]))
+		var got := sim.cameo_fate_lines()
+		var want: Array[String] = []
+		if came and not died:
+			want.append(expect)
+		if got != want:
+			bad += 1
+		elif not want.is_empty():
+			shown += 1
+		elif came:
+			hidden_dead += 1
+	print("  cameo fate: line on %d runs, held back (she died) on %d, of %d" % [shown, hidden_dead, SEEDS])
+	check(shown > 0 and hidden_dead > 0 and bad == 0, "cameo fate: the line shows exactly when she came and no approval of hers spent her years; never when she died or never came (%d bad)" % bad)
+	var nobody := ShiftSim.new(content, 1)
+	check(nobody.cameo_fate_lines().is_empty(), "cameo fate: an empty history gives no line")
+	# A whole run where she never came (every cameo tag cleared): no line. Then the 0.05 boundary directly.
+	var never := play(9, "approve_all", _all("refuse"), true)
+	for h: Dictionary in never.history:
+		h["cameo"] = ""
+	check(never.cameo_fate_lines().is_empty(), "cameo fate: a full run where she never came gives no line")
+	var edge := play(9, "approve_all", _all("refuse"), true)
+	for h: Dictionary in edge.history:
+		h["cameo"] = ""
+	var ai := -1
+	for i in edge.history.size():
+		if ai < 0 and edge.history[i]["verdict"] == "approve" and not bool(edge.history[i]["named"]):
+			ai = i
+	edge.history[ai]["cameo"] = String(cam["id"])
+	edge.history[ai]["years_after"] = 0.04
+	var at_004 := edge.cameo_fate_lines().is_empty()
+	edge.history[ai]["years_after"] = 0.06
+	check(ai >= 0 and at_004 and edge.cameo_fate_lines() == [expect], "cameo fate: an approval leaving her 0.04 years (prints 0.0, dead) hides the line; 0.06 (prints 0.1) shows it")
+	# Desk: every ending, Mira gone, both story-flag lines and her fate line: it shows last in the recap and
+	# the card fits without scrolling (1280x720).
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	var shows := true
+	var fits := true
+	for e: Dictionary in content["endings"]["endings"]:
+		var s2 := play(9, "approve_all", _all("refuse"), true)
+		var tagged := false
+		for h: Dictionary in s2.history:
+			if not bool(h["named"]) and not tagged:
+				h["cameo"] = String(cam["id"])
+				h["verdict"] = "deny"
+				tagged = true
+		s2.flags = {}
+		for f: String in content["endings"]["recap"]["flag_lines"]:
+			s2.flags[f] = true
+		for cond: Dictionary in e["conditions"]:
+			if cond.has("flag"):
+				s2.flags[cond["flag"]] = true
+			else:
+				s2.scores[cond["score"]] = int(cond["value"]) + (1 if String(cond["op"]).begins_with(">") else -1)
+		if (e["conditions"] as Array).is_empty():
+			s2.scores["compliance"] = 0
+		s2.named_years["mira"] = 0.0
+		desk.sim = s2
+		desk._show_ending()
+		await process_frame
+		var txt: String = desk.shown_card()
+		shows = shows and _check_soft(s2.ending()["id"] == e["id"] and s2.cameo_fate_lines() == [expect] and txt.strip_edges().ends_with(expect), "cameo fate (desk): ending %s shows her line last in the recap" % e["id"])
+		fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "cameo fate (desk): ending %s with Mira gone, both flag lines and her line fits without scrolling" % e["id"])
+	check(shows, "cameo fate (desk): every ending card shows her fate line, last in the recap")
+	check(fits, "cameo fate (desk): every ending card with her fate line fits (1280x720)")
+	# QA 12-14: her deny line on a shift card where Mira has no line: its own italic block after a blank line.
+	var deny_line := String(cam.get("summary_denied", "")).replace("{name}", String(cam["name"]))
+	var found := false
+	for sd in 60:
+		var w := ShiftSim.new(Content.load_all(), sd)
+		for d in SLICE_DAYS:
+			w.start_shift()
+			var has_her := false
+			for c in w.cases:
+				has_her = has_her or String(c.get("cameo", "")) != ""
+			if not has_her:
+				_play_shift(w, "", false, "comply")
+				continue
+			for c in w.cases:
+				if w.is_concluded(c):
+					w.conclude(c)
+					continue
+				w.decide(c, "deny" if String(c.get("cameo", "")) != "" else Rules.correct_verdict(c, w.shift["rules"]))
+			w.choose_directive("refuse")
+			w.end_shift()
+			# Mira comes every shift: drop her entries for this shift so the card has no Mira line (test setup).
+			w.history = w.history.filter(func(h: Dictionary) -> bool: return not (bool(h["named"]) and int(h["day"]) == w.day))
+			desk.sim = w
+			desk._show_summary()
+			await process_frame
+			var raw := String(desk._overlay_text.text)
+			check(w.named_summary_lines().is_empty() and w.cameo_summary_lines() == [deny_line] and raw.contains("\n\n[i]%s[/i]" % deny_line), "cameo summary (desk): without a Mira line hers opens its own italic block after a blank line (seed %d, shift %d)" % [sd, w.day])
+			check(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "cameo summary (desk): the card with only her line fits (1280x720)")
+			found = true
+			break
+		if found:
+			break
+	check(found, "cameo summary (desk): found a shift with her file and no Mira file")
 	desk.queue_free()
 	await process_frame
 
