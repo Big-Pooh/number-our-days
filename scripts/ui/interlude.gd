@@ -39,6 +39,12 @@ var progress := 0.0:
 	set(v):
 		progress = clampf(v, 0.0, 1.0)
 		queue_redraw()
+## Reduced motion: the scene is a still picture at `start` (same sky, heaps and robot); set while open, it stops there.
+var still := false:
+	set(v):
+		still = v
+		if is_open:
+			_sweep()
 var _tween: Tween
 
 
@@ -70,10 +76,18 @@ func open(s: float) -> void:
 	progress = start
 	is_open = true
 	visible = true
+	_sweep()
+
+
+## Sweeps on from where the robot is to the end, at the scene's pace; stands where it is while `still`.
+func _sweep() -> void:
 	if _tween:
 		_tween.kill()
+		_tween = null
+	if still or progress >= 1.0:
+		return
 	_tween = create_tween()
-	_tween.tween_property(self, "progress", 1.0, seconds * (1.0 - start))  # then the robot rests by the seedling (or the dust)
+	_tween.tween_property(self, "progress", 1.0, seconds * (1.0 - progress))  # then the robot rests by the seedling (or the dust)
 
 
 func close() -> void:

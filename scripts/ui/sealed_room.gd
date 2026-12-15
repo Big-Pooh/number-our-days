@@ -22,6 +22,11 @@ var corner := 0.0:
 		corner = v
 		_room.set_corner_radius_all(int(v))
 		queue_redraw()
+## Reduced motion: the light stays on instead of blinking.
+var still := false:
+	set(v):
+		still = v
+		_restart()
 var _lit := true
 var _opened_ms := 0  ## the blink counts from when the room was shown, so every directive opens with the light on
 var _room := StyleBoxFlat.new()  ## built once (not per redraw)
@@ -38,10 +43,14 @@ func _init() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED:
-		set_process(is_visible_in_tree())
-		_opened_ms = Time.get_ticks_msec()
-		_lit = true
-		queue_redraw()
+		_restart()
+
+
+func _restart() -> void:
+	set_process(is_visible_in_tree() and not still)
+	_opened_ms = Time.get_ticks_msec()
+	_lit = true
+	queue_redraw()
 
 
 ## Whether the light is on t seconds into its cycle: on for BLINK_ON, then off for the rest of BLINK_PERIOD.

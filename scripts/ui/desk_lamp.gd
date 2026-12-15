@@ -17,8 +17,16 @@ const BULB := GameSkin.SUN_CLEAN
 var flicker := 0.0:
 	set(v):
 		flicker = clampf(v, 0.0, 1.0)
-		set_process(flicker > 0.0 and is_visible_in_tree())
-		_set_light(1.0 if flicker <= 0.0 else brightness_at(_t, flicker))
+		_update_process()
+		if still:
+			_set_light(1.0 - flicker * DIP_DEPTH)
+		else:
+			_set_light(brightness_at(_t, flicker))
+## Reduced motion: no flicker; the light holds at the dip's depth instead, so it still dims as the clock runs down.
+var still := false:
+	set(v):
+		still = v
+		flicker = flicker  # re-runs the setter: light and processing
 var _t := 0.0
 var _light := 1.0
 
@@ -32,7 +40,11 @@ func _init() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED:
-		set_process(flicker > 0.0 and is_visible_in_tree())
+		_update_process()
+
+
+func _update_process() -> void:
+	set_process(flicker > 0.0 and not still and is_visible_in_tree())
 
 
 ## The light's brightness (0..1) t seconds in at this flicker: 1 at flicker 0; otherwise a slot dips when

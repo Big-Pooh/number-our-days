@@ -7,6 +7,7 @@ extends SceneTree
 
 const GOLDEN_PATH := "res://tests/golden/replay.json"
 const SLICE_DAYS := 7
+const SETTINGS_TEST_PATH := "user://test_settings.cfg"
 ## Drawn-width budget (px, the file card's bold font) for a request label. _test_label_budget proves an
 ## unbreakable label this wide still fits every file at 1280x720 (incl. the long day-1 tip), and that every
 ## real label stays inside it. Raise only with that test green.
@@ -37,6 +38,8 @@ func _finalize() -> void:
 
 
 func _run() -> void:
+	GameSettings.path = SETTINGS_TEST_PATH  # never the real player's settings (a muted or reduced-motion dev machine)
+	DirAccess.remove_absolute(SETTINGS_TEST_PATH)
 	content = Content.load_all(true)
 	_test_content()
 	_test_rules()
@@ -159,6 +162,8 @@ func _run() -> void:
 	await _test_desk_your_clock()
 	_test_desk_window_pure()
 	await _test_desk_window()
+	_test_settings_pure()
+	await _test_desk_settings()
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
@@ -9008,3 +9013,146 @@ func _test_desk_window() -> void:
 	check(is_equal_approx(desk.shown_window_smog(), desk.sim.smog()), "desk window: Start over resets the sky")
 	frame.queue_free()
 	await process_frame
+
+
+## Backlog "Settings", slice 1 (sound off, reduced motion): the stored values and the drawings' still forms.
+func _test_settings_pure() -> void:
+	check(GameSettings.path == SETTINGS_TEST_PATH, "settings: the suite never touches the player's own file")
+	DirAccess.remove_absolute(SETTINGS_TEST_PATH)
+	GameSettings.muted = true
+	GameSettings.reduced_motion = true
+	GameSettings.load_saved()
+	check(not GameSettings.muted and not GameSettings.reduced_motion, "settings: no file = sound on, full motion")
+	for pair: Array in [[true, false], [false, true], [true, true], [false, false]]:
+		GameSettings.muted = pair[0]
+		GameSettings.reduced_motion = pair[1]
+		check(GameSettings.save() == OK, "settings: saved %s" % [pair])
+		GameSettings.muted = not pair[0]
+		GameSettings.reduced_motion = not pair[1]
+		GameSettings.load_saved()
+		check(GameSettings.muted == pair[0] and GameSettings.reduced_motion == pair[1], "settings: read back %s" % [pair])
+	var odd := ConfigFile.new()
+	odd.set_value(GameSettings.SECTION, "muted", "yes")
+	odd.set_value(GameSettings.SECTION, "reduced_motion", 1)
+	odd.save(SETTINGS_TEST_PATH)
+	GameSettings.load_saved()
+	check(not GameSettings.muted and not GameSettings.reduced_motion, "settings: values of the wrong type mean the defaults")
+	DirAccess.remove_absolute(SETTINGS_TEST_PATH)
+
+	var lamp := DeskLamp.new()
+	root.add_child(lamp)
+	lamp.flicker = 0.5
+	check(lamp.is_processing(), "settings: the lamp flickers at full motion")
+	lamp.still = true
+	var dim := lamp.light()
+	check(not lamp.is_processing() and is_equal_approx(dim, 1.0 - 0.5 * DeskLamp.DIP_DEPTH), "settings: reduced motion holds the lamp dimmed, no flicker")
+	lamp.flicker = 1.0
+	check(not lamp.is_processing() and lamp.light() < dim, "settings: the still lamp dims further as the clock runs down")
+	lamp.flicker = 0.0
+	check(is_equal_approx(lamp.light(), 1.0), "settings: an unworn clock keeps the still lamp full")
+	lamp.flicker = 0.5
+	lamp.still = false
+	check(lamp.is_processing(), "settings: full motion brings the flicker back")
+	lamp.free()
+
+	var il := Interlude.new()
+	root.add_child(il)
+	il.setup({"seconds": 20, "start": 0.35})
+	il.still = true
+	il.open(0.5)
+	check(il.is_open and il.visible and il._tween == null and is_equal_approx(il.progress, 0.35) and il.heap_count() > 0, "settings: reduced motion shows the robot's scene as a still picture")
+	il.still = false
+	check(il._tween != null and il._tween.is_running(), "settings: full motion lets the robot sweep on")
+	il._tween.custom_step(2.0)
+	var at := il.progress
+	il.still = true
+	check(il._tween == null and at > 0.35 and is_equal_approx(il.progress, at), "settings: switching mid-sweep stops the robot where it is")
+	il.close()
+	il.still = false
+	check(il._tween == null, "settings: a closed scene never starts sweeping")
+	il.free()
+
+
+func _test_desk_settings() -> void:
+	var txt: Dictionary = content["shifts"]["title_screen"]
+	for k: String in ["sound_on", "sound_off", "motion_full", "motion_reduced"]:
+		check(String(txt.get(k, "")) != "", "settings: data/shifts.json title_screen has %s" % k)
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	var ts: TitleScreen = desk._title_screen
+	check(ts.sound_button.text == "%s  (M)" % txt["sound_on"] and ts.motion_button.text == "%s  (R)" % txt["motion_full"], "settings: the start screen shows both switches")
+	check(not AudioServer.is_bus_mute(0), "settings: sound starts on")
+	var screen := Rect2(Vector2.ZERO, frame.size)
+	for b: Button in [ts.sound_button, ts.motion_button]:
+		var r := b.get_global_rect()
+		check(screen.encloses(r) and not r.intersects(ts.begin_button.get_global_rect()) and not r.intersects(ts.quit_button.get_global_rect()), "settings: '%s' is on screen, clear of Begin and Quit (%s)" % [b.text, r])
+		check(b.focus_mode == Control.FOCUS_NONE, "settings: '%s' never takes Enter" % b.text)
+	check(not ts.sound_button.get_global_rect().intersects(ts.motion_button.get_global_rect()), "settings: the switches do not overlap")
+	ts.sound_button.pressed.emit()
+	check(AudioServer.is_bus_mute(0) and ts.sound_button.text == "%s  (M)" % txt["sound_off"] and ts.is_open, "settings: the sound switch mutes and says so")
+	check(desk.handle_key(KEY_M) and not AudioServer.is_bus_mute(0) and ts.sound_button.text == "%s  (M)" % txt["sound_on"], "settings: M on the start screen unmutes")
+	check(desk.handle_key(KEY_R) and GameSettings.reduced_motion and ts.motion_button.text == "%s  (R)" % txt["motion_reduced"], "settings: R on the start screen reduces motion")
+	var w := ts.motion_button.size.x
+	check(ts.motion_button.get_combined_minimum_size().x <= w + 0.5 and screen.encloses(ts.motion_button.get_global_rect()), "settings: the longest switch text fits")
+
+	# Reduced motion on the desk: nothing slides, slams, shakes or tilts; the sim is stamped just the same.
+	ts.begin_button.pressed.emit()
+	desk.sim = ShiftSim.new(Content.load_all(), 7)
+	desk._show_intro()
+	desk._begin_cases()
+	check(desk._file_card.position == Vector2.ZERO, "settings: reduced motion fades the file in where it lies")
+	await _settle()
+	desk._tilt_card(true)
+	desk._tilt_tween.custom_step(1.0)
+	check(is_zero_approx(desk._file_card.rotation_degrees), "settings: reduced motion never tilts the file")
+	var twin := ShiftSim.new(Content.load_all(), 7)
+	twin.start_shift()
+	twin.decide(twin.cases[0], "approve")
+	desk._stamp("approve")
+	check(desk.sim.history == twin.history, "settings: a stamp counts the same with reduced motion")
+	check(desk._shake_tween == null and desk._stamp_mark.scale == Vector2.ONE and desk._squash_to == Vector2.ONE and desk._approve.scale == Vector2.ONE, "settings: no shake, slam, squash or button bump")
+	desk._ghost_tween.custom_step(desk.SLAM_TIME + desk.GHOST_HOLD + desk.GHOST_TIME * 0.5)
+	check(desk._file_ghost.visible and desk._file_ghost.position == Vector2.ZERO and desk._file_ghost.modulate.a < 1.0, "settings: the stamped file fades out without sliding")
+	await _settle()
+	# Back to full motion mid-shift, then reduced again mid-shake: the desk comes to rest at once.
+	check(desk.handle_key(KEY_R) and not GameSettings.reduced_motion, "settings: R works mid-shift")
+	desk._stamp("deny")
+	desk._shake_tween.custom_step(desk.SLAM_TIME + desk.SHAKE_STEP * 1.5)
+	check(desk._shake.position != Vector2.ZERO and desk._squash_to.y < 1.0, "settings: full motion shakes again")
+	desk.handle_key(KEY_R)
+	check(desk._shake_tween == null and desk._shake.position == Vector2.ZERO, "settings: reducing motion mid-shake stops it at rest")
+	# On cards: the keys press no card button, and the drawings under them are told.
+	desk._show_directive()
+	await process_frame
+	check(desk._sealed_room.is_visible_in_tree() and desk._sealed_room.still and not desk._sealed_room.is_processing() and desk._sealed_room.is_lit(), "settings: the sealed room's light stays on, no blink")
+	var typing: bool = desk.is_typing()
+	var n_dirs: int = desk._overlay_buttons.get_child_count()
+	check(typing and desk.handle_key(KEY_M) and AudioServer.is_bus_mute(0) and desk.is_typing() and desk._sealed_room.visible and desk._overlay_buttons.get_child_count() == n_dirs, "settings: M on a directive only mutes")
+	desk._show_summary()
+	check(desk._interlude.is_open and desk._interlude._tween == null, "settings: the robot's scene stands still behind the summary")
+	desk.handle_key(KEY_R)
+	check(desk._interlude._tween != null and desk._sealed_room.still == false and desk._lamp.still == false, "settings: full motion reaches every drawing")
+	desk.handle_key(KEY_R)
+	frame.queue_free()
+	await process_frame
+
+	# The next session opens with the saved choice (here: muted, reduced).
+	GameSettings.muted = false
+	GameSettings.reduced_motion = false
+	AudioServer.set_bus_mute(0, false)
+	var desk2: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk2)
+	await process_frame
+	check(GameSettings.muted and GameSettings.reduced_motion and AudioServer.is_bus_mute(0) and desk2._lamp.still, "settings: the next session starts with the saved choice")
+	check(desk2._title_screen.sound_button.text == "%s  (M)" % txt["sound_off"] and desk2._title_screen.motion_button.text == "%s  (R)" % txt["motion_reduced"], "settings: ...and the start screen says so")
+	desk2.queue_free()
+	await process_frame
+	# Leave the rest of the suite at the defaults.
+	DirAccess.remove_absolute(SETTINGS_TEST_PATH)
+	GameSettings.load_saved()
+	GameSettings.apply_audio()
+	check(not AudioServer.is_bus_mute(0) and not GameSettings.reduced_motion, "settings: the suite goes on at the defaults")
