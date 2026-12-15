@@ -245,8 +245,11 @@ func _toggle_text() -> void:
 	if not _overlay.visible and case_index < sim.cases.size():  # the pip legend's size is written into the file's text
 		_stop_swap_type()
 		_file_text.text = _file_bb(sim.cases[case_index], _file_level())
-	if _ending_sky.visible and not _reveal_skippable() and not _roll_user_scrolled:
-		_queue_roll_up()  # the list has a new length: roll to its last row again
+	if _ending_sky.visible and not _roll_user_scrolled:  # the list gets a new length: back to its last row
+		if not _reveal_skippable():
+			_queue_roll_up()
+		elif _roll_text.visible_characters < 0:  # mid-reveal, the count line already shown: keep it in view
+			get_tree().process_frame.connect(_reveal_others, CONNECT_ONE_SHOT)  # once the new sizes are laid out
 	_show_note(_title_screen.text_button.text)
 
 
@@ -592,7 +595,8 @@ func _build_ui() -> void:
 	for c: Control in [_file_text, _rules_text, _glass_view]:  # none of these grows with its text
 		c.resized.connect(_request_fit)
 	# The slip's height, and the ending text's, follow their words, so only a new width asks again: a height would
-	# ask for ever (trying a size out resizes them). On the centred cards a new height means a new room.
+	# ask for ever (trying a size out resizes them). On the centred cards a new height means a new room. (A window that
+	# only changes height refits the ending card through the desk's own texts behind it, which resize too.)
 	for t: RichTextLabel in [_citation_text, _overlay_text]:
 		var last := [Vector2(-1.0, -1.0)]
 		t.resized.connect(func() -> void:

@@ -2,6 +2,28 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-15 — merged dev → main (2704 tests passing; web smoke not re-run today: last OK 12-11, now a backlog item)
+
+### For the owner (playtest #2)
+- Still READY for playtest #2 (no rule or number changes; golden unchanged).
+- New on the start screen, bottom right: sound (M), motion (R), text size (T). Pick what suits you before you play.
+- Known, queued next: the directive card needs scrolling if your last stamp of a shift was wrong; on the ending card two dead names in one row can run together and read as one person.
+- Decided by the panel: approving everyone for four shifts and then turning kind nearly always ends in Empty Tray. That is intended; one line explaining it is queued.
+- Still yours: clerk stake, backlog reorganisation, Rubber Stamp "denied 0" rule (approve-all + comply still earns the Board seat on ~2 of 3 runs), the held stamp-check ideas.
+
+### Changelog (what a tester will notice, since the 12-14 merge)
+- Nell Lark stays 9, asks for small things first, and has her own line when you deny her, a fate line in the ending, and one roll-call entry.
+- Mira's ending lines now match the years shown above them; denying her everything says what it cost her. The quota line is clearer.
+- Sound off, reduced motion and large text, remembered between sessions; a short note says what a key just set.
+- Large text covers the files, rules, slips, Glass, cards and (today) the ending card. A very full ending card grows only a little.
+
+### Panel summary (2026-12-15; full notes docs/panel/2026-12-15.md)
+- Designer: ship; directive card first, then a web smoke with screenshots.
+- First-time player: fix the roll-call gap; delight in "37 still counting down" and Iris turning twenty; shifts 2-4 still repeat.
+- Balance: no number risk. Narrative: tone ships; Nell's "grew up" line can be untrue, new line queued.
+- GTM: nothing new to clip; demo flag contents agreed. Code reviewer + QA: no must-fix.
+- Streamliner: Nell's spent-years follow-up dropped (all agree); three more merges or cuts are PENDING sign-off.
+
 ## 2026-12-14 — merged dev → main (2501 tests passing; web smoke not re-run today: last OK 12-11; the designer asks for one with screenshots of the new drawn layers, proposed as a backlog item)
 
 ### For the owner (playtest #2)

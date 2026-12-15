@@ -9425,8 +9425,37 @@ func _test_large_text_ending() -> void:
 	desk._show_roll_call(rc)
 	desk._fit_texts()
 	TextFit.set_table(roll, rs, desk.ROLL_FONT)
-	check(rs >= 14 and long_h == roll.get_content_height(), "large text, ending: the widest dead names never wrap (%d px font, %d px vs %d px)" % [rs, long_h, roll.get_content_height()])
+	check(rs > 14 and long_h == roll.get_content_height(), "large text, ending: the widest dead names never wrap (%d px font, %d px vs %d px)" % [rs, long_h, roll.get_content_height()])
 	check(desk._overlay.size.y <= lim + 0.5, "large text, ending: a long list scrolls, the card does not grow")
+
+	# T mid-reveal with the count line under a long list already shown: it stays in view.
+	var bar := roll.get_v_scroll_bar()
+	GameSettings.large_text = false
+	desk.sim = play(9, "approve_all", _all("comply"), true)
+	desk._show_ending()
+	var many: Array[String] = []
+	for i in 61:
+		many.append("A B %d" % i)
+	desk._show_roll_call({"title": "T", "lines": many, "dead": range(61).map(func(i: int) -> bool: return i < 60), "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": ["F"]})
+	await process_frame
+	await process_frame
+	desk._reveal_others()
+	desk.handle_key(KEY_T)
+	for i in 3:
+		await process_frame
+	check(desk._reveal_skippable() and bar.max_value > bar.page and bar.value >= bar.max_value - bar.page - 1.0, "large text, ending: T mid-reveal keeps the count line in view (%.0f of %.0f)" % [bar.value, bar.max_value - bar.page])
+
+	# A window that gets lower (same width) fits the card again.
+	desk.sim = play(9, "approve_all", _all("refuse"), true)
+	frame.size.y = 960.0
+	desk._show_ending()
+	for i in 3:
+		await process_frame
+	var tall := _ending_sizes(desk)
+	frame.size.y = 720.0
+	for i in 3:
+		await process_frame
+	check(tall["payoff"] > _ending_sizes(desk)["payoff"] and desk._ending_button.get_global_rect().end.y <= 720.0 - desk.MARGIN + 0.5, "large text, ending: a lower window steps the words down (%s -> %s)" % [tall, _ending_sizes(desk)])
 
 	# T on the ending card: at once, back again, mid-reveal too; the list rolls to its new last row afterwards.
 	GameSettings.large_text = false
@@ -9435,9 +9464,10 @@ func _test_large_text_ending() -> void:
 	await process_frame
 	await process_frame
 	var tw: Tween = desk._sky_tween
+	var shown_before := roll.visible_characters
 	desk.handle_key(KEY_T)
 	await process_frame
-	check(_ending_sizes(desk) != base and tw.is_valid() and tw.is_running() and desk._reveal_skippable() and roll.visible_characters >= 0, "large text, ending: T mid-reveal resizes the words and the reveal goes on")
+	check(_ending_sizes(desk) != base and tw.is_valid() and tw.is_running() and desk._reveal_skippable() and shown_before >= 0 and roll.visible_characters == shown_before, "large text, ending: T mid-reveal resizes the words and the reveal goes on")
 	desk._finish_reveal()
 	desk._roll_tween.kill()
 	desk.handle_key(KEY_T)
