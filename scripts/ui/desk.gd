@@ -98,6 +98,9 @@ const C_ROLL_DEAD := C_INK  ## dead names stand out from the muted living ones
 const KEY_APPROVE := KEY_A
 const KEY_DENY := KEY_D
 const KEY_GLASS := KEY_G
+## The player's settings (GameSettings): these work at any moment, on every card; the start screen shows them as switches.
+const KEY_SOUND := KEY_M
+const KEY_MOTION := KEY_R
 
 var sim: ShiftSim
 var case_index := 0
@@ -164,6 +167,7 @@ var _type_tween: Tween  ## the directive typing in over the sealed room (test ho
 var _sky_tween: Tween  ## THE ending tween: the final sky, then the roll-call reveal (test hook)
 var _reveal_marks: Array[int] = []  ## _roll_text.visible_characters after each dead name (test hook)
 var _reveal_named_dead := false  ## Mira's line is a death: the reveal flatlines on it
+var _rolling_up := false  ## _roll_tween is past its pause and moving the list
 var _roll_user_scrolled := false  ## the player scrolled the roll call this ending: no automatic scroll pulls it back
 var _named_revealed := false  ## _reveal_named ran for this ending (a skip calls it too, never twice)
 var _reveal_living := 0  ## the "others" count shown after the dead
@@ -193,6 +197,8 @@ func _ready() -> void:
 	_show_intro()
 	_build_crt()  # before the title screen: the title stays the desk's last child; the CanvasLayer draws on top anyway
 	_build_title_screen()
+	GameSettings.load_saved()
+	_apply_settings()
 	# The window's close button goes through the same safe quit as the Quit button (shutdown hang follow-up).
 	get_tree().set_auto_accept_quit(false)
 
@@ -207,6 +213,40 @@ func _notification(what: int) -> void:
 func _quit_game() -> void:
 	get_viewport().gui_disable_input = true  # no silent stamps during the ~1 s wait (QA 2026-12-12)
 	ToneVoice.quit_safely(get_tree())
+
+
+# ---------- Settings ----------
+
+func _toggle_sound() -> void:
+	GameSettings.muted = not GameSettings.muted
+	_settings_changed()
+
+
+func _toggle_motion() -> void:
+	GameSettings.reduced_motion = not GameSettings.reduced_motion
+	_settings_changed()
+
+
+func _settings_changed() -> void:
+	GameSettings.save()  # a failed save (e.g. a private browser window) only costs the next session's choice
+	_apply_settings()
+
+
+## Puts GameSettings to work at once, whatever is on screen. Reduced motion stops what moves, shakes or flickers
+## (stamp slam, shake, tilt, sliding files, lamp, sealed-room light, robot, roll-up); fades and typing stay: they
+## carry the order things are told in. Nothing here touches the sim, and no wait gets shorter or longer.
+func _apply_settings() -> void:
+	GameSettings.apply_audio()
+	var still := GameSettings.reduced_motion
+	_lamp.still = still
+	_sealed_room.still = still
+	_interlude.still = still
+	if still:
+		_stop_shake()
+		_stop_tilt()
+		if _rolling_up and _roll_tween:
+			_roll_tween.kill()  # stops where it is; a roll-up still in its pause keeps waiting (_roll_up decides then)
+	_title_screen.show_settings(GameSettings.muted, still)
 
 
 # ---------- UI construction ----------
@@ -471,6 +511,8 @@ func _build_title_screen() -> void:
 	_title_screen.setup(sim.content["shifts"].get("title_screen", {}), not OS.has_feature("web"))
 	_title_screen.begin_pressed.connect(_close_title)
 	_title_screen.quit_pressed.connect(_quit_game)
+	_title_screen.sound_pressed.connect(_toggle_sound)
+	_title_screen.motion_pressed.connect(_toggle_motion)
 	add_child(_title_screen)
 
 
@@ -594,11 +636,12 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 	_stamp_mark.pivot_offset = _stamp_mark.size / 2.0
 	# The mark slams down from up to 1.8x, never wider than the file (CONCLUDED is a long word).
 	_slam_from = clampf(_file_slot.size.x / maxf(_stamp_mark.size.x, 1.0), 1.0, SLAM_SCALE)
-	if verdict == "concluded":  # pre-stamped: the mark is already down, the file only leaves
+	var flat := verdict == "concluded" or GameSettings.reduced_motion  # no slam, no squash
+	if flat:  # pre-stamped: the mark is already down, the file only leaves
 		_slam_from = 1.0
 	# It lands squashed (wider and flatter, never wider than the file), then springs back during the hold.
 	_squash_to = Vector2(clampf(_file_slot.size.x / maxf(_stamp_mark.size.x, 1.0), 1.0, SQUASH.x), SQUASH.y)
-	if verdict == "concluded":
+	if flat:
 		_squash_to = Vector2.ONE
 	_stamp_mark.scale = Vector2(_slam_from, _slam_from)
 	_stamp_mark.modulate.a = 1.0 if verdict == "concluded" else 0.0  # a pre-inked mark never blinks
@@ -606,11 +649,11 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 	_ghost_tween.tween_property(_stamp_mark, "scale", _squash_to, SLAM_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	_ghost_tween.parallel().tween_property(_stamp_mark, "modulate:a", 1.0, SLAM_TIME * 0.6)
 	_ghost_tween.tween_property(_stamp_mark, "scale", Vector2.ONE, GHOST_HOLD).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	var away := Vector2(-_file_slot.size.x * 0.35, 30.0)
+	var away := Vector2.ZERO if GameSettings.reduced_motion else Vector2(-_file_slot.size.x * 0.35, 30.0)  # reduced: it only fades
 	_ghost_tween.tween_property(_file_ghost, "position", away, GHOST_TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	_ghost_tween.parallel().tween_property(_file_ghost, "modulate:a", 0.0, GHOST_TIME)
 	_ghost_tween.tween_callback(func(): _file_ghost.visible = false)
-	if verdict != "concluded":
+	if verdict != "concluded" and not GameSettings.reduced_motion:
 		_bump(_approve if verdict == "approve" else _deny)
 		_shake_desk(SLAM_TIME, SHAKE_DEAD if dead else 1.0)
 
@@ -629,6 +672,7 @@ func _shake_desk(delay: float, strength: float) -> void:
 func _tilt_card(on: bool) -> void:
 	if _tilt_tween:
 		_tilt_tween.kill()
+	on = on and not GameSettings.reduced_motion
 	_file_card.pivot_offset = _file_card.size / 2.0
 	_tilt_tween = create_tween()
 	_tilt_tween.tween_property(_file_card, "rotation_degrees", TILT_DEG if on else 0.0, TILT_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
@@ -729,7 +773,7 @@ func _slide_in_card(delay: float) -> void:
 	if _card_tween:
 		_card_tween.kill()
 	_stop_tilt()
-	_file_card.position = Vector2(maxf(_file_slot.size.x, 200.0) * 0.5, 0.0)
+	_file_card.position = Vector2.ZERO if GameSettings.reduced_motion else Vector2(maxf(_file_slot.size.x, 200.0) * 0.5, 0.0)
 	_file_card.modulate.a = 0.0
 	_card_tween = create_tween()
 	_card_tween.tween_interval(delay)
@@ -964,11 +1008,17 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-## Maps a keycode to the button it presses. Returns true if a button was pressed.
+## Maps a keycode to the button it presses (M and R: the settings switches). Returns true if a button was pressed.
 ## Test hook: tests/run_tests.gd calls this directly.
 ## Note for tests: right after _ready the start screen is open, so the first Enter presses Begin
 ## (it reveals shift 1's intro card); call _show_intro or _begin_cases to skip it.
 func handle_key(keycode: Key) -> bool:
+	if keycode == KEY_SOUND:
+		_toggle_sound()
+		return true
+	if keycode == KEY_MOTION:
+		_toggle_motion()
+		return true
 	if _title_screen and _title_screen.is_open:
 		if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
 			return _press(_title_screen.begin_button)
@@ -1676,6 +1726,7 @@ func _show_roll_call(rc: Dictionary) -> void:
 		if i < fates.size() and String(fates[i]) != "":
 			named_txt += "\n[i][font_size=%d]%s[/font_size][/i]" % [RECAP_FONT, _bb_escape(String(fates[i]))]
 	_roll_named.text = "[center]%s[/center]" % named_txt
+	_rolling_up = false
 	_roll_tween = create_tween()
 	_roll_tween.tween_interval(_reveal_total() + ROLL_SCROLL_DELAY)  # counted from when the whole reveal is in
 	_roll_tween.tween_callback(_roll_up)
@@ -1687,6 +1738,10 @@ func _roll_up() -> void:
 	var over := bar.max_value - bar.page - bar.value
 	if over <= 1.0 or not _roll_text.visible:
 		return
+	if GameSettings.reduced_motion:  # same last row, without the scroll (no key scrolls the list)
+		bar.value = bar.max_value - bar.page
+		return
+	_rolling_up = true
 	_roll_tween = create_tween()
 	_roll_tween.tween_property(bar, "value", bar.max_value - bar.page, over * ROLL_SCROLL_PER_PX)
 

@@ -36,6 +36,7 @@ const TITLE_DOME_FILL := Color(1, 1, 1, 0.28)
 const TITLE_DOME_RIM := Color(1, 1, 1, 0.75)
 const TITLE_TOWERS: Array[Color] = [Color("#bfe3f0"), Color("#e7c6e8"), Color("#c9e4c5"), Color("#f1c6d3")]
 const TITLE_BUTTON_FONT := 22
+const TITLE_SETTING_FONT := 16  ## the small sound / motion switches in the start screen's corner
 const TITLE_BUTTON_BORDER := 3
 const TITLE_BUTTON_CORNER := 8
 
