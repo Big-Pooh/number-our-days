@@ -165,6 +165,7 @@ func _run() -> void:
 	_test_settings_pure()
 	await _test_desk_settings()
 	await _test_desk_large_text()
+	await _test_large_text_ending()
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
@@ -9327,7 +9328,7 @@ func _test_desk_large_text() -> void:
 	# The pip legend inside the file follows the setting too.
 	desk.handle_key(KEY_T)
 	check(String(desk._file_text.text).contains("[font_size=%d]" % GameSkin.LEGEND_FONT_LARGE), "large text: the pip legend grows with the file")
-	# The ending card keeps its normal sizes for now (slice 3): the protected fit holds.
+	# The fullest ending card: its ending text and button stay at their normal sizes (smaller words grow: _test_large_text_ending).
 	desk.sim = play(9, "approve_all", _all("refuse"), true)
 	desk._show_ending()
 	await process_frame
@@ -9351,6 +9352,156 @@ func _test_desk_large_text() -> void:
 	GameSettings.load_saved()
 	GameSettings.apply_audio()
 	check(not GameSettings.large_text and not AudioServer.is_bus_mute(0), "large text: the suite goes on at the defaults")
+
+
+## Backlog "Settings", slice 3: the ending card at large text. The smallest words grow first, nothing is ever smaller
+## than at normal size, the card and its button stay on screen, no roll-call cell wraps, and T works while it is up.
+func _test_large_text_ending() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var lim: float = 720.0 - 2.0 * desk.MARGIN
+	var base := {"roll": 14, "payoff": 16, "named": 18, "text": 20, "small": 16, "fate": 16}
+	var normal_ok := true
+	var fits := true
+	var grows := true
+	var orderly := true
+	for policy: String in ["approve_all", "rules", "kind"]:
+		for option: String in ["comply", "refuse", "fudge"]:
+			var sim := play(9, policy, _all(option), true)
+			if option != "comply":
+				sim.flags = {"robot_has_code": true, "code_copied": true}  # both flag lines: the longest recap
+			desk.sim = sim
+			GameSettings.large_text = false
+			desk._show_ending()
+			await process_frame
+			await process_frame
+			var words: String = desk._overlay_text.get_parsed_text()
+			normal_ok = _check_soft(_ending_sizes(desk) == base, "ending at normal size, %s/%s: %s" % [policy, option, _ending_sizes(desk)]) and normal_ok
+			GameSettings.large_text = true
+			desk._apply_settings()
+			await process_frame
+			await process_frame
+			var now := _ending_sizes(desk)
+			var id := "ending at large text, %s/%s %s" % [policy, option, now]
+			var floor_size: int = now["payoff"]
+			fits = _check_soft(desk._overlay.get_combined_minimum_size().y <= lim and desk._overlay.size.y <= lim + 0.5 and desk._ending_button.get_global_rect().end.y <= 720.0 - desk.MARGIN + 0.5, "%s: on screen (%.0f of %.0f)" % [id, desk._overlay.get_combined_minimum_size().y, lim]) and fits
+			grows = _check_soft(now["payoff"] > 16 and now["small"] > 16 and now["fate"] > 16 and now["roll"] > 14, id + ": the small words grew") and grows
+			orderly = _check_soft(now["small"] == floor_size and now["fate"] == floor_size and now["named"] == maxi(18, floor_size) and now["text"] == maxi(20, floor_size) and now["roll"] <= floor_size, id + ": the smallest grow first") and orderly
+			fits = _check_soft(desk._overlay_text.get_parsed_text() == words and desk._overlay_text.text.contains("[font_size=%d] [/font_size]" % desk.EMBLEM_LINE_FONT), id + ": same words, the image keeps its line") and fits
+	check(normal_ok, "large text, ending: off = every size as before")
+	check(fits, "large text, ending: the card and its button stay on screen, with the same words")
+	check(grows, "large text, ending: roll call, payoffs, fates and recap always read larger")
+	check(orderly, "large text, ending: the smallest words grow first")
+
+	# A long list of the widest dead names: larger, still one row per line, and every row can be scrolled to.
+	var widest: Array[String] = []
+	var flags := []
+	var font: Font = desk._roll_text.get_theme_font("normal_font")
+	var who := ""
+	for f: String in content["citizens"]["first_names"]:
+		for l: String in content["citizens"]["last_names"]:
+			if font.get_string_size("%s %s" % [f, l]).x > font.get_string_size(who).x:
+				who = "%s %s" % [f, l]
+	for i in 30:
+		widest.append("%s of District 12 (2)  -  55.0 Years of Life taken  -  Dead" % who)
+		flags.append(true)
+	var rc := {"title": "T", "lines": widest, "dead": flags, "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": ["F"]}
+	desk._show_roll_call(rc)
+	await process_frame
+	await process_frame
+	var roll: RichTextLabel = desk._roll_text
+	var rs: int = roll.get_theme_font_size("normal_font_size")
+	var long_h := roll.get_content_height()
+	var short_lines: Array[String] = []
+	for i in 30:
+		short_lines.append("A B")
+	rc["lines"] = short_lines
+	desk._show_roll_call(rc)
+	desk._fit_texts()
+	TextFit.set_table(roll, rs, desk.ROLL_FONT)
+	check(rs > 14 and long_h == roll.get_content_height(), "large text, ending: the widest dead names never wrap (%d px font, %d px vs %d px)" % [rs, long_h, roll.get_content_height()])
+	check(desk._overlay.size.y <= lim + 0.5, "large text, ending: a long list scrolls, the card does not grow")
+
+	# T mid-reveal with the count line under a long list already shown: it stays in view.
+	var bar := roll.get_v_scroll_bar()
+	GameSettings.large_text = false
+	desk.sim = play(9, "approve_all", _all("comply"), true)
+	desk._show_ending()
+	var many: Array[String] = []
+	for i in 61:
+		many.append("A B %d" % i)
+	desk._show_roll_call({"title": "T", "lines": many, "dead": range(61).map(func(i: int) -> bool: return i < 60), "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": ["F"]})
+	await process_frame
+	await process_frame
+	desk._reveal_others()
+	desk.handle_key(KEY_T)
+	for i in 3:
+		await process_frame
+	check(desk._reveal_skippable() and bar.max_value > bar.page and bar.value >= bar.max_value - bar.page - 1.0, "large text, ending: T mid-reveal keeps the count line in view (%.0f of %.0f)" % [bar.value, bar.max_value - bar.page])
+
+	# A window that gets lower (same width) fits the card again.
+	desk.sim = play(9, "approve_all", _all("refuse"), true)
+	frame.size.y = 960.0
+	desk._show_ending()
+	for i in 3:
+		await process_frame
+	var tall := _ending_sizes(desk)
+	frame.size.y = 720.0
+	for i in 3:
+		await process_frame
+	check(tall["payoff"] > _ending_sizes(desk)["payoff"] and desk._ending_button.get_global_rect().end.y <= 720.0 - desk.MARGIN + 0.5, "large text, ending: a lower window steps the words down (%s -> %s)" % [tall, _ending_sizes(desk)])
+
+	# T on the ending card: at once, back again, mid-reveal too; the list rolls to its new last row afterwards.
+	GameSettings.large_text = false
+	desk.sim = play(9, "approve_all", _all("comply"), true)
+	desk._show_ending()
+	await process_frame
+	await process_frame
+	var tw: Tween = desk._sky_tween
+	var shown_before := roll.visible_characters
+	desk.handle_key(KEY_T)
+	await process_frame
+	check(_ending_sizes(desk) != base and tw.is_valid() and tw.is_running() and desk._reveal_skippable() and shown_before >= 0 and roll.visible_characters == shown_before, "large text, ending: T mid-reveal resizes the words and the reveal goes on")
+	desk._finish_reveal()
+	desk._roll_tween.kill()
+	desk.handle_key(KEY_T)
+	check(desk._roll_tween.is_valid(), "large text, ending: T after the reveal rolls the list up again")
+	await process_frame
+	check(_ending_sizes(desk) == base, "large text, ending: T puts every size back (%s)" % _ending_sizes(desk))
+	desk._roll_user_scrolled = true
+	desk._roll_tween.kill()
+	desk.handle_key(KEY_T)
+	check(not desk._roll_tween.is_valid(), "large text, ending: no roll-up once the player has scrolled the list")
+	await process_frame
+	desk._show_intro()
+	await process_frame
+	await process_frame
+	check(_large_card_ok(desk, "intro after an ending"), "large text, ending: the next card fits as before")
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+	DirAccess.remove_absolute(settings_test_path)
+	GameSettings.load_saved()
+	check(not GameSettings.large_text, "large text, ending: the suite goes on at the defaults")
+
+
+## Every size on the ending card; "small" and "fate" are written into the text.
+func _ending_sizes(desk: Control) -> Dictionary:
+	var tag := RegEx.create_from_string("\\[font_size=(\\d+)\\]")
+	var in_text := tag.search_all(desk._overlay_text.text)
+	var in_named := tag.search_all(desk._roll_named.text)
+	return {
+		"roll": desk._roll_text.get_theme_font_size("normal_font_size"), "payoff": desk._roll_payoff.get_theme_font_size("italics_font_size"),
+		"named": desk._roll_named.get_theme_font_size("bold_font_size"), "text": desk._overlay_text.get_theme_font_size("normal_font_size"),
+		"small": int(in_text[-1].get_string(1)), "fate": int(in_named[-1].get_string(1)) if not in_named.is_empty() else -1}
 
 
 ## A centred card at large text: its words need no scrolling, its buttons stay inside it, and it has not grown.

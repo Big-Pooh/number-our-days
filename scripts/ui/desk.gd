@@ -66,7 +66,9 @@ const RECAL_ROW_GAP := GameSkin.RECAL_ROW_GAP
 const OVERLAY_SIZE := Vector2(760, 440)
 const EMBLEM_LINE_FONT := 28  ## the ending text's blank line under the title, where the image sits (~33 px); larger breaks the protected 1280x720 worst-case ending fit
 const ROLL_MIN_H := 120.0  ## the ending card's roll call takes the room the ending text leaves, at least this
+const ROLL_ROOM_LARGE := 160.0  ## at large text the words around a longer roll call leave it this much (title and ~5 rows)
 const ROLL_FONT := GameSkin.ROLL_FONT
+const NAMED_FONT := GameSkin.NAMED_FONT
 const ROLL_COLUMNS := 2  ## 2 since Ending polish (d): "Name of District 7  -  55.0 Years of Life taken  -  Dead" wrapped in 3
 const ROLL_SCROLL_DELAY := GameSkin.ROLL_SCROLL_DELAY  ## a long roll call rolls up by itself like end credits, after this pause
 const OVERLAY_BORDER := 3
@@ -168,6 +170,7 @@ var _ending_emblem: EndingEmblem  ## ending card only: the ending's wordless ima
 var _sealed_room: SealedRoom  ## directive card only: the Board's dark sealed room with its blinking light (test hook)
 var _type_tween: Tween  ## the directive typing in over the sealed room (test hook)
 var _sky_tween: Tween  ## THE ending tween: the final sky, then the roll-call reveal (test hook)
+var _roll_dead: Array[String] = []  ## the roll call's dead names as listed: the widest limits its font (_fit_ending)
 var _reveal_marks: Array[int] = []  ## _roll_text.visible_characters after each dead name (test hook)
 var _reveal_named_dead := false  ## Mira's line is a death: the reveal flatlines on it
 var _rolling_up := false  ## _roll_tween is past its pause and moving the list
@@ -242,6 +245,11 @@ func _toggle_text() -> void:
 	if not _overlay.visible and case_index < sim.cases.size():  # the pip legend's size is written into the file's text
 		_stop_swap_type()
 		_file_text.text = _file_bb(sim.cases[case_index], _file_level())
+	if _ending_sky.visible and not _roll_user_scrolled:  # the list gets a new length: back to its last row
+		if not _reveal_skippable():
+			_queue_roll_up()
+		elif _roll_text.visible_characters < 0:  # mid-reveal, the count line already shown: keep it in view
+			get_tree().process_frame.connect(_reveal_others, CONNECT_ONE_SHOT)  # once the new sizes are laid out
 	_show_note(_title_screen.text_button.text)
 
 
@@ -275,8 +283,7 @@ func _request_fit() -> void:
 
 
 ## Large text (TextFit): each text takes the largest size its room allows; at normal text size nothing changes.
-## The stamps, the pips, the title line and the bottom line keep their size (the bottom line has no width to spare), and so
-## does the ending card for now (backlog "Settings, slice 3").
+## The stamps, the pips, the title line, the bottom line (no width to spare) and the ending's button keep their size.
 func _fit_texts() -> void:
 	_fit_queued = false
 	TextFit.rich(_file_text, GameSkin.FILE_FONT, GameSkin.FILE_FONT_LARGE, _file_text.size.y)
@@ -287,7 +294,55 @@ func _fit_texts() -> void:
 	TextFit.rich(_citation_text, GameSkin.SLIP_FONT, GameSkin.SLIP_FONT_LARGE, CITATION_H - _citation.get_theme_stylebox("panel").get_minimum_size().y)
 	var full := _ending_sky.visible
 	TextFit.buttons(_overlay_buttons.get_children(), GameSkin.BUTTON_FONT, GameSkin.BUTTON_FONT if full else GameSkin.BUTTON_FONT_LARGE, OVERLAY_SIZE.x - 2.0 * MARGIN)
-	TextFit.rich(_overlay_text, GameSkin.CARD_FONT, GameSkin.CARD_FONT if full else GameSkin.CARD_FONT_LARGE, _overlay_text.size.y)
+	if full:
+		if _overlay.is_visible_in_tree():  # a hidden card has no layout to measure; showing it lays it out and asks again
+			_fit_ending()
+	else:
+		TextFit.rich(_overlay_text, GameSkin.CARD_FONT, GameSkin.CARD_FONT_LARGE, _overlay_text.size.y)
+
+
+## The ending card at large text (backlog "Settings", slice 3): no words on it are smaller than one floor size, the
+## biggest that leaves the button on the card and the roll call its room, so the smallest words grow first and the
+## ending's own text only when all the rest has caught up. The roll call scrolls, so a longer one is also held by
+## its width: no cell may wrap (_scroll_to_dead_row counts rows).
+func _fit_ending() -> void:
+	var floor_size := GameSkin.CARD_FONT_LARGE if GameSettings.large_text else 0
+	_size_ending(floor_size)
+	while floor_size > ROLL_FONT and _ending_height() > size.y - 2.0 * MARGIN:
+		floor_size -= 1
+		_size_ending(floor_size)
+	if not _roll_text.fit_content:  # a short list gives the room it does not need to the words around it
+		_roll_text.custom_minimum_size.y = minf(ROLL_MIN_H, _roll_text.get_content_height()) if GameSettings.large_text else ROLL_MIN_H
+
+
+func _size_ending(floor_size: int) -> void:
+	TextFit.set_table(_roll_text, _roll_size(floor_size), ROLL_FONT)
+	var small := maxi(RECAP_FONT, floor_size)
+	TextFit.set_rich(_roll_payoff, small, RECAP_FONT)
+	TextFit.set_rich(_roll_named, maxi(NAMED_FONT, floor_size), NAMED_FONT)
+	TextFit.set_inline(_roll_named, small)
+	TextFit.set_rich(_overlay_text, maxi(GameSkin.CARD_FONT, floor_size), GameSkin.CARD_FONT)
+	TextFit.set_inline(_overlay_text, small, EMBLEM_LINE_FONT)
+
+
+## The roll call's size for this floor: at most what keeps its widest name on one line of its column.
+func _roll_size(floor_size: int) -> int:
+	var font := _roll_text.get_theme_font("normal_font")
+	var column := (_roll_text.size.x - _roll_text.get_v_scroll_bar().get_combined_minimum_size().x) / ROLL_COLUMNS - GAP
+	var s := maxi(ROLL_FONT, floor_size)
+	while s > ROLL_FONT and _roll_dead.any(func(l: String) -> bool: return font.get_string_size(l, HORIZONTAL_ALIGNMENT_LEFT, -1, s).x > column):
+		s -= 1
+	return s
+
+
+## The height the ending card needs at its present sizes, the roll call at most ROLL_ROOM_LARGE of it.
+func _ending_height() -> float:
+	var h := _overlay.get_theme_stylebox("panel").get_minimum_size().y + _overlay_buttons.get_combined_minimum_size().y
+	for t: RichTextLabel in [_roll_text, _roll_payoff, _roll_named, _overlay_text]:
+		if t.visible:
+			var need := float(t.get_content_height())
+			h += GAP + (minf(need, ROLL_ROOM_LARGE) if t == _roll_text else need)
+	return h
 
 
 func _settings_changed() -> void:
@@ -505,7 +560,7 @@ func _build_ui() -> void:
 	_roll_payoff.scroll_active = false
 	_roll_payoff.visible = false
 	ov.add_child(_roll_payoff)
-	_roll_named = _rich(18)
+	_roll_named = _rich(NAMED_FONT)
 	_roll_named.fit_content = true
 	_roll_named.scroll_active = false
 	_roll_named.visible = false
@@ -537,14 +592,18 @@ func _build_ui() -> void:
 	ov.add_child(_overlay_buttons)
 	add_child(_overlay)
 	_build_note()
-	for c: Control in [_file_text, _rules_text, _glass_view, _overlay_text]:  # none of these grows with its text
+	for c: Control in [_file_text, _rules_text, _glass_view]:  # none of these grows with its text
 		c.resized.connect(_request_fit)
-	# The slip's height follows its text, so only a new width asks again (a height would ask for ever).
-	var slip_w := [-1.0]
-	_citation_text.resized.connect(func() -> void:
-		if _citation_text.size.x != slip_w[0]:
-			slip_w[0] = _citation_text.size.x
-			_request_fit())
+	# The slip's height, and the ending text's, follow their words, so only a new width asks again: a height would
+	# ask for ever (trying a size out resizes them). On the centred cards a new height means a new room. (A window that
+	# only changes height refits the ending card through the desk's own texts behind it, which resize too.)
+	for t: RichTextLabel in [_citation_text, _overlay_text]:
+		var last := [Vector2(-1.0, -1.0)]
+		t.resized.connect(func() -> void:
+			var new_room: bool = t.size.x != last[0].x or (not t.fit_content and t.size.y != last[0].y)
+			last[0] = t.size
+			if new_room:
+				_request_fit())
 
 
 ## The settings note: in the title line between the words and the window, or in the ending card's
@@ -1738,10 +1797,17 @@ func _finish_reveal() -> void:
 		_heartbeat.stop()
 	_reveal_named()  # a skip still lets a dead Mira flatline (once)
 	if _roll_tween and _roll_tween.is_valid():
+		_queue_roll_up()
+
+
+## Rolls the list up after the usual pause (an earlier roll-up, waiting or moving, gives way).
+func _queue_roll_up() -> void:
+	if _roll_tween:
 		_roll_tween.kill()
-		_roll_tween = create_tween()
-		_roll_tween.tween_interval(ROLL_SCROLL_DELAY)
-		_roll_tween.tween_callback(_roll_up)
+	_rolling_up = false
+	_roll_tween = create_tween()
+	_roll_tween.tween_interval(ROLL_SCROLL_DELAY)
+	_roll_tween.tween_callback(_roll_up)
 
 
 ## The ending card's words, faded in over the final sky (the buttons are not among them).
@@ -1759,6 +1825,8 @@ func _show_roll_call(rc: Dictionary) -> void:
 	_roll_payoff.text = ""
 	_roll_named.text = ""
 	_roll_text.visible_characters = -1
+	_request_fit()
+	_roll_dead.clear()
 	_reveal_marks.clear()
 	_reveal_living = 0
 	_reveal_named_dead = false
@@ -1780,6 +1848,7 @@ func _show_roll_call(rc: Dictionary) -> void:
 			dead_lines.append(String(lines[i]))
 		else:
 			living_lines.append(String(lines[i]))
+	_roll_dead = dead_lines
 	_reveal_living = living_lines.size()
 	# No dead names: the list is just the title and the count, so it shrinks to fit and leaves no gap (QA 12-09).
 	_roll_text.size_flags_vertical = Control.SIZE_EXPAND_FILL if not dead_lines.is_empty() else Control.SIZE_SHRINK_BEGIN

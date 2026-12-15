@@ -58,6 +58,28 @@ static func set_rich(r: RichTextLabel, s: int, normal: int) -> void:
 	set_size(r, "italics_font_size", ITALICS + s - normal)
 
 
+## set_rich for a text with a [table]: after a font change alone the engine (4.7) keeps the old column widths and
+## wraps the cells, so the text is read in again; what is revealed and the scroll stay where they were.
+static func set_table(r: RichTextLabel, s: int, normal: int) -> void:
+	if r.get_theme_font_size("normal_font_size") == s and r.get_theme_font_size("italics_font_size") == ITALICS + s - normal:
+		return
+	set_rich(r, s, normal)
+	var shown := r.visible_characters
+	var at := r.get_v_scroll_bar().value
+	r.parse_bbcode(r.text)
+	r.visible_characters = shown
+	r.get_v_scroll_bar().value = at
+
+
+## Sizes the words whose size is written into the text ([font_size=n]); a tag of size `keep` stays as it is.
+## Only the desk writes such tags: the words from data and the sim are escaped (desk._bb_escape).
+static func set_inline(r: RichTextLabel, s: int, keep := 0) -> void:
+	var tag := RegEx.create_from_string("\\[font_size=(?!%d\\])\\d+\\]" % keep)
+	var txt := tag.sub(r.text, "[font_size=%d]" % s, true)
+	if txt != r.text:
+		r.text = txt
+
+
 ## Gives `to` the sizes `from` has now (the stamped ghost leaves looking like the file it copies).
 static func copy_rich(from: RichTextLabel, to: RichTextLabel) -> void:
 	for key: String in ["normal_font_size", "bold_font_size", "italics_font_size"]:
