@@ -125,6 +125,7 @@ func _run() -> void:
 	_test_unnamed_death_dealing()
 	_test_cameo_child()
 	_test_cameo_roll_call()
+	await _test_cameo_roll_merge()
 	await _test_cameo_summary()
 	await _test_cameo_fate()
 	await _test_citation_reserved_space()
@@ -4247,9 +4248,8 @@ func _test_deny_under_tips() -> void:
 ## the District 7 rule. Only words change: a twin run on the same seed without cameos deals the same
 ## numbers, the same verdicts and ends on the same scores (so the golden replay cannot move).
 ## Second named citizen, slice 2 (a, history half)+(f): her decisions carry "cameo" in history ("" for
-## every other file); wrongly approving her makes the end-of-shift cited line name her; her roll-call
-## lines are still one per approval (merging them waits on a protected-check migration allowance: the
-## repeated-name check pins one line per approved unnamed file).
+## every other file); wrongly approving her makes the end-of-shift cited line name her. Slice 2b-ii: all her
+## approvals share one roll-call line (see _test_cameo_roll_merge for what it says).
 func _test_cameo_roll_call() -> void:
 	const SEEDS := 120
 	var cams: Array = content["citizens"].get("cameos", [])
@@ -4289,16 +4289,150 @@ func _test_cameo_roll_call() -> void:
 			sim.choose_directive(Content.directive_by_id(content, String(sim.shift["directive"]))["options"][0]["id"])
 			sim.end_shift()
 		var approved := 0
+		var hers_approved := 0
 		for h: Dictionary in sim.history:
 			if h["verdict"] == "approve" and not bool(h["named"]):
 				approved += 1
-		if sim.roll_call()["lines"].size() != approved:
+				hers_approved += 1 if String(h["cameo"]) != "" else 0
+		if sim.roll_call()["lines"].size() != approved - maxi(hers_approved - 1, 0):
 			lines_bad += 1
 	print("  cameo history: her wrongful approval cited on %d shifts over %d seeds" % [cited_seen, SEEDS])
 	check(bad_tag == 0, "cameo history: decide() history carries the file's cameo id, \"\" for every other file (%d bad)" % bad_tag)
 	# (f) is a regression pin on the name (cited_summary_line reads h["name"]); only bad_tag covers the new key.
 	check(cited_seen > 0 and cited_seen * 10 >= due * 9 and cited_bad == 0, "cameo history: wrongly approving her makes the cited summary line name her (%d of %d bad; on %d of %d District 7 rule shifts)" % [cited_bad, cited_seen, cited_seen, due])
-	check(lines_bad == 0, "cameo history: the roll call still has one line per approved unnamed file (%d bad)" % lines_bad)
+	# INTENT CHANGE (Second named citizen 2b-ii, 2026-12-15, allowed by the 12-14 panel): was one line per approved
+	# unnamed file; now her approvals share one line, every other file keeps its own. Still an exact count.
+	check(lines_bad == 0, "cameo history: the roll call has one line per approved unnamed file, all of hers on one (%d bad)" % lines_bad)
+
+
+## Second named citizen, slice 2b-ii (2026-12-15; conditions from the 12-14 panel): one roll-call line for
+## all her approvals, at her first one, bare name, the exact sum taken, left/dead from her latest approved
+## file; every other line is the same as in a cameo-free twin; the desk's "{n} still counting down" counts her once.
+func _test_cameo_roll_merge() -> void:
+	const SEEDS := 60
+	var cams: Array = content["citizens"].get("cameos", [])
+	if cams.is_empty():
+		check(false, "cameo merge: data has a cameo")
+		return
+	var id := String(cams[0]["id"])
+	var nm := String(cams[0]["name"])
+	var cit: Dictionary = content["citizens"]
+	var apart := true
+	for part: String in nm.split(" "):
+		apart = apart and not (cit["first_names"] as Array).has(part) and not (cit["last_names"] as Array).has(part)
+	check(apart, "cameo merge: neither of her names is in the generated name lists (the merge key is the cameo id)")
+	var twice := 0
+	var bad := 0
+	var others_bad := 0
+	var two: ShiftSim = null
+	for sd in SEEDS:
+		var sim := play(sd, "approve_all", _all("refuse"), true)
+		var rc := sim.roll_call()
+		var rows := _roll_rows(sim)
+		var hers: Array[int] = []
+		for i in rows.size():
+			if String(rows[i]["first"]["cameo"]) == id:
+				hers.append(i)
+		var count := 0
+		for h: Dictionary in sim.history:
+			count += 1 if h["verdict"] == "approve" and String(h["cameo"]) == id else 0
+		var named_lines := 0
+		for l: String in rc["lines"]:
+			named_lines += 1 if l.contains(nm) else 0
+		if rc["lines"].size() != rows.size() or rc["dead"].size() != rows.size() or named_lines != mini(count, 1) or hers.size() != named_lines:
+			bad += 1
+			continue
+		if count > 1:
+			twice += 1
+			two = sim if two == null else two
+		if count > 0 and String(rc["lines"][hers[0]]) != _living_line(nm, float(rows[hers[0]]["spent"]), float(rows[hers[0]]["last"]["years_after"])):
+			bad += 1
+		# The same run with her files left out of the history: every other line, and its dead mark, is untouched.
+		var twin := play(sd, "approve_all", _all("refuse"), true)
+		twin.history = twin.history.filter(func(h: Dictionary) -> bool: return String(h["cameo"]) == "")
+		var tw := twin.roll_call()
+		var lines: Array = (rc["lines"] as Array).duplicate()
+		var dead: Array = (rc["dead"] as Array).duplicate()
+		if not hers.is_empty():
+			lines.remove_at(hers[0])
+			dead.remove_at(hers[0])
+		if lines != Array(tw["lines"]) or dead != Array(tw["dead"]):
+			others_bad += 1
+	print("  cameo merge: approved on two or more shifts in %d of %d runs" % [twice, SEEDS])
+	check(twice > 0 and bad == 0, "cameo merge: one line at her first approval, bare name, the sum taken, her latest years left (%d bad)" % bad)
+	check(others_bad == 0, "cameo merge: every other roll-call line and dead mark is the same without her files (%d bad)" % others_bad)
+	if two == null:
+		return
+	# Exact figures, and left/dead follow the latest approved file. A denied visit adds nothing.
+	var idx: Array[int] = []
+	for i in two.history.size():
+		if String(two.history[i]["cameo"]) == id:
+			idx.append(i)
+	var a: Dictionary = two.history[idx[0]]
+	var b: Dictionary = two.history[idx[1]]
+	a.merge({"years_before": 40.0, "years_after": 38.5}, true)
+	b.merge({"years_before": 30.0, "years_after": 27.7}, true)
+	var both := two.roll_call()
+	var at: int = (both["lines"] as Array).find(_living_line(nm, 3.8, 27.7))
+	check(at >= 0 and not bool(both["dead"][at]), "cameo merge: 1.5 + 2.3 reads 3.8 taken, 27.7 left")
+	b["years_after"] = 0.0
+	var gone := two.roll_call()
+	var truth: Dictionary = content["calibration"]["levels"][-1]["labels"]
+	check(String(gone["lines"][at]) == "%s  -  31.5 %s taken  -  %s" % [nm, truth["currency"], truth["retired"]] and bool(gone["dead"][at]) and gone["dead"].size() == gone["lines"].size(), "cameo merge: her latest approval spending her years marks her one line dead: %s" % gone["lines"][at])
+	b["years_after"] = 27.7
+	b["verdict"] = "deny"
+	check(String(two.roll_call()["lines"][at]) == _living_line(nm, 1.5, 38.5), "cameo merge: a denied second visit adds nothing to her line")
+	b["verdict"] = "approve"
+	# Two different people who share her name (no cameo tag) are still two lines.
+	a["cameo"] = ""
+	b["cameo"] = ""
+	var strangers := 0
+	for l: String in two.roll_call()["lines"]:
+		strangers += 1 if l.begins_with(nm + " of District 7") else 0
+	check(strangers == 2, "cameo merge: the merge reads the cameo id, never the name (%d lines)" % strangers)
+	a["cameo"] = id
+	b["cameo"] = id
+	# Desk: the living count on the ending card counts her once.
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	desk.sim = two
+	desk._show_ending()
+	await process_frame
+	var living := (both["dead"] as Array).count(false)
+	var want := String(content["endings"]["roll_call"]["others"]).replace("{n}", str(living))
+	check(("\n" + desk.shown_roll_call()).contains("\n" + want), "cameo merge (desk): the living count has her once: %s" % want)
+	desk.queue_free()
+	await process_frame
+
+
+## A living roll-call line as the player reads it (truth labels).
+func _living_line(who: String, spent: float, left: float) -> String:
+	return "%s  -  %.1f %s taken  -  %.1f left" % [who, spent, content["calibration"]["levels"][-1]["labels"]["currency"], left]
+
+
+## The roll-call rows expected from a run's history, worked out from the request data and not from the sim's
+## own code: one per approved unnamed file in stamp order ("first" == "last"), except that all approvals of one
+## cameo id share the row of her first; "spent" = the years taken, summed over the row.
+func _roll_rows(sim: ShiftSim) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	var row_of := {}
+	for h: Dictionary in sim.history:
+		if h["verdict"] != "approve" or bool(h["named"]):
+			continue
+		var cost := float(Content.request_by_id(content, String(h["request"])).get("years_cost", 0.0))
+		var spent := minf(cost, float(h["years_before"]))
+		var cam := String(h["cameo"])
+		if cam != "" and row_of.has(cam):
+			var row: Dictionary = rows[int(row_of[cam])]
+			row["spent"] = float(row["spent"]) + spent
+			row["last"] = h
+			continue
+		if cam != "":
+			row_of[cam] = rows.size()
+		rows.append({"first": h, "last": h, "spent": spent})
+	return rows
 
 
 ## Second named citizen, slice 2b-i (2026-12-14 panel): her data (pinned age 9, small requests only) and the
@@ -6122,22 +6256,22 @@ func _test_roll_call_sim() -> void:
 	var want: Array[String] = []
 	var deaths := 0
 	var ok := true
-	for h: Dictionary in aa.history:
-		if h["verdict"] == "approve" and not h["named"]:
-			var before := float(h["years_before"])
-			var cost := float(Content.request_by_id(content, String(h["request"])).get("years_cost", 0.0))
-			var spent := minf(cost, before)
-			var line: String = r["lines"][want.size()] if want.size() < r["lines"].size() else ""
-			want.append(line)
-			var shown := _roll_name(aa, h)  # 2c-ii migration (logged): a repeated name carries its district
-			ok = ok and _check_soft(line.begins_with(shown + "  -  ") and line.contains("%.1f %s taken" % [spent, cur]), "roll call: line for %s shows the years taken: %s" % [h["name"], line])
-			ok = ok and _check_soft(line.ends_with("  -  " + dead) == bool(h["killed"]), "roll call: %s reads %s exactly when the approval killed: %s" % [h["name"], dead, line])
-			if bool(h["killed"]):
-				deaths += 1
-			else:
-				ok = ok and _check_soft(line.ends_with("%.1f left" % float(h["years_after"])), "roll call: a living name shows the years left: %s" % line)
+	# INTENT CHANGE (Second named citizen 2b-ii, 2026-12-15, allowed by the 12-14 panel): the rows come from _roll_rows:
+	# still one per approved unnamed file, except that all approvals of one cameo id (Nell Lark) share one row (years
+	# summed, status from her latest). Same exact comparisons on every row.
+	for row: Dictionary in _roll_rows(aa):
+		var h: Dictionary = row["last"]
+		var line: String = r["lines"][want.size()] if want.size() < r["lines"].size() else ""
+		want.append(line)
+		var shown := _roll_name(aa, h)  # 2c-ii migration (logged): a repeated name carries its district
+		ok = ok and _check_soft(line.begins_with(shown + "  -  ") and line.contains("  -  %.1f %s taken" % [float(row["spent"]), cur]), "roll call: line for %s shows the years taken: %s" % [h["name"], line])
+		ok = ok and _check_soft(line.ends_with("  -  " + dead) == bool(h["killed"]), "roll call: %s reads %s exactly when the approval killed: %s" % [h["name"], dead, line])
+		if bool(h["killed"]):
+			deaths += 1
+		else:
+			ok = ok and _check_soft(line.ends_with("  -  %.1f left" % float(h["years_after"])), "roll call: a living name shows the years left: %s" % line)
 	check(ok, "roll call (approve-all): every approved unnamed file, in stamp order, years taken + true status")
-	check(r["lines"].size() == want.size() and want.size() > 20, "roll call: one line per approved unnamed file (%d)" % want.size())
+	check(r["lines"].size() == want.size() and want.size() > 20, "roll call: one line per approved unnamed file, a cameo's on one (%d)" % want.size())
 	# An unnamed death (rarer: not every seed has one) reads Dead in the truth label.
 	var found := false
 	for sd in 40:
@@ -6198,12 +6332,15 @@ func _test_roll_call_sim() -> void:
 ## The name a roll-call line shows for a history entry: bare, or "{name} of District {district}"
 ## (roll_call.same_name) when that name was approved more than once this run (independent of the sim code).
 ## A second file with the same name AND district adds " (2)" (then " (3)"), so two people never read as one.
+## A cameo's files (Nell Lark) are one person on one line: always her bare name, and never counted for others.
 func _roll_name(sim: ShiftSim, h: Dictionary) -> String:
+	if String(h["cameo"]) != "":
+		return String(h["name"])
 	var n := 0
 	var nth := 0  # same name AND district, up to and including this entry
 	var reached := false
 	for o: Dictionary in sim.history:
-		if o["verdict"] == "approve" and not o["named"] and o["name"] == h["name"]:
+		if o["verdict"] == "approve" and not o["named"] and String(o["cameo"]) == "" and o["name"] == h["name"]:
 			n += 1
 			if not reached and int(o["district"]) == int(h["district"]):
 				nth += 1
@@ -6838,13 +6975,16 @@ func _test_roll_words_sim() -> void:
 		var s2 := play(sd, "approve_all", _all("refuse"), true)
 		var lines: Array = s2.roll_call()["lines"]
 		var k := 0
-		for h: Dictionary in s2.history:
-			if h["verdict"] == "approve" and not h["named"]:
-				var shown := _roll_name(s2, h)
-				if shown != String(h["name"]):
-					dup_seen += 1
-				names_ok = names_ok and _check_soft(String(lines[k]).begins_with(shown + "  -  "), "seed %d: %s" % [sd, lines[k]])
-				k += 1
+		# INTENT CHANGE (Second named citizen 2b-ii, 2026-12-15, allowed by the 12-14 panel): rows from _roll_rows (one
+		# per approved unnamed file, a cameo's approvals on one row) + the row count; same comparison on every row.
+		for row: Dictionary in _roll_rows(s2):
+			var h: Dictionary = row["first"]
+			var shown := _roll_name(s2, h)
+			if shown != String(h["name"]):
+				dup_seen += 1
+			names_ok = names_ok and _check_soft(k < lines.size() and String(lines[k]).begins_with(shown + "  -  "), "seed %d: %s" % [sd, shown])
+			k += 1
+		names_ok = names_ok and _check_soft(k == lines.size(), "seed %d: %d rows for %d lines" % [sd, k, lines.size()])
 	check(names_ok and dup_seen > 0, "a repeated name reads '<name> of District <n>' on each of its lines, a unique one stays bare (%d repeated lines over 10 seeds)" % dup_seen)
 	var bare := content.duplicate(true)
 	bare["endings"]["roll_call"].erase("same_name")
@@ -6852,11 +6992,11 @@ func _test_roll_words_sim() -> void:
 	b.content = bare
 	var plain := true
 	var j := 0
-	for h: Dictionary in b.history:
-		if h["verdict"] == "approve" and not h["named"]:
-			plain = plain and String(b.roll_call()["lines"][j]).begins_with(String(h["name"]) + "  -  ")
-			j += 1
-	check(plain, "no same_name in data -> names stay bare, no crash")
+	# INTENT CHANGE (Second named citizen 2b-ii, 2026-12-15, allowed by the 12-14 panel): rows from _roll_rows, as above.
+	for row: Dictionary in _roll_rows(b):
+		plain = plain and j < b.roll_call()["lines"].size() and String(b.roll_call()["lines"][j]).begins_with(String(row["first"]["name"]) + "  -  ")
+		j += 1
+	check(plain and j == b.roll_call()["lines"].size(), "no same_name in data -> names stay bare, no crash")
 	# Two people with the same name AND district still read as two (QA 12-08).
 	var twin := play(9, "approve_all", _all("refuse"), true)
 	var picked: Array[Dictionary] = []
