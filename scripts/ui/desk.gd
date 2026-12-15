@@ -256,6 +256,8 @@ func _show_note(words: String) -> void:
 	_note.reset_size()
 	var w := _window.get_global_rect()
 	_note.global_position = Vector2(w.position.x - GAP - _note.size.x, w.get_center().y - _note.size.y / 2.0)
+	if _ending_sky.visible:  # the ending card covers the title line: its bottom left corner is empty
+		_note.global_position = _overlay.get_global_rect().end - Vector2(_overlay.size.x - MARGIN, MARGIN + _note.size.y)
 	_note.modulate.a = 1.0
 	_note.visible = true
 	_note_tween = create_tween()
@@ -273,7 +275,7 @@ func _request_fit() -> void:
 
 
 ## Large text (TextFit): each text takes the largest size its room allows; at normal text size nothing changes.
-## The stamps, the title line and the bottom line keep their size (the bottom line has no width to spare), and so
+## The stamps, the pips, the title line and the bottom line keep their size (the bottom line has no width to spare), and so
 ## does the ending card for now (backlog "Settings, slice 3").
 func _fit_texts() -> void:
 	_fit_queued = false
@@ -283,8 +285,8 @@ func _fit_texts() -> void:
 	TextFit.label(_glass_denied, GameSkin.GLASS_DENIED_FONT, GameSkin.GLASS_DENIED_FONT_LARGE, GLASS_DENIED_H)
 	TextFit.buttons([_glass_btn], GameSkin.BUTTON_FONT, GameSkin.BUTTON_FONT_LARGE, _glass_view.size.x)
 	TextFit.rich(_citation_text, GameSkin.SLIP_FONT, GameSkin.SLIP_FONT_LARGE, CITATION_H - _citation.get_theme_stylebox("panel").get_minimum_size().y)
-	TextFit.buttons(_overlay_buttons.get_children(), GameSkin.BUTTON_FONT, GameSkin.BUTTON_FONT_LARGE, OVERLAY_SIZE.x - 2.0 * MARGIN)
 	var full := _ending_sky.visible
+	TextFit.buttons(_overlay_buttons.get_children(), GameSkin.BUTTON_FONT, GameSkin.BUTTON_FONT if full else GameSkin.BUTTON_FONT_LARGE, OVERLAY_SIZE.x - 2.0 * MARGIN)
 	TextFit.rich(_overlay_text, GameSkin.CARD_FONT, GameSkin.CARD_FONT if full else GameSkin.CARD_FONT_LARGE, _overlay_text.size.y)
 
 
@@ -545,11 +547,12 @@ func _build_ui() -> void:
 			_request_fit())
 
 
-## The settings note: in the title line between the words and the window (_show_note places it), above any card.
+## The settings note: in the title line between the words and the window, or in the ending card's
+## bottom left corner (_show_note places it), above any card.
 func _build_note() -> void:
 	_note = PanelContainer.new()
 	_note.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_note.add_theme_stylebox_override("panel", GameSkin.concluded_box(PAD * 0.75, 4))
+	GameSkin.style_note(_note)
 	_note_text = _label("", GameSkin.LABEL_FONT)
 	_note.add_child(_note_text)
 	_note.visible = false

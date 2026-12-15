@@ -225,6 +225,11 @@ static func title_button_font(primary: bool) -> Color:
 	return Color.WHITE if primary else INK
 
 
+## The settings note's box (desk._build_note): the concluded slot's small grey tag.
+static func style_note(p: PanelContainer) -> void:
+	p.add_theme_stylebox_override("panel", concluded_box(PAD * 0.75, 4))
+
+
 ## A desk Label's font size and ink (desk._label calls this; slice 2b moved the per-node overrides here).
 static func style_label(l: Label, size: int) -> void:
 	l.add_theme_font_size_override("font_size", size)

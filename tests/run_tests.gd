@@ -9326,14 +9326,22 @@ func _test_desk_large_text() -> void:
 	check(not desk._note.visible, "settings note: gone after a moment")
 	# The pip legend inside the file follows the setting too.
 	desk.handle_key(KEY_T)
-	check(String(desk._file_text.text).contains("[font_size=%d]" % GameSkin.LEGEND_FONT_LARGE) == String(desk._file_text.text).contains("[font_size="), "large text: the pip legend grows with the file")
+	check(String(desk._file_text.text).contains("[font_size=%d]" % GameSkin.LEGEND_FONT_LARGE), "large text: the pip legend grows with the file")
 	# The ending card keeps its normal sizes for now (slice 3): the protected fit holds.
 	desk.sim = play(9, "approve_all", _all("refuse"), true)
 	desk._show_ending()
 	await process_frame
 	await process_frame
-	check(desk._overlay_text.get_theme_font_size("normal_font_size") == GameSkin.CARD_FONT and desk._overlay.size.y <= 720.0 - 2.0 * desk.MARGIN + 0.5, "large text: the ending card still fits")
+	check(desk._overlay_text.get_theme_font_size("normal_font_size") == GameSkin.CARD_FONT and desk._ending_button.get_theme_font_size("font_size") == GameSkin.BUTTON_FONT and desk._overlay.size.y <= 720.0 - 2.0 * desk.MARGIN + 0.5, "large text: the ending card still fits")
 	desk._finish_reveal()
+	desk.handle_key(KEY_R)
+	desk.handle_key(KEY_R)
+	await process_frame
+	var on_end: Rect2 = desk._note.get_global_rect()
+	var note_ok: bool = desk._note.visible and desk._overlay.get_global_rect().encloses(on_end)
+	for c: Control in [desk._roll_text, desk._roll_payoff, desk._roll_named, desk._overlay_text, desk._ending_button]:
+		note_ok = note_ok and not on_end.intersects(c.get_global_rect())
+	check(note_ok, "settings note: on the ending it covers no words and no button (%s)" % on_end)
 	desk._heartbeat.stop()
 	desk._stamp_sound.stop()
 	await process_frame
