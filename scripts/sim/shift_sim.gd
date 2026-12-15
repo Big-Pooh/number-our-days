@@ -896,7 +896,7 @@ func recap() -> Array[String]:
 	return out
 
 
-## The recap line for a clerk who turned too late (data/endings.json recap.late_change; 2026-12-15 panel): they
+## The recap line for a clerk who turned late and still reached Empty Tray (data/endings.json recap.late_change; 2026-12-15 panel): they
 ## approved on every shift up to approved_through, denied nobody until after it, and still reached its ending.
 ## {day} is the shift of their first DENY. "" in every other run. Text only.
 func late_change_line() -> String:

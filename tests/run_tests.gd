@@ -1044,6 +1044,19 @@ func _test_late_change_card() -> void:
 			var t: RichTextLabel = desk._overlay_text
 			var words := t.get_parsed_text()
 			fits = _check_soft(desk._overlay.size.y <= 720.0 - 2.0 * desk.MARGIN + 0.5 and desk._overlay.get_global_rect().encloses(desk._ending_button.get_global_rect()) and desk._ending_button.get_global_rect().end.y <= 720.0 - desk.MARGIN + 0.5 and t.get_content_height() <= t.size.y + 0.5 and words.contains(sim.late_change_line()), "late change (desk, %s, large %s): card %.0f px, text %.0f of %.0f, sizes %s" % [option, large, desk._overlay.size.y, t.get_content_height(), t.size.y, _ending_sizes(desk)]) and fits
+			if not large:
+				check(desk._roll_text.size.y >= 100.0, "late change (desk, %s): the roll call keeps its room (%.0f px)" % [option, desk._roll_text.size.y])
+	# Back to normal size on an open card, then a shorter ending: the list gets its full room again.
+	GameSettings.large_text = false
+	desk._apply_settings()
+	for i in 3:
+		await process_frame
+	check(desk._overlay.size.y <= 720.0 - 2.0 * desk.MARGIN + 0.5, "late change (desk): the card still fits after large text is turned off")
+	desk.sim = play(9, "approve_all", _all("comply"), true)
+	desk._show_ending()
+	for i in 3:
+		await process_frame
+	check(desk._roll_text.custom_minimum_size.y == desk.ROLL_MIN_H, "late change (desk): a shorter ending gives the roll call its room back")
 	check(fits, "late change (desk): the fullest Empty Tray card fits at both text sizes, the line on it")
 	GameSettings.large_text = false
 	desk._heartbeat.stop()
