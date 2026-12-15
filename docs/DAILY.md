@@ -184,6 +184,20 @@ Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a
 - GTM: Mira's death + pre-stamped day 7 is the strongest clip (streamers, not trailer).
 - Streamliner: P1 merged duplicate hygiene items (applied); P2 close deny-all brake (waits for the designer's yes); P3 new top item "Mira reaches more players", refactors moved below the Playtest #2 build (applied).
 
+## Plausible players — 2026-12-15 (measured by `_test_plausible_players`, sim seeds 0-199)
+Unlike the sweep below, these clerks are imperfect (tests/plausible_player.gd): they misread files, look into the Glass only on some shifts, and pick between directive options.
+
+| Person | Ending (of 200) | Otherwise |
+|---|---|---|
+| Careful on paper, looks into the Glass on about half the shifts, broadcasts | Whistleblower 183 | Dead Air (looked fewer than twice) |
+| Ordinary clerk until the price turns into years, then protects people, opens the vents | Caretaker 193 | Empty Tray |
+| Never curious, obeys, broadcasts | Dead Air 200 | - |
+| Follows the rules throughout, opens the vents | Empty Tray 148 | Caretaker |
+| Approves without reading, accepts the promotion | Rubber Stamp 123 | Model Employee |
+| Tries to do the job well | Model Employee 200 | - |
+
+- Open question for the panel: approving everything until shift 4 and protecting people from shift 5 reaches Caretaker on only ~1% of seeds (backlog "Late change of heart").
+
 ## Reachability sweep — REFRESHED 2026-12-10 21:3xZ after unnamed-death dealing (measured, seeds 0-199)
 Measured by `_test_reachability_sweep` + `_test_compliance_floor_measure` (Ending card words (f)); the "measured:" lines print in the suite output but tools/test.sh keeps only the last 3 lines, so read them with `$GODOT --headless --path . -s tests/run_tests.gd | grep measured`. Endings are checked in order caretaker, whistleblower, dead_air, empty_tray, rubber_stamp, model_employee. The 12-06 table below is kept for history; its broadcast-without-peeking and approve-all rows are superseded.
 

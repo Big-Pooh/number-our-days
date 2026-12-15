@@ -16,6 +16,7 @@ const REQUEST_LABEL_BUDGET_PX := 340.0
 ## Run tools/test.sh with an outer timeout above this (e.g. 600 s) so the watchdog can speak first.
 const SUITE_WATCHDOG_S := 300.0
 const SuiteWatchdog := preload("res://tests/suite_watchdog.gd")
+const PlausiblePlayer := preload("res://tests/plausible_player.gd")
 
 var passed := 0
 var failed := 0
@@ -46,6 +47,7 @@ func _run() -> void:
 	_test_balance_pass()
 	_test_endings_honesty()
 	_test_reachability_sweep()
+	_test_plausible_players()
 	_test_honest_fallbacks()
 	await _test_boot()
 	await _test_desk_citation()
@@ -910,6 +912,73 @@ func _start_years_mira() -> float:
 		if String(n["id"]) == "mira":
 			return float(n["years_left"])
 	return -1.0
+
+
+# ---------- plausible players (Milestone 4, Endings tuning) ----------
+
+## The sweeps above use perfect, single-minded bots. These six play like people (tests/plausible_player.gd:
+## misread files, uneven curiosity, mixed directives, their own line for "too few years") and each must still
+## reach the ending that fits them on a solid share of runs. Floors sit under the rates measured 2026-12-15 over 1000 seeds.
+func _test_plausible_players() -> void:
+	const SEEDS := 200
+	const PLAYER_SEED := 5000  # offset, so a player's dice never mirror the sim's
+	var floors := {  # ending id: minimum runs of SEEDS (measured share of 1000 runs)
+		"whistleblower": 175,  # 94%: the rest looked into the Glass fewer than twice (Dead Air)
+		"caretaker": 175,  # 96%
+		"dead_air": 195,  # 100%
+		"empty_tray": 130,  # 75%: the rest kept enough conscience to end Caretaker
+		"rubber_stamp": 95,  # 58%: the rest keep compliance >= 0 and earn the seat
+		"model_employee": 195,  # 100%
+	}
+	for e: Dictionary in content["endings"]["endings"]:
+		var id := String(e["id"])
+		if not bool(e.get("in_slice", false)):
+			continue
+		var key := "plausible_" + id
+		check(PlausiblePlayer.PERSONAS.has(key) and floors.has(id), "plausible players: in-slice ending %s has a persona and a floor" % id)
+		if not PlausiblePlayer.PERSONAS.has(key) or not floors.has(id):
+			continue
+		var persona: Dictionary = PlausiblePlayer.PERSONAS[key]
+		check((persona["directives"] as Array).size() == SLICE_DAYS, "plausible players: %s answers every shift's directive" % key)
+		var hits := 0
+		var slips := 0
+		var unknown := 0
+		var plans := {}
+		for s in SEEDS:
+			var r: Dictionary = PlausiblePlayer.run(content, s, persona, PLAYER_SEED + s)
+			hits += 1 if String(r["ending"]) == id else 0
+			slips += int(r["slips"])
+			unknown += int(r["unknown"])
+			plans[str(r["directives"])] = true
+		check(hits >= int(floors[id]), "plausible players: %s reaches %s on >= %d of %d seeds (got %d)" % [key, id, floors[id], SEEDS, hits])
+		check(unknown == 0, "plausible players: every directive option %s picks exists (%d do not)" % [key, unknown])
+		check(slips >= SEEDS, "plausible players: %s misreads at least one file a run on average (got %d in %d runs)" % [key, slips, SEEDS])
+		check(plans.size() > 1, "plausible players: %s does not answer every run alike (%d plans)" % [key, plans.size()])
+		print("  measured: %s -> %s on %d of %d seeds" % [key, id, hits, SEEDS])  # for docs/DAILY.md
+	# Caring is what earns Caretaker: the same clerk who never weighs years gets there far less often.
+	var careless: Dictionary = (PlausiblePlayer.PERSONAS["plausible_caretaker"] as Dictionary).duplicate(true)
+	careless["cares_from"] = 0
+	var kind_hits := 0
+	var careless_hits := 0
+	var spared := 0
+	for s in SEEDS:
+		var kind: Dictionary = PlausiblePlayer.run(content, s, PlausiblePlayer.PERSONAS["plausible_caretaker"], PLAYER_SEED + s)
+		spared += int(kind["spared"])
+		kind_hits += 1 if String(kind["ending"]) == "caretaker" else 0
+		careless_hits += 1 if String(PlausiblePlayer.run(content, s, careless, PLAYER_SEED + s)["ending"]) == "caretaker" else 0
+	check(spared > 0, "plausible players: the caretaker spares files the rules allow (got %d)" % spared)
+	check(careless_hits * 2 < kind_hits, "plausible players: without caring, the same clerk reaches Caretaker less than half as often (%d vs %d of %d)" % [careless_hits, kind_hits, SEEDS])
+	print("  measured: plausible_caretaker without caring -> caretaker on %d of %d seeds" % [careless_hits, SEEDS])
+	# Looking is what earns Whistleblower: the same clerk who never peeks broadcasts something nobody can read.
+	var blind: Dictionary = (PlausiblePlayer.PERSONAS["plausible_whistleblower"] as Dictionary).duplicate(true)
+	blind["peek"] = 0.0
+	var blind_air := 0
+	for s in SEEDS:
+		blind_air += 1 if String(PlausiblePlayer.run(content, s, blind, PLAYER_SEED + s)["ending"]) == "dead_air" else 0
+	check(blind_air == SEEDS, "plausible players: without looking into the Glass, the same clerk always ends Dead Air (%d of %d)" % [blind_air, SEEDS])
+	# Same seeds, same run (a failure above can be replayed).
+	var again: Dictionary = PlausiblePlayer.PERSONAS["plausible_caretaker"]
+	check(PlausiblePlayer.run(content, 3, again, 9) == PlausiblePlayer.run(content, 3, again, 9), "plausible players: a run repeats exactly for the same seeds")
 
 
 # ---------- boot smoke ----------
