@@ -303,8 +303,9 @@ func cameo_summary_lines() -> Array[String]:
 
 ## The cameo fate lines for the ending card's recap (data/citizens.json cameos ending_fate; Milestone 3
 ## slice 2b-i-2): one per cameo who came to the desk at least once in the run, unless an approval of hers
-## spent her years to 0.0 (then the roll call already lists her among the dead, so the ending never says
-## both; same _roll_dead rule as roll_call). Concluded files never count as her visit (conclude() writes
+## spent her years to 0.0 (then the roll call lists her among the dead, so the ending never says both; same
+## _roll_dead rule, but ANY approval here, her LATEST in roll_call: they differ only if she comes back after
+## dying, never seen in 4000 approve-all seeds; see the backlog follow-up). Concluded files never count as her visit (conclude() writes
 ## "cameo": ""). Her files are rule-DENY files, so the dead branch needs a clerk who approves one that costs
 ## all its years: rare, but kept on purpose. In data order. [] when none. Pure; reads only history.
 func cameo_fate_lines() -> Array[String]:
