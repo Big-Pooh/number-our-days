@@ -165,6 +165,7 @@ func _run() -> void:
 	_test_ending_polish_texts()
 	_test_ending_card_words()
 	_test_playtest2_copy()
+	_test_narrative_pass()
 	await _test_no_stranger_card()
 	_test_ending_label_honesty()
 	_test_compliance_floor_measure()
@@ -7212,6 +7213,46 @@ func _test_playtest2_copy() -> void:
 	var notes: Array = mira["requests_by_day"]
 	check(String(mira["id"]) == "mira" and String(notes[1]["note"]) == "Same desk as last time. Good. I keep dreaming of the old river. Something kinder, please." and String(notes[1]["request"]) == "dream_sleep", "copy: Mira's day-2 note verbatim, still on the dream request")
 	check(not String(notes[0]["note"]).contains("last time"), "copy: Mira's day-1 note does not claim an earlier visit")
+
+
+## Narrative pass 2026-12-15: directives stay short, and the rewritten ending lines are true in every run that
+## shows them: "never reached her mother's river" only when no trip outside was ever approved for Mira, and
+## the two echoes (river, quiet balcony) point at notes she really hands over the desk.
+func _test_narrative_pass() -> void:
+	for d: Dictionary in content["directives"]["directives"]:
+		var n := String(d["text"]).split(" ", false).size()
+		check(n < 30, "narrative: directive %s is under 30 words (%d)" % [d["id"], n])
+	var fate: Dictionary = content["endings"]["recap"]["named_fate"]
+	var kept := String(fate["by_wear"][0])
+	check(kept == "{name} kept her years. She never reached her mother's river. Some mornings she waves at the {glass}.", "narrative: Mira's untouched fate line verbatim")
+	check(String(fate["by_wear"][3]) == "{name} spent nearly every year she had at your desk. The balcony is very quiet now.", "narrative: Mira's nearly-gone fate line verbatim")
+	check(String(content["endings"]["roll_call"]["payoffs"]["d_quota"]["comply"]) == "You met the quota. Nobody at the Bureau ever said what the approvals cost.", "narrative: quota payoff verbatim")
+	var notes: Array = content["citizens"]["named"][0]["requests_by_day"]
+	check(String(notes[5]["request"]) == "private_pod" and String(notes[5]["note"]).contains("Mother's river"), "narrative: day 6 asks for the trip to Mother's river")
+	check(String(notes[6]["note"]).contains("The balcony is very quiet now."), "narrative: day 7's note says the balcony is quiet")
+	# Mira alone is stamped by hand: deny all, approve only one day, approve all; everyone else by the rules.
+	for only in range(-1, SLICE_DAYS + 1):
+		var sim := ShiftSim.new(content, 7)
+		var asked := 0
+		var trips := 0
+		for day in SLICE_DAYS:
+			sim.start_shift()
+			for c: Dictionary in sim.cases:
+				if sim.is_concluded(c):
+					sim.conclude(c)
+					continue
+				var verdict := Rules.correct_verdict(c, sim.shift["rules"])
+				if String(c.get("citizen", "")) == "mira":
+					verdict = "approve" if only == SLICE_DAYS or day == only else "deny"
+					if String(c["request"]["id"]) == "private_pod":
+						asked += 1
+						trips += int(verdict == "approve")
+				sim.decide(c, verdict)
+			sim.choose_directive("comply")
+			sim.end_shift()
+		var says_never := sim.named_fate_line("mira").contains("never reached")
+		check(says_never == (only == -1), "narrative: (Mira approved on %d) the river line shows only when she was denied every day" % only)
+		check(not says_never or (asked == 2 and trips == 0), "narrative: (Mira approved on %d) she asked for the trip twice and never got it" % only)
 
 
 ## Ending card words (c), 2026-12-10: when no approved unnamed citizen died, the roll call is titled

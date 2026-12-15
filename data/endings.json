@@ -9,7 +9,7 @@
     "others": "{n} still counting down.",
     "payoffs": {
       "d_quota": {
-        "comply": "You met the quota. Nobody at the Bureau ever said what it was a quota of.",
+        "comply": "You met the quota. Nobody at the Bureau ever said what the approvals cost.",
         "refuse": "You decided each file on its merits. Wellness sent you a pamphlet.",
         "fudge": "You logged approvals you never made. The Board never checked a single name."
       },
@@ -43,10 +43,10 @@
     },
     "named_fate": {
       "by_wear": [
-        "{name} kept her years. She still waves at the {glass} some mornings, for no reason she can name.",
+        "{name} kept her years. She never reached her mother's river. Some mornings she waves at the {glass}.",
         "{name} spent a few of her years at your desk. There is grey in her hair, and a bench she likes in the sun.",
         "{name} spent most of her years at your desk. She is old before her time. She is still smiling, mostly.",
-        "{name} spent nearly every year she had at your desk. Her garden is very quiet."
+        "{name} spent nearly every year she had at your desk. The balcony is very quiet now."
       ],
       "gone": "{name} spent every year she had at your desk. The {glass} still shows her bench."
     }
