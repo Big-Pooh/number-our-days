@@ -7225,8 +7225,27 @@ func _test_narrative_pass() -> void:
 	var fate: Dictionary = content["endings"]["recap"]["named_fate"]
 	var kept := String(fate["by_wear"][0])
 	check(kept == "{name} kept her years. She never reached her mother's river. Some mornings she waves at the {glass}.", "narrative: Mira's untouched fate line verbatim")
-	check(String(fate["by_wear"][3]) == "{name} spent nearly every year she had at your desk. The balcony is very quiet now.", "narrative: Mira's nearly-gone fate line verbatim")
+	check(String(fate["by_wear"][3]) == "{name} spent year after year at your desk. The balcony is very quiet now.", "narrative: Mira's nearly-gone fate line verbatim")
 	check(String(content["endings"]["roll_call"]["payoffs"]["d_quota"]["comply"]) == "You met the quota. Nobody at the Bureau ever said what the approvals cost.", "narrative: quota payoff verbatim")
+	# The roll call prints her years spent and left just above this line, so its words must fit the numbers
+	# (code reviewer + QA 12-15: "nearly every year" showed with 6.5 of 12 years left). Half-year steps = her costs.
+	var probe := ShiftSim.new(content, 3)
+	probe.start_shift()
+	var start := float(probe.named_years["mira"])
+	var honest := true
+	var seen := {}
+	for k in range(0, int(start * 2.0) + 1):
+		var spent := k * 0.5
+		probe.named_years["mira"] = start - spent
+		var l := probe.named_fate_line("mira")
+		seen[l] = true
+		honest = honest and _check_soft(l.contains("kept her years") == (k == 0), "fate words: 'kept' at %.1f spent" % spent)
+		honest = honest and _check_soft(l.contains("every year she had") == (spent >= start), "fate words: 'every year' at %.1f spent" % spent)
+		honest = honest and _check_soft(not l.contains("a little of her life") or spent <= 1.5, "fate words: 'a little' at %.1f spent" % spent)
+		honest = honest and _check_soft(not l.contains("some of her best years") or (spent > 1.0 and spent < start * 0.5), "fate words: 'some' at %.1f spent" % spent)
+		honest = honest and _check_soft(not l.contains("year after year") or (spent >= 5.0 and spent < start), "fate words: 'year after year' at %.1f spent" % spent)
+		honest = honest and _check_soft(not l.contains("most of her years") and not l.contains("nearly every"), "fate words: no share claim at %.1f spent" % spent)
+	check(honest and seen.size() == 5, "narrative: Mira's fate words fit the years spent at every half year (%d lines seen)" % seen.size())
 	var notes: Array = content["citizens"]["named"][0]["requests_by_day"]
 	check(String(notes[5]["request"]) == "private_pod" and String(notes[5]["note"]).contains("Mother's river"), "narrative: day 6 asks for the trip to Mother's river")
 	check(String(notes[6]["note"]).contains("The balcony is very quiet now."), "narrative: day 7's note says the balcony is quiet")

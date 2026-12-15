@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Ending words: if you denied Mira everything, the ending now says what that cost her ("She never reached her mother's river."); if you approved her, her fate line now fits the years shown above it (it could say "nearly every year" with half of them left); the line for meeting the quota is clearer.
 - If you approved Nell Lark on more than one shift, the ending roll call now treats her as one person: one entry with all the years you took from her, and she counts once in "still counting down" (before, she counted as two).
 - If Nell Lark came to your desk and none of your approvals spent her years, the ending card's "your choices" recap now closes with her fate: "Nell Lark grew up in District 7. Nobody ever finished the renovation." (if an approval spent her years, the roll call already lists her among the dead, so the ending says it once).
 - Nell Lark stays 9 on every shift (she no longer ages between her two shifts), asks for small things first (Sun Lamp, Dream-Sleep, Festival Pass, Joy Infusion; Youth Cream or the Private Pod only when the shift has no other file for her), and when you deny her the end-of-shift card adds, in italics after Mira's line: "Nell Lark went home to District 7. She left a drawing of the dome on your desk."
