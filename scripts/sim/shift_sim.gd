@@ -863,7 +863,8 @@ func ending() -> Dictionary:
 
 ## The "your choices" recap under the ending (data/endings.json recap): one line for files approved and
 ## denied, one for directives defied (any option that costs compliance: every "refuse", and opening the
-## vents), then recap.ending_lines[<this run's ending id>] if any. Empty when the recap block is missing. A named citizen's fate (named_fate_line) is NOT here:
+## vents), then recap.late_change if it applies (late_change_line), then recap.ending_lines[<this run's ending id>]
+## if any. Empty when the recap block is missing. A named citizen's fate (named_fate_line) is NOT here:
 ## the roll call carries it under her own line (roll_call()["fates"]), so the ending says it once
 ## (Playtest #2 roll call 2c-ii; first-time player 12-07: "recap repeats Mira's line").
 func recap() -> Array[String]:
@@ -884,12 +885,37 @@ func recap() -> Array[String]:
 		if bool(dl.get("defied", false)):
 			refused += 1
 	out.append(String(rc.get("directives", "")).replace("{refused}", str(refused)).replace("{total}", str(directive_log.size())))
-	# recap.ending_lines: one extra line for the ending this run reaches (e.g. Empty Tray), after the directives.
+	var late := late_change_line()
+	if late != "":
+		out.append(late)
+	# recap.ending_lines: one extra line for the ending this run reaches (e.g. Empty Tray), always last.
 	var by_end: Dictionary = rc.get("ending_lines", {})
 	var extra := String(by_end.get(String(ending().get("id", "")), ""))
 	if extra != "":
 		out.append(extra.replace("{approved}", str(approved)).replace("{denied}", str(denied)))
 	return out
+
+
+## The recap line for a clerk who turned late and still reached Empty Tray (data/endings.json recap.late_change; 2026-12-15 panel): they
+## approved on every shift up to approved_through, denied nobody until after it, and still reached its ending.
+## {day} is the shift of their first DENY. "" in every other run. Text only.
+func late_change_line() -> String:
+	var lc: Dictionary = content["endings"].get("recap", {}).get("late_change", {})
+	if lc.is_empty() or String(ending().get("id", "")) != String(lc["ending"]):
+		return ""
+	var through := int(lc["approved_through"])
+	var approved_on := {}
+	for h: Dictionary in history:  # in stamping order
+		if h["verdict"] == "approve":
+			approved_on[int(h["day"])] = true
+		elif h["verdict"] == "deny":
+			if int(h["day"]) <= through:
+				return ""
+			for d in range(1, through + 1):
+				if not approved_on.has(d):
+					return ""
+			return String(lc["line"]).replace("{day}", str(int(h["day"])))
+	return ""
 
 
 ## A directive option's label as the clerk sees it now: label_if_flag swaps it when an earlier choice

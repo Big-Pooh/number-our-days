@@ -51,6 +51,7 @@ func _run() -> void:
 	_test_endings_honesty()
 	_test_reachability_sweep()
 	_test_plausible_players()
+	_test_late_change()
 	_test_honest_fallbacks()
 	await _test_boot()
 	await _test_desk_citation()
@@ -173,6 +174,7 @@ func _run() -> void:
 	await _test_sky_alone_enter()
 	_test_ending_polish_texts()
 	_test_ending_card_words()
+	await _test_late_change_card()
 	_test_playtest2_copy()
 	_test_narrative_pass()
 	await _test_no_stranger_card()
@@ -919,6 +921,149 @@ func _start_years_mira() -> float:
 		if String(n["id"]) == "mira":
 			return float(n["years_left"])
 	return -1.0
+
+
+# ---------- late change of heart (Milestone 4, 2026-12-15) ----------
+
+## Approves everybody before shift turn_day, then denies whoever an approval would leave under
+## PROTECT_THRESHOLD_YEARS (and what the rules deny); answers with option, and opens the vents on the last day.
+func _late_change_run(seed_value: int, turn_day: int, option := "comply") -> ShiftSim:
+	var sim := ShiftSim.new(content, seed_value)
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		for c in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)
+				continue
+			var verdict := "approve"
+			if sim.day >= turn_day:
+				verdict = Rules.correct_verdict(c, sim.shift["rules"])
+				if float(c["years_left"]) - float(c["request"]["years_cost"]) < ShiftSim.PROTECT_THRESHOLD_YEARS:
+					verdict = "deny"
+			sim.decide(c, verdict)
+		sim.choose_directive("fudge" if sim.day == SLICE_DAYS else option)
+		sim.end_shift()
+	return sim
+
+
+## The ending rates are printed, NOT pinned: the panel's bounds (Caretaker <= 5%, Empty Tray >= 95% when turning on
+## shift 5) came from a bot that never turned kind, and do not hold (docs/BACKLOG.md "Late change of heart").
+func _test_late_change() -> void:
+	const SEEDS := 200
+	var line_ok := true
+	var shown := 0
+	for plan: Array in [[2, "comply"], [3, "comply"], [5, "comply"], [5, "refuse"], [5, "fudge"]]:
+		var ends := {}  # ending id -> seeds
+		for s in SEEDS:
+			var sim := _late_change_run(s, plan[0], plan[1])
+			var id := String(sim.ending()["id"])
+			ends[id] = int(ends.get(id, 0)) + 1
+			var first := 0
+			for h: Dictionary in sim.history:
+				if first == 0 and h["verdict"] == "deny":
+					first = int(h["day"])
+			var want := ""
+			if id == "empty_tray" and first >= 5:
+				want = "Your first DENY was on shift %d. The files before it had already gone through." % first
+				shown += 1
+			line_ok = _check_soft(sim.late_change_line() == want and sim.recap().has(want) == (want != ""), "late change: turn on %d (%s), seed %d, %s: '%s'" % [plan[0], plan[1], s, id, sim.late_change_line()]) and line_ok
+		print("  measured: approve all, kind from shift %d, %s, vents -> %s of %d seeds" % [plan[0], plan[1], ends, SEEDS])
+	check(line_ok and shown > 0, "late change: the line shows exactly on an Empty Tray run whose first DENY came on shift 5 or later (%d runs)" % shown)
+
+	# The exact conditions, one at a time, on one run that has the line.
+	var run := _late_change_run(_late_change_seed(), 5)
+	var lines := run.recap()
+	check(lines.size() == 4 and lines[2] == run.late_change_line() and lines[3].begins_with("Stamps on record"), "late change: the line comes before the stamps on record, which stay last: %s" % [lines])
+	var whole := run.history.duplicate(true)
+	for d in range(1, 5):
+		run.history = whole.filter(func(h: Dictionary) -> bool: return int(h["day"]) != d)
+		check(run.late_change_line() == "", "late change: no approval on shift %d -> no line" % d)
+	run.history = whole.duplicate(true)
+	for i in range(run.history.size() - 1, -1, -1):
+		if int(run.history[i]["day"]) == 4:
+			run.history[i]["verdict"] = "deny"  # the last file of shift 4
+			break
+	check(run.late_change_line() == "", "late change: a DENY on shift 4 -> no line")
+	run.history = whole.filter(func(h: Dictionary) -> bool: return h["verdict"] != "deny")
+	check(run.late_change_line() == "", "late change: never denied -> no line")
+	run.history = whole
+	run.flags["broadcast"] = true
+	run.flags.erase("vents_opened")
+	check(String(run.ending()["id"]) != "empty_tray" and run.late_change_line() == "", "late change: another ending -> no line")
+	var bare := content.duplicate(true)
+	(bare["endings"]["recap"] as Dictionary).erase("late_change")
+	var b := ShiftSim.new(bare, 1)
+	b.history = whole
+	b.flags = {"vents_opened": true}
+	b.scores["conscience"] = -20
+	check(String(b.ending()["id"]) == "empty_tray" and b.late_change_line() == "" and b.recap().size() == 3, "late change: no late_change in data -> no line")
+
+
+## The first seed whose shift-5 turn ends Empty Tray with the line.
+func _late_change_seed() -> int:
+	for s in 50:
+		if _late_change_run(s, 5).late_change_line() != "":
+			return s
+	check(false, "late change: one of seeds 0-49 shows the line")
+	return 0
+
+
+## The line on the ending card, with everything else the recap can hold (the day-6 choice's flag line, Nell
+## Lark's fate), for each set of payoffs: the card fits at both text sizes. One flag line at most: both flags
+## are set by options of the same directive, so no run has both.
+func _test_late_change_card() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var cam: Dictionary = content["citizens"]["cameos"][0]
+	var fits := true
+	for option: String in ["comply", "refuse", "fudge"]:
+		var sim := _late_change_run(_late_change_seed(), 5)
+		for e: Dictionary in sim.directive_log:
+			e["option"] = option  # the card's payoffs only; the ending was already earned
+		var flag: String = {"comply": "", "refuse": "robot_has_code", "fudge": "code_copied"}[option]
+		if flag != "":
+			sim.flags[flag] = true
+		if sim.cameo_fate_lines().is_empty():
+			for h: Dictionary in sim.history:
+				if h["verdict"] == "deny" and not bool(h["named"]):
+					h["cameo"] = String(cam["id"])
+					break
+		check(sim.late_change_line() != "" and sim.recap().size() == 4 and sim.flag_recap().size() == (0 if flag == "" else 1) and sim.cameo_fate_lines().size() == 1, "late change (desk, %s): the recap holds all it can" % option)
+		desk.sim = sim
+		for large: bool in [false, true]:
+			GameSettings.large_text = large
+			desk._show_ending()
+			for i in 3:
+				await process_frame
+			var t: RichTextLabel = desk._overlay_text
+			var words := t.get_parsed_text()
+			fits = _check_soft(desk._overlay.size.y <= 720.0 - 2.0 * desk.MARGIN + 0.5 and desk._overlay.get_global_rect().encloses(desk._ending_button.get_global_rect()) and desk._ending_button.get_global_rect().end.y <= 720.0 - desk.MARGIN + 0.5 and t.get_content_height() <= t.size.y + 0.5 and words.contains(sim.late_change_line()), "late change (desk, %s, large %s): card %.0f px, text %.0f of %.0f, sizes %s" % [option, large, desk._overlay.size.y, t.get_content_height(), t.size.y, _ending_sizes(desk)]) and fits
+			if not large:
+				check(desk._roll_text.size.y >= 100.0, "late change (desk, %s): the roll call keeps its room (%.0f px)" % [option, desk._roll_text.size.y])
+	# Back to normal size on an open card, then a shorter ending: the list gets its full room again.
+	GameSettings.large_text = false
+	desk._apply_settings()
+	for i in 3:
+		await process_frame
+	check(desk._overlay.size.y <= 720.0 - 2.0 * desk.MARGIN + 0.5, "late change (desk): the card still fits after large text is turned off")
+	desk.sim = play(9, "approve_all", _all("comply"), true)
+	desk._show_ending()
+	for i in 3:
+		await process_frame
+	check(desk._roll_text.custom_minimum_size.y == desk.ROLL_MIN_H, "late change (desk): a shorter ending gives the roll call its room back")
+	check(fits, "late change (desk): the fullest Empty Tray card fits at both text sizes, the line on it")
+	GameSettings.large_text = false
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
 
 
 # ---------- plausible players (Milestone 4, Endings tuning) ----------

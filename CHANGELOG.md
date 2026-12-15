@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Ending words: if you approved on each of the first four shifts, denied nobody until later and still end in Empty Tray, your record now says on which shift your first DENY came: "Your first DENY was on shift 5. The files before it had already gone through."
 - Large text now covers the ending card too: the names, payoffs, fates and your record grow first, as far as the card has room, and T works while the ending is on screen.
 - Settings: large text. Key T (or the new switch on the start screen) makes the files, rules, slips, the Glass and the cards easier to read, at any moment; a text that would not fit grows a little less instead of being cut. Pressing T, M or R during a shift now shows for a moment what it set.
 - Settings: two small switches on the start screen turn the sound off (key M) and reduce motion (key R). Both keys work at any moment and the choice is remembered. Reduced motion stops the stamp slam, shake, tilting and sliding files, the flickering lamp, the blinking sealed-room light and the moving robot; the rules and the timing stay the same.

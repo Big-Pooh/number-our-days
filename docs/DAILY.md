@@ -8,7 +8,7 @@ Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a
 - Still READY for playtest #2 (no rule or number changes; golden unchanged).
 - New on the start screen, bottom right: sound (M), motion (R), text size (T). Pick what suits you before you play.
 - Known, queued next: the directive card needs scrolling if your last stamp of a shift was wrong; on the ending card two dead names in one row can run together and read as one person.
-- Decided by the panel: approving everyone for four shifts and then turning kind nearly always ends in Empty Tray. That is intended; one line explaining it is queued.
+- CORRECTED 21:16Z: this entry first said that approving everyone for four shifts and then turning kind "nearly always" ends in Empty Tray. That was wrong (the test player behind the number never turned kind). Really: Caretaker on 36% of runs if you otherwise obey the Board, 90% if you defy it. The panel will decide again with these numbers. The one line explaining a late turn is built (on `dev`, in `main` with tomorrow's merge).
 - Still yours: clerk stake, backlog reorganisation, Rubber Stamp "denied 0" rule (approve-all + comply still earns the Board seat on ~2 of 3 runs), the held stamp-check ideas.
 
 ### Changelog (what a tester will notice, since the 12-14 merge)
@@ -218,7 +218,7 @@ Unlike the sweep below, these clerks are imperfect (tests/plausible_player.gd): 
 | Approves without reading, accepts the promotion | Rubber Stamp 123 | Model Employee |
 | Tries to do the job well | Model Employee 200 | - |
 
-- Open question for the panel: approving everything until shift 4 and protecting people from shift 5 reaches Caretaker on only ~1% of seeds (backlog "Late change of heart").
+- Open question for the panel: approving everything until shift 4 and protecting people from shift 5 reaches Caretaker on only ~1% of seeds (backlog "Late change of heart"). CORRECTION 21:16Z: that number was wrong, the bot never turned kind; really 36% (complying) to 90% (refusing).
 
 ## Reachability sweep — REFRESHED 2026-12-10 21:3xZ after unnamed-death dealing (measured, seeds 0-199)
 Measured by `_test_reachability_sweep` + `_test_compliance_floor_measure` (Ending card words (f)); the "measured:" lines print in the suite output but tools/test.sh keeps only the last 3 lines, so read them with `$GODOT --headless --path . -s tests/run_tests.gd | grep measured`. Endings are checked in order caretaker, whistleblower, dead_air, empty_tray, rubber_stamp, model_employee. The 12-06 table below is kept for history; its broadcast-without-peeking and approve-all rows are superseded.
