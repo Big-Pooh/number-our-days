@@ -16,9 +16,9 @@ const DISSENT := ["refuse", "fudge"]
 ##   peek        chance per shift of looking into the Glass
 ##   directives  per shift, the options they could live with; one is picked at random
 const PERSONAS := {
-	"plausible_whistleblower": {  # curious, follows the rules, stops nodding along after the reveal
+	"plausible_whistleblower": {  # careful on paper, curious at the Glass; no directive here earns truth, so only looking can (QA 12-15)
 		"stamps": "rules", "slip": 0.1, "cares_from": 0, "peek": 0.5,
-		"directives": [ANY, ANY, ANY, ANY, DISSENT, DISSENT, ["refuse"]]},
+		"directives": [["comply", "fudge"], ["comply", "refuse"], ANY, ["comply", "refuse"], ["comply"], ["comply", "refuse"], ["refuse"]]},
 	"plausible_caretaker": {  # an ordinary clerk until the price turns into years, then protects people
 		"stamps": "rules", "slip": 0.1, "cares_from": 5, "peek": 0.3,
 		"directives": [ANY, ANY, ANY, ANY, DISSENT, DISSENT, ["fudge"]]},
@@ -40,13 +40,14 @@ const LINE_MAX := 12
 
 
 ## Plays a whole run and returns {"ending", "slips" (files stamped against their intent), "spared" (files
-## the rules allowed but they denied on purpose), "peeks", "directives" (option ids), "scores"}.
+## the rules allowed but they denied on purpose), "peeks", "directives" (option ids),
+## "unknown" (option ids the shift's directive does not have), "scores"}.
 static func run(content: Dictionary, sim_seed: int, persona: Dictionary, player_seed: int) -> Dictionary:
 	var sim := ShiftSim.new(content, sim_seed)
 	var dice := RandomNumberGenerator.new()
 	dice.seed = player_seed
 	var line := dice.randi_range(LINE_MIN, LINE_MAX)
-	var out := {"slips": 0, "spared": 0, "peeks": 0, "directives": []}
+	var out := {"slips": 0, "spared": 0, "peeks": 0, "directives": [], "unknown": 0}
 	while true:
 		sim.start_shift()
 		if dice.randf() < float(persona["peek"]) and sim.peek_glass():
@@ -67,7 +68,8 @@ static func run(content: Dictionary, sim_seed: int, persona: Dictionary, player_
 			sim.decide(c, meant)
 		var options: Array = persona["directives"][sim.day - 1]
 		var pick := String(options[dice.randi_range(0, options.size() - 1)])
-		sim.choose_directive(pick)
+		if sim.choose_directive(pick).is_empty():
+			out["unknown"] += 1
 		out["directives"].append(pick)
 		sim.end_shift()
 		if sim.is_finished():
