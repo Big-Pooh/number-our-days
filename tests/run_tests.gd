@@ -169,6 +169,8 @@ func _run() -> void:
 	await _test_desk_large_text()
 	await _test_large_text_ending()
 	await _test_directive_card_slip()
+	_test_demo_mode_pure()
+	await _test_demo_mode()
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
@@ -9854,6 +9856,107 @@ func _test_directive_card_slip() -> void:
 	DirAccess.remove_absolute(settings_test_path)
 	GameSettings.load_saved()
 	GameSettings.apply_audio()
+
+
+## Backlog "3-shift demo mode": off by default, ends after data demo.last_shift, and the card's words give nothing away.
+func _test_demo_mode_pure() -> void:
+	var data: Dictionary = content["shifts"]
+	var demo: Dictionary = data["demo"]
+	check(not DemoMode.forced and not DemoMode.enabled(), "demo: off by default")
+	check(range(1, SLICE_DAYS + 1).all(func(d: int) -> bool: return not DemoMode.ends_after(data, d)), "demo off: no shift ends the game early")
+	check(int(demo["last_shift"]) == 3 and (demo["lines"] as Array) == ["The Board looks forward to your next shift.", "The full game continues at shift 4."], "demo: ends after shift 3 with the agreed lines")
+	DemoMode.forced = true
+	check(range(1, SLICE_DAYS + 1).map(func(d: int) -> bool: return DemoMode.ends_after(data, d)) == [false, false, true, true, true, true, true], "demo on: ends after shift 3, not before")
+	check(not DemoMode.ends_after({}, 3) and not DemoMode.ends_after({"demo": {"last_shift": 3}}, 3), "demo on without data or words: the full game")
+	DemoMode.forced = false
+	# The suite cannot run with the export feature, so pin that it is asked for, and that no preset ships it by accident.
+	check(FileAccess.get_file_as_string("res://scripts/ui/demo_mode.gd").contains('return forced or OS.has_feature("demo")'), "demo: an export with the demo feature turns it on")
+	var cfg := ConfigFile.new()
+	check(cfg.load("res://export_presets.cfg") == OK, "demo: export_presets.cfg loads")
+	for section in cfg.get_sections():
+		if cfg.get_value(section, "name", "") == "Web":
+			check(not String(cfg.get_value(section, "custom_features", "")).contains("demo"), "demo: the Web preset builds the full game")
+	var words := (String(demo["title"]) + " " + " ".join(PackedStringArray(demo["lines"]))).to_lower()
+	for bad: String in ["dead", "death", "died", "years", "http", "www", "steam", "wishlist", "$", "€", "202"]:
+		check(not words.contains(bad), "demo card: its words do not contain '%s'" % bad)
+	# The shifts the demo shows stay free of the reveal: no dealt deaths, labels before the years level.
+	for d in range(1, int(demo["last_shift"]) + 1):
+		var sh := Content.shift_for_day(content, d)
+		check(int(sh.get("doomed", 0)) == 0 and ["none", "retired"].has(String(sh["calibration"])), "demo: shift %d has no dealt death and no years words" % d)
+
+
+## Plays the desk by keys alone. Demo on: shift 3's summary leads to the demo card, at both text sizes, and no key
+## there reaches shift 4 or an ending; Start over gives a fresh run that ends the same way. Demo off: day 7's ending.
+func _test_demo_mode() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	var demo: Dictionary = content["shifts"]["demo"]
+	DemoMode.forced = true
+	desk.handle_key(KEY_ENTER)  # Begin on the start screen
+	for verdict: Key in [KEY_A, KEY_D]:  # approve everything, then (after Start over) deny everything
+		var what := "demo on (%s)" % ("approve all" if verdict == KEY_A else "deny all")
+		for day in [1, 2, 3]:
+			check(desk.sim.day == day and desk._overlay.visible, "%s: shift %d's intro" % [what, day])
+			_play_shift_by_keys(desk, verdict)
+			check(desk.shown_card().contains(desk.sim.summary_title()), "%s: shift %d's summary" % [what, day])
+			var label: String = desk._overlay_buttons.get_child(0).text
+			check(label == ("Clock out  (Enter)" if day == 3 else "Next shift  (Enter)"), "%s: shift %d's button is '%s'" % [what, day, label])
+			desk.handle_key(KEY_ENTER)
+		var shown: String = desk.shown_card()
+		check(shown.contains(String(demo["title"])) and (demo["lines"] as Array).all(func(l: String) -> bool: return shown.contains(l)), "%s: the demo card shows its words" % what)
+		check(desk.sim.day == 3 and not desk.sim.is_finished() and desk._overlay.visible and desk._dim.visible, "%s: still shift 3" % what)
+		check(not desk._roll_text.visible and not desk._roll_named.visible and not desk._ending_sky.visible and not desk._interlude.is_open, "%s: no roll call, no ending sky, no robot" % what)
+		check(not desk._lounge.looping and not desk._heartbeat.is_sounding(), "%s: the demo card is silent" % what)
+		check(desk._overlay_buttons.get_child_count() == 1 and desk._overlay_buttons.get_child(0).text == desk.START_OVER_TEXT, "%s: one button, Start over" % what)
+		for large: bool in [false, true]:
+			GameSettings.large_text = large
+			desk._request_fit()
+			await process_frame
+			await process_frame
+			check(_large_card_ok(desk, "demo card"), "%s: the demo card fits (%s text)" % [what, "large" if large else "normal"])
+		GameSettings.large_text = false
+		# No stamp or Glass key does anything here; a double Enter on Clock out keeps the card.
+		var files: int = desk.sim.history.size()
+		for k: Key in [KEY_A, KEY_D, KEY_G, KEY_1, KEY_2]:
+			check(not desk.handle_key(k), "%s: key %s does nothing on the demo card" % [what, OS.get_keycode_string(k)])
+		check(desk.sim.history.size() == files and desk.shown_card() == shown, "%s: the card stays" % what)
+		desk._show_demo_end()  # fresh, so the next press is certainly early
+		desk.handle_key(KEY_ENTER)
+		check(desk.sim.day == 3 and desk.shown_card() == shown, "%s: an Enter right after the card opens is ignored" % what)
+		await create_timer(desk.SKIP_ARM + 0.3).timeout  # the card counts real time, this timer frames: a margin
+		desk.handle_key(KEY_ENTER)
+		check(desk.sim.day == 1 and desk.sim.history.is_empty() and desk.shown_card().contains(desk.sim.shift_title()), "%s: Start over opens a fresh shift 1" % what)
+	DemoMode.forced = false
+	for day in range(1, SLICE_DAYS + 1):
+		check(desk.sim.day == day, "demo off: shift %d is reached" % day)
+		_play_shift_by_keys(desk, KEY_D)
+		desk.handle_key(KEY_ENTER)
+	check(desk._ending_sky.visible and desk._roll_text.visible and desk.sim.is_finished(), "demo off: day 7 leads to the ending")
+	desk._show_intro()
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	frame.queue_free()
+	await process_frame
+
+
+## From a shift's intro card to its summary: Enter, one stamp key per file, the directive's first answer.
+func _play_shift_by_keys(desk: Control, verdict: Key) -> void:
+	desk.handle_key(KEY_ENTER)
+	for i in desk.sim.cases.size():
+		if desk.case_index < desk.sim.cases.size():
+			if desk.sim.is_concluded(desk.sim.cases[desk.case_index]):
+				desk._conclude_current()
+			else:
+				desk.handle_key(verdict)
+	desk.handle_key(KEY_ENTER)  # shows a directive still typing in
+	if desk._overlay_buttons.get_child_count() > 1:
+		desk.handle_key(KEY_1)
+	else:
+		desk.handle_key(KEY_ENTER)
 
 
 ## The directive card with a slip: every word in view, the card exactly its taller size and on screen, buttons inside.
