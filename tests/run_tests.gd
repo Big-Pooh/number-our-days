@@ -9693,11 +9693,15 @@ func _test_directive_card_slip() -> void:
 					words_ok = _check_soft(shown.contains(line), what + ": reason '%s'" % line) and words_ok
 				cards += 1
 			# T while the card is up: refitted in place, both ways.
+			var fonts: Array[int] = [desk._overlay_text.get_theme_font_size("normal_font_size")]
 			for k in 2:
 				desk.handle_key(KEY_T)
 				await process_frame
 				await process_frame
+				fonts.append(desk._overlay_text.get_theme_font_size("normal_font_size"))
 				refits_ok = _slip_card_ok(desk, "directive card with slip: day %d, T" % desk.sim.day) and refits_ok
+			# Large, normal, large again; with every rule broken the card may be too full for a larger font.
+			refits_ok = _check_soft(fonts[1] == GameSkin.CARD_FONT and fonts[2] == fonts[0] and (broken.size() > 1 or fonts[0] > fonts[1]), "directive card with slip: day %d, broken %s, T changes the size %s" % [desk.sim.day, broken, fonts]) and refits_ok
 			desk.sim.history.pop_back()
 		GameSettings.large_text = false
 		# A right last stamp after it: the usual size, no slip.
