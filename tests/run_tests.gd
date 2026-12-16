@@ -182,6 +182,7 @@ func _run() -> void:
 	_test_ending_label_honesty()
 	_test_compliance_floor_measure()
 	await _test_roll_call_no_wrap()
+	await _test_roll_call_columns()
 	await _test_suite_watchdog()
 	_test_shutdown_settle()
 	await _test_generator_retire()
@@ -7705,6 +7706,106 @@ func _test_roll_call_no_wrap() -> void:
 	check(desk._roll_text.size_flags_vertical == Control.SIZE_EXPAND_FILL and desk._roll_text.custom_minimum_size.y == desk.ROLL_MIN_H and not desk._roll_text.fit_content, "ending polish: a dead name gives the list its room back")
 	frame.queue_free()
 	await process_frame
+
+
+## Backlog "Roll call columns run together": two dead names in one row have a clear gap between them, at both text
+## sizes, for short and the widest names, in a list that fits and one that scrolls. Measured where the engine put them.
+func _test_roll_call_columns() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	desk.sim = play(9, "approve_all", _all("refuse"), true)
+	var font: Font = desk._roll_text.get_theme_font("normal_font")
+	var who := ""
+	for f: String in content["citizens"]["first_names"]:
+		for l: String in content["citizens"]["last_names"]:
+			if font.get_string_size("%s %s" % [f, l]).x > font.get_string_size(who).x:
+				who = "%s %s" % [f, l]
+	# The words as the truth shift writes them, read from data so that a new wording is measured too.
+	var words: Dictionary = content["endings"]["roll_call"]
+	var truth: Dictionary = content["calibration"]["levels"][-1]["labels"]
+	var dead := String(words["dead"]).replace("{currency}", String(truth["currency"])).replace("{dead}", String(truth["retired"]))
+	var top: int = content["citizens"]["districts"].map(func(d: Variant) -> int: return int(d)).max()
+	var short := dead.replace("{name}", "Lena Stan").replace("{spent}", "3.5")
+	var widest := dead.replace("{name}", String(words["same_name"]).replace("{name}", who).replace("{district}", str(top)) + " (2)").replace("{spent}", "55.0")
+	var lists := {"one name": [short], "short": [short, short, short, short], "widest": [widest, widest, widest, widest], "mixed, odd": [short, widest, widest, short, short], "long": []}
+	for i in 30:
+		lists["long"].append(widest if i % 3 == 0 else short)
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		desk._show_ending()
+		await process_frame
+		await process_frame
+		await _check_roll_columns(desk, "a real run", large)
+		for id: String in lists:
+			var lines: Array[String] = []
+			lines.assign(lists[id])
+			desk._show_roll_call({"title": "T", "lines": lines, "dead": lines.map(func(_l: String) -> bool: return true), "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": ["F"]})
+			await process_frame
+			await process_frame
+			await _check_roll_columns(desk, id, large)
+	GameSettings.large_text = false
+	desk._heartbeat.stop()
+	frame.queue_free()
+	await process_frame
+
+
+func _check_roll_columns(desk: Control, id: String, large: bool) -> void:
+	var roll: RichTextLabel = desk._roll_text
+	var n: int = desk._reveal_marks.size()
+	var boxes := await _roll_name_boxes(roll)
+	var bar := roll.get_v_scroll_bar()
+	var right := roll.size.x - (bar.size.x if bar.visible else 0.0)
+	var row_h := roll.get_theme_font("normal_font").get_height(roll.get_theme_font_size("normal_font_size"))
+	var ok := n > 0 and boxes.size() == n
+	var least := INF
+	for i in boxes.size():
+		ok = ok and boxes[i].end.x <= right and boxes[i].size.y < 1.5 * row_h  # inside the list, on one row (probed in steps of 4 px)
+		if i % desk.ROLL_COLUMNS > 0:
+			least = minf(least, boxes[i].position.x - boxes[i - 1].end.x)
+			ok = ok and absf(boxes[i].position.y - boxes[i - 1].position.y) < 0.5 * row_h
+	check(ok and (least >= 32.0 or n == 1), "roll call columns: %s, %s text: names in one row stand clearly apart (%s; %d of %d names found)" % [id, "large" if large else "normal", "%.0f px" % least if n > 1 else "one name", boxes.size(), n])
+
+
+## Where each dead name of the roll call stands, in its content's coordinates. The engine has no call for that, but it
+## finds the [hint] under a point: every name gets one (the cells stay as the desk wrote them), then the list is probed.
+func _roll_name_boxes(roll: RichTextLabel) -> Array[Rect2]:
+	var cell := RegEx.create_from_string("(\\[cell[^\\]]*\\]\\[color=[^\\]]*\\])(.*?)(\\[/color\\]\\[/cell\\])")
+	var txt := ""
+	var at := 0
+	var n := 0
+	for m: RegExMatch in cell.search_all(roll.text):
+		txt += roll.text.substr(at, m.get_start() - at) + "%s[hint=%d]%s[/hint]%s" % [m.get_string(1), n, m.get_string(2), m.get_string(3)]
+		at = m.get_end()
+		n += 1
+	roll.text = txt + roll.text.substr(at)
+	roll.visible_characters = -1
+	await process_frame
+	await process_frame
+	var found := {}
+	var bar := roll.get_v_scroll_bar()
+	var top := 0.0
+	while true:
+		bar.value = top
+		for y in range(0, int(roll.size.y), 4):
+			for x in range(0, int(roll.size.x), 2):
+				var tip := roll.get_tooltip(Vector2(x, y))
+				if tip != "":
+					var p := Rect2(x, y + bar.value, 2, 4)
+					found[int(tip)] = (found[int(tip)] as Rect2).merge(p) if found.has(int(tip)) else p
+		if top + roll.size.y >= roll.get_content_height():
+			break
+		top += roll.size.y / 2.0
+	var boxes: Array[Rect2] = []
+	for i in n:
+		if found.has(i):
+			boxes.append(found[i])
+	return boxes
 
 
 ## Backlog "Skin layer", slice 1: the desk's palette and style boxes live in scripts/ui/skin.gd, built

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The ending's roll call now leaves a clear gap between its two columns of names, at both text sizes; before, two people in one row touched and read as one.
 - After a wrong last stamp, the Board's directive card now shows the citation's reasons and the whole directive at once, at both text sizes; before, the last line could start below the edge and needed scrolling.
 - Ending words: if you approved on each of the first four shifts, denied nobody until later and still end in Empty Tray, your record now says on which shift your first DENY came: "Your first DENY was on shift 5. The files before it had already gone through."
 - Large text now covers the ending card too: the names, payoffs, fates and your record grow first, as far as the card has room, and T works while the ending is on screen.

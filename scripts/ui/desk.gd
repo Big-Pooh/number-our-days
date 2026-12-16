@@ -71,6 +71,8 @@ const ROLL_ROOM_LARGE := 160.0  ## at large text the words around a longer roll 
 const ROLL_FONT := GameSkin.ROLL_FONT
 const NAMED_FONT := GameSkin.NAMED_FONT
 const ROLL_COLUMNS := 2  ## 2 since Ending polish (d): "Name of District 7  -  55.0 Years of Life taken  -  Dead" wrapped in 3
+const ROLL_COLUMN_GAP := 40  ## px kept free right of every column but the last, so two names in a row never read as one
+const ROLL_CELL_SPARE := 4.0  ## px a column keeps beyond its widest name: the engine rounds widths up
 const ROLL_SCROLL_DELAY := GameSkin.ROLL_SCROLL_DELAY  ## a long roll call rolls up by itself like end credits, after this pause
 const OVERLAY_BORDER := 3
 const OVERLAY_CORNER := 8
@@ -334,7 +336,8 @@ func _size_ending(floor_size: int) -> void:
 ## The roll call's size for this floor: at most what keeps its widest name on one line of its column.
 func _roll_size(floor_size: int) -> int:
 	var font := _roll_text.get_theme_font("normal_font")
-	var column := (_roll_text.size.x - _roll_text.get_v_scroll_bar().get_combined_minimum_size().x) / ROLL_COLUMNS - GAP
+	var gaps := (ROLL_COLUMNS - 1) * (ROLL_COLUMN_GAP + _roll_text.get_theme_constant("table_h_separation"))
+	var column := (_roll_text.size.x - _roll_text.get_v_scroll_bar().get_combined_minimum_size().x - gaps) / ROLL_COLUMNS - ROLL_CELL_SPARE
 	var s := maxi(ROLL_FONT, floor_size)
 	while s > ROLL_FONT and _roll_dead.any(func(l: String) -> bool: return font.get_string_size(l, HORIZONTAL_ALIGNMENT_LEFT, -1, s).x > column):
 		s -= 1
@@ -1868,8 +1871,9 @@ func _show_roll_call(rc: Dictionary) -> void:
 	# Ending polish (b): only the dead are named; the living are a count ("{n} still counting down.").
 	if not dead_lines.is_empty():
 		txt += "[table=%d]" % ROLL_COLUMNS
-		for l: String in dead_lines:
-			txt += "[cell expand=1][color=#%s]%s[/color][/cell]" % [C_ROLL_DEAD.to_html(false), _bb_escape(l)]
+		for i in dead_lines.size():
+			var gap := 0 if i % ROLL_COLUMNS == ROLL_COLUMNS - 1 else ROLL_COLUMN_GAP
+			txt += "[cell expand=1 padding=0,0,%d,0][color=#%s]%s[/color][/cell]" % [gap, C_ROLL_DEAD.to_html(false), _bb_escape(dead_lines[i])]
 		for i in range((ROLL_COLUMNS - dead_lines.size() % ROLL_COLUMNS) % ROLL_COLUMNS):
 			txt += "[cell expand=1] [/cell]"
 		txt += "[/table]"
