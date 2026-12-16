@@ -2,6 +2,17 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-16 — panel playthrough (written 15:16Z; the day's merge entry goes above this one)
+
+### Top 5 issues for the owner (full notes docs/panel/2026-12-16.md)
+1. Bug: once Mira is gone, her tag covers the lamp and, on shift 7, "Your own years: n". Fix queued first.
+2. Saving people gets no answer: deny Mira four times and you read the same sentence 8 times. New lines queued.
+3. Strangers share names: every simulated run brings a name back as another person. Fix queued.
+4. The ending is still a page of small text; the verdict sits fifth and Mira has no face there. Panel question.
+5. Shifts 2-4 repeat the "Wellness below 40" check. You froze it, so nothing is proposed; watch it in playtest #2.
+
+Best moments: "Comfort Credits" struck out for "Years", and Mira's file arriving already stamped DEAD. Judged from recordings of simulated players, without sound: your own playtest #2 still decides.
+
 ## 2026-12-15 — merged dev → main (2704 tests passing; web smoke not re-run today: last OK 12-11, now a backlog item)
 
 ### For the owner (playtest #2)
