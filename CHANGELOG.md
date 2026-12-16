@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Internal: the browser check now also covers the settings (switches, keys, kept after a reload), the drawn city, window and lamp, and large text on the ending card. No change on screen.
 - Ending words: two lines that could be untrue now always hold. Refusing the quota reads "You told the Board you would decide each file on its merits." (it could claim you had, above "Files denied: 0"), and Nell Lark "went on drawing District 7" (she is nine, and may have little time left, so "grew up" could be false).
 - The ending's roll call now leaves a clear gap between its two columns of names, at both text sizes; before, two people in one row touched and read as one.
 - After a wrong last stamp, the Board's directive card now shows the citation's reasons and the whole directive at once, at both text sizes; before, the last line could start below the edge and needed scrolling.

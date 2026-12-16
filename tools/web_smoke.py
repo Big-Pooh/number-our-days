@@ -6,9 +6,9 @@ stamp sound must also play out with every frame pushed ("stamp done pushed N of 
 on to the ending card (Playtest #2 build check): the sky alone, the roll-call reveal to its end
 ("ending revealed"), T on the card (large text), and Enter starts a new run at shift 1.
 It also checks the settings (the three switches by mouse, kept after a reload, M / R / T back) and the
-drawn art under the CRT shader: the Glass city and the wall window must look different on the heartbeat
-shift than on shift 1, and the lamp must flicker. Those compare pixels of one region, so they catch art
-that is missing or frozen, not art that is ugly: look at the screenshots for that.
+drawn art under the CRT shader: a tower of the Glass city must stand out from the dome beside it on shift 1
+and on the heartbeat shift, tower and wall window must change between the two, and the lamp must flicker.
+That catches art that is missing or frozen, not art that is ugly: look at the screenshots for that.
 The canvas has no DOM, so the game's debug web build prints "[smoke] ..." lines (scripts/ui/smoke_trace.gd)
 and this script reads them from the console.
 
@@ -18,6 +18,7 @@ Serves the folder on localhost only, never publishes. Screenshots go next to the
 (build/web_smoke_*.png, git-ignored). Exit 0 = OK, 1 = FAILED.
 Cannot judge SOUND: headless Chromium has no ears. It only checks that no audio errors are logged.
 """
+import base64
 import functools
 import http.server
 import os
@@ -44,6 +45,7 @@ PLACES = ("sound", "motion", "text", "city", "window", "lamp")  # desk._trace_pl
 SAVE_S = 15  # give up waiting for settings.cfg to reach IndexedDB
 # The text of user://settings.cfg as the browser has it stored ("" = not there yet).
 SAVED_JS = """() => new Promise(done => {
+  setTimeout(() => done(''), 3000);
   const open = indexedDB.open('/userfs');
   open.onerror = () => done('');
   open.onsuccess = () => {
@@ -60,6 +62,20 @@ SAVED_JS = """() => new Promise(done => {
     };
   };
 })"""
+# Two small patches of the Glass panel (fractions of it: x, y, w, h), low down where no words are: the fourth tower
+# (glass_city.gd TOWERS[3], centre -0.10 * DOME_RX from the middle) and the dome right beside it.
+CITY_TOWER = (0.446, 0.80, 0.02, 0.07)
+CITY_DOME = (0.49, 0.80, 0.02, 0.07)
+CITY_MIN = 4.0  # least difference in one colour channel (0..255) that counts as "drawn"
+# Mean [r, g, b] of a PNG (base64), decoded by the browser itself: no image library needed.
+MEAN_JS = """async b64 => {
+  const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+  const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data, sum = [0, 0, 0];
+  for (let i = 0; i < d.length; i++) if (i % 4 < 3) sum[i % 4] += d[i];
+  return sum.map(v => v / (d.length / 4));
+}"""
 LAMP_SHOTS = 25  # about 3 s of flicker slots (0.11 s each)
 MAX_END_KEYS = 300  # shifts 5-7 after the heartbeat check: ~25 files x 3 keys + cards; room to spare
 END_KEY_MS = 120  # same pace as the first leg: a stray Enter on the opening ending card skips the reveal, never starts over (12-09)
@@ -110,19 +126,19 @@ def main() -> int:
             page.keyboard.press("Enter")  # Begin shift
             page.wait_for_timeout(1500)
             desk = page.screenshot(path=os.path.join(out_dir, "web_smoke_desk.png"))
+            if desk == intro:
+                problems.append("screen did not change after Begin shift")
             places = _places(logs)
             art_before = _art_shots(page, places)
-            page.keyboard.press("g")  # the Glass: its words over the drawn city
-            page.wait_for_timeout(800)
-            page.screenshot(path=os.path.join(out_dir, "web_smoke_glass_first.png"))
+            desk = _look_into_glass(page, places, problems, out_dir, "first")  # what the stamp must change
             stamp_at = len(logs)
             page.keyboard.press("a")  # stamp the first file
             # Wait for THIS stamp's sound to play out before any other key: the next stamp would cut it.
             _wait_for(page, logs, RE_STAMP, stamp_at, 5)
             page.wait_for_timeout(300)
             stamped = page.screenshot(path=os.path.join(out_dir, "web_smoke_stamped.png"))
-            if desk == intro or stamped == desk:
-                problems.append("screen did not change after Begin shift / the first stamp")
+            if stamped == desk:
+                problems.append("screen did not change after the first stamp")
             ctx = page.evaluate(
                 "() => (typeof AudioContext !== 'undefined') ? 'AudioContext available' : 'no AudioContext'")
             heart = _heartbeat_check(page, logs, problems, out_dir)
@@ -184,7 +200,7 @@ def _settings_check(page, logs: list, problems: list, out_dir: str) -> str:
         want[i] = True
         if not step("clicking the %s switch" % name, start, want):
             return "settings: FAILED"
-    # user:// reaches the browser's storage a moment after the save (seen: up to ~2.5 s on software rendering),
+    # user:// reaches the browser's storage a moment after the save (seen: up to ~5 s on software rendering),
     # and a reload before that loses it. So wait for the stored file itself, not for a fixed time.
     saved_at = time.time()
     while page.evaluate(SAVED_JS).count("=true") != len(SWITCHES):
@@ -209,32 +225,64 @@ def _settings_check(page, logs: list, problems: list, out_dir: str) -> str:
     return "settings: 3 switches, kept after a reload (stored after %.1f s), 3 keys OK" % lag
 
 
+def _patch(page, city: tuple, part: tuple) -> list:
+    """Mean colour of one patch (fractions of the Glass panel) on screen now."""
+    x, y, w, h, vw, vh = city
+    clip = _on_page(page, (x + part[0] * w, y + part[1] * h, part[2] * w, part[3] * h, vw, vh))
+    return page.evaluate(MEAN_JS, base64.b64encode(page.screenshot(clip=clip)).decode())
+
+
+def _apart(a: list, b: list) -> float:
+    return max(abs(p - q) for p, q in zip(a, b))
+
+
 def _art_shots(page, places: dict) -> dict:
-    return {n: page.screenshot(clip=_on_page(page, places[n])) for n in ("city", "window") if n in places}
+    """The drawn art now: {"tower": colour, "dome": colour, "window": png}; {} when a place is missing."""
+    if "city" not in places or "window" not in places:
+        return {}
+    return {"tower": _patch(page, places["city"], CITY_TOWER), "dome": _patch(page, places["city"], CITY_DOME),
+            "window": page.screenshot(clip=_on_page(page, places["window"]))}
+
+
+def _look_into_glass(page, places: dict, problems: list, out_dir: str, name: str) -> bytes:
+    """Presses G: the Glass panel must change (its words). Saves and returns the whole screen."""
+    clip = _on_page(page, places["city"]) if "city" in places else None
+    closed = page.screenshot(clip=clip)
+    page.keyboard.press("g")
+    page.wait_for_timeout(800)
+    if page.screenshot(clip=clip) == closed:
+        problems.append("glass (%s look): G did not change the Glass panel" % name)
+    return page.screenshot(path=os.path.join(out_dir, "web_smoke_glass_%s.png" % name))
 
 
 def _art_check(page, places: dict, before: dict, problems: list, out_dir: str) -> str:
-    """On the heartbeat shift, its Glass still unopened as on shift 1: the same two regions must have changed
-    with the Planet score, and the lamp (the clerk's clock has run down by now) must show more than one
-    light. Then opens the Glass for a screenshot of the greyed city behind its words."""
+    """On the heartbeat shift: the city is drawn (tower against dome) as it was on shift 1, tower and window
+    have changed with the Planet score, and the lamp (the clerk's clock has run down by now) shows more than
+    one light. Then opens the Glass for a screenshot of the greyed city behind its words."""
     after = _art_shots(page, places)
-    if set(before) != {"city", "window"} or "lamp" not in places:
+    if not before or not after or "lamp" not in places:
         problems.append("art: no place line for the city, the window or the lamp")
         return "art: not checked"
-    bad = [n for n in before if before[n] == after[n]]
-    for n in bad:
-        problems.append("art: the %s looks the same on the heartbeat shift as on shift 1" % n)
+    bad = []
+    drawn = [_apart(shot["tower"], shot["dome"]) for shot in (before, after)]
+    if min(drawn) < CITY_MIN:
+        bad.append("the Glass city is not drawn (tower against dome: %.1f on shift 1, %.1f later)" % tuple(drawn))
+    if _apart(before["tower"], after["tower"]) < CITY_MIN:
+        bad.append("the Glass city's tower did not change since shift 1")
+    if before["window"] == after["window"]:
+        bad.append("the window looks the same as on shift 1")
     lights = set()
     for _ in range(LAMP_SHOTS):
         lights.add(page.screenshot(clip=_on_page(page, places["lamp"])))
         page.wait_for_timeout(60)
     if len(lights) < 2:
-        problems.append("art: the lamp never flickered in %d shots" % LAMP_SHOTS)
-        bad.append("lamp")
-    page.keyboard.press("g")
-    page.wait_for_timeout(800)
-    page.screenshot(path=os.path.join(out_dir, "web_smoke_glass_later.png"))
-    return "art: FAILED (%s)" % ", ".join(bad) if bad else "art: city and window changed, lamp flickers (%d lights)" % len(lights)
+        bad.append("the lamp never flickered in %d shots" % LAMP_SHOTS)
+    problems.extend("art: " + b for b in bad)
+    _look_into_glass(page, places, problems, out_dir, "later")
+    if bad:
+        return "art: FAILED"
+    return "art: city drawn (%.0f, then %.0f apart) and changed, window changed, lamp flickers (%d lights)" % (
+        drawn[0], drawn[1], len(lights))
 
 
 def _stamp_check(logs: list, problems: list) -> str:
