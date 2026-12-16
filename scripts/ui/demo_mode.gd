@@ -12,7 +12,9 @@ static func enabled() -> bool:
 	return forced or OS.has_feature("demo")
 
 
-## True when the demo is on and stops after this shift. No (or a broken) data entry = never: the full game plays on.
+## True when the demo is on and stops after this shift. No data entry, or one without its words = never: the full
+## game plays on.
 static func ends_after(shifts_data: Dictionary, day: int) -> bool:
-	var last := int(shifts_data.get("demo", {}).get("last_shift", 0))
+	var demo: Dictionary = shifts_data.get("demo", {})
+	var last := int(demo.get("last_shift", 0)) if demo.has_all(["title", "lines"]) else 0
 	return enabled() and last > 0 and day >= last

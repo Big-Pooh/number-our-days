@@ -9867,8 +9867,15 @@ func _test_demo_mode_pure() -> void:
 	check(int(demo["last_shift"]) == 3 and (demo["lines"] as Array) == ["The Board looks forward to your next shift.", "The full game continues at shift 4."], "demo: ends after shift 3 with the agreed lines")
 	DemoMode.forced = true
 	check(range(1, SLICE_DAYS + 1).map(func(d: int) -> bool: return DemoMode.ends_after(data, d)) == [false, false, true, true, true, true, true], "demo on: ends after shift 3, not before")
-	check(not DemoMode.ends_after({}, 3) and not DemoMode.ends_after({"demo": {}}, 3), "demo on without data: the full game")
+	check(not DemoMode.ends_after({}, 3) and not DemoMode.ends_after({"demo": {"last_shift": 3}}, 3), "demo on without data or words: the full game")
 	DemoMode.forced = false
+	# The suite cannot run with the export feature, so pin that it is asked for, and that no preset ships it by accident.
+	check(FileAccess.get_file_as_string("res://scripts/ui/demo_mode.gd").contains('return forced or OS.has_feature("demo")'), "demo: an export with the demo feature turns it on")
+	var cfg := ConfigFile.new()
+	check(cfg.load("res://export_presets.cfg") == OK, "demo: export_presets.cfg loads")
+	for section in cfg.get_sections():
+		if cfg.get_value(section, "name", "") == "Web":
+			check(not String(cfg.get_value(section, "custom_features", "")).contains("demo"), "demo: the Web preset builds the full game")
 	var words := (String(demo["title"]) + " " + " ".join(PackedStringArray(demo["lines"]))).to_lower()
 	for bad: String in ["dead", "death", "died", "years", "http", "www", "steam", "wishlist", "$", "€", "202"]:
 		check(not words.contains(bad), "demo card: its words do not contain '%s'" % bad)
@@ -9920,7 +9927,7 @@ func _test_demo_mode() -> void:
 		desk._show_demo_end()  # fresh, so the next press is certainly early
 		desk.handle_key(KEY_ENTER)
 		check(desk.sim.day == 3 and desk.shown_card() == shown, "%s: an Enter right after the card opens is ignored" % what)
-		await create_timer(desk.SKIP_ARM + 0.1).timeout
+		await create_timer(desk.SKIP_ARM + 0.3).timeout  # the card counts real time, this timer frames: a margin
 		desk.handle_key(KEY_ENTER)
 		check(desk.sim.day == 1 and desk.sim.history.is_empty() and desk.shown_card().contains(desk.sim.shift_title()), "%s: Start over opens a fresh shift 1" % what)
 	DemoMode.forced = false
