@@ -2,6 +2,27 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-16 — merged dev → main (2869 tests passing; web smoke OK at 09:16Z, not re-run since)
+
+### For the owner (playtest #2)
+- Still READY for playtest #2 (no rule or number changes; golden unchanged). The top 5 issues are in the entry below; number 1 (Mira's tag over your clock) is fixed in this merge.
+- Worth watching when you play: do shifts 2-4 feel repetitive, and does saying DENY to save someone feel like it mattered?
+- Queued next, in order: new words when you deny Mira again and again; a line when your DENY saved a stranger (from shift 5); the pale Glass button and the file's broken outline; no two strangers with the same name.
+- Decided by the panel: turning kind late stays as it is (Caretaker on 36% of simulated runs if you turn kind on shift 5 and obey, 90% if you defy). Mira's portrait on the ending card waits for your verdict.
+- Still yours: clerk stake, backlog reorganisation, Rubber Stamp "denied 0" rule, the held stamp-check ideas, the unreliable-interface shift.
+
+### Changelog (what a tester will notice, since the 12-15 merge)
+- Once Mira is gone, her tag sits between the window and your clock and covers nothing.
+- If you only turned kind late and still end in Empty Tray, your record says on which shift your first DENY came.
+- The Board's directive card no longer needs scrolling after a wrong last stamp.
+- The ending's two columns of names have a clear gap. Two ending lines that could be untrue are reworded (Nell Lark, refusing the quota).
+- Not visible in the normal game: a 3-shift demo mode, off by default; the browser check covers settings and the drawn scenery.
+
+### Panel summary (2026-12-16; full notes docs/panel/2026-12-16.md)
+- Designer, first-time player, balance, narrative, GTM: ship. The pale Glass button reads as broken (fix queued).
+- Code reviewer: approve. QA: fix first on the tag's test and spacing; both fixed before the merge.
+- Streamliner: button and outline fixes merged into one item, the saved-stranger line kept to shifts 5-7, all panel questions closed; every touched agent accepted.
+
 ## 2026-12-16 — panel playthrough (written 15:16Z; the day's merge entry goes above this one)
 
 ### Top 5 issues for the owner (full notes docs/panel/2026-12-16.md)
