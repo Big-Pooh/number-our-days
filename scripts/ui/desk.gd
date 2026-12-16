@@ -212,6 +212,8 @@ func _ready() -> void:
 	_build_title_screen()
 	GameSettings.load_saved()
 	_apply_settings()
+	if SmokeTrace.enabled():
+		_trace_places()
 	# The window's close button goes through the same safe quit as the Quit button (shutdown hang follow-up).
 	get_tree().set_auto_accept_quit(false)
 
@@ -375,6 +377,19 @@ func _apply_settings() -> void:
 			_roll_tween.kill()  # stops where it is; a roll-up still in its pause keeps waiting (_roll_up decides then)
 	_title_screen.show_settings(GameSettings.muted, still, GameSettings.large_text)
 	_request_fit()
+	SmokeTrace.say("settings muted %s still %s large %s" % [GameSettings.muted, still, GameSettings.large_text])
+
+
+## Debug web builds only: where tools/web_smoke.py finds the switches to click and the drawn art to compare.
+func _trace_places() -> void:
+	for i in 2:
+		await get_tree().process_frame  # the containers settle first
+	var places: Dictionary[String, Control] = {"sound": _title_screen.sound_button, "motion": _title_screen.motion_button,
+		"text": _title_screen.text_button, "city": _glass_city, "window": _window, "lamp": _lamp}
+	for key in places:
+		var r := places[key].get_global_rect()
+		SmokeTrace.say("place %s %d %d %d %d viewport %d %d" % [key, r.position.x, r.position.y, r.size.x, r.size.y,
+			get_viewport_rect().size.x, get_viewport_rect().size.y])
 
 
 # ---------- UI construction ----------
