@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Once Mira is gone, her small tag ("Concluded: Mira Calder", later "Dead: Mira Calder") has its own place in the top line, between the window and your clock; before, it covered the lamp and, on the last shift, "Your own years: n".
 - Internal: notes from a full panel playthrough (four recorded runs, docs/panel/2026-12-16.md) and a top 5 of issues. No change on screen.
 - Internal: a 3-shift demo mode, off in the normal game. In a demo build, the end of shift 3 leads to a last card ("End of the demo. The Board looks forward to your next shift. The full game continues at shift 4.") with Start over. The full game is unchanged.
 - Internal: the browser check now also covers the settings (switches, keys, kept after a reload), the drawn city, window and lamp, and large text on the ending card. No change on screen.

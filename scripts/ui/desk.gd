@@ -19,6 +19,7 @@ const RECAP_FONT := GameSkin.RECAP_FONT
 const MARGIN := 24
 const GAP := 16
 const WINDOW_CENTRE_X := 70.0  ## the wall window's centre, px right of the title line's centre
+const CONCLUDED_RIGHT := 256.0  ## px from the screen's right edge to the concluded tag: between window and clock (room for ONE name)
 const PAD := GameSkin.PAD
 const STAMP_SIZE := Vector2(240, 72)
 const STAMP_FONT := GameSkin.STAMP_FONT
@@ -133,7 +134,7 @@ var _stamp_mark: Label
 var _file_mark: Label  ## the dead mark already inked on a file that arrives after its citizen died
 var _stamps_row: HBoxContainer
 var _conclude_tween: Tween  ## holds a pre-stamped file, then lets it go (_conclude_current)
-var _concluded_slot: PanelContainer  ## top right: "Concluded: <name>" once a named citizen is gone
+var _concluded_slot: PanelContainer  ## title line, between window and clock: "Concluded: <name>" once a named citizen is gone
 var _concluded_text: Label
 var _file_portrait: CitizenPortrait
 var _ghost_portrait: CitizenPortrait
@@ -642,15 +643,15 @@ func _build_note() -> void:
 	add_child(_note)
 
 
-## A small grey slot in the desk's top-right corner (outside the layout, so nothing moves): once a named
-## citizen's years are all spent it reads sim.concluded_slot_line(), e.g. "Concluded: Mira Calder".
-## Test hooks: _concluded_slot, _concluded_text.
+## A small grey slot in the title line, between the window and the clerk's clock, so it covers neither the lamp nor
+## "Your own years: n" (outside the layout, so nothing moves). Once a named citizen's years are all spent it reads
+## sim.concluded_slot_line(), e.g. "Concluded: Mira Calder". Test hooks: _concluded_slot, _concluded_text.
 func _build_concluded_slot() -> void:
 	_concluded_slot = PanelContainer.new()
 	_concluded_slot.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_concluded_slot.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_concluded_slot.offset_right = -MARGIN
-	_concluded_slot.offset_top = MARGIN
+	_concluded_slot.offset_right = -CONCLUDED_RIGHT
+	_concluded_slot.offset_top = MARGIN + 4  # level with the window and the clock number
 	_concluded_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_concluded_slot.add_theme_stylebox_override("panel", GameSkin.concluded_box(PAD * 0.75, 4))
 	_concluded_text = _label("", 16)
