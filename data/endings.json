@@ -9,7 +9,7 @@
     "others": "{n} still counting down.",
     "payoffs": {
       "d_quota": {
-        "comply": "You met the quota. Nobody at the Bureau ever said what the approvals cost.",
+        "comply": "You agreed to meet the quota. Nobody at the Bureau ever said what the approvals cost.",
         "refuse": "You told the Board you would decide each file on its merits. Wellness sent you a pamphlet.",
         "fudge": "You logged approvals you never made. The Board never checked a single name."
       },

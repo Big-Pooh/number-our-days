@@ -349,7 +349,7 @@ func board_mood_line(change: int, citations: int = 0, files: int = 0) -> String:
 
 
 ## One line about a named citizen's visit this shift (data/citizens.json summary_approved, banded by
-## wear after today's stamp, or summary_denied). "" when her file did not come to the desk this shift.
+## wear after today's stamp, or _named_denied_line). "" when her file did not come to the desk this shift.
 func named_summary_line(citizen_id: String) -> String:
 	var verdict := ""
 	for h: Dictionary in history:
@@ -365,9 +365,23 @@ func named_summary_line(citizen_id: String) -> String:
 			elif verdict == "approve":
 				text = _named_banded(n, "summary_approved", "summary_death")
 			else:
-				text = String(n.get("summary_denied", ""))
+				text = _named_denied_line(n, day)
 			return text.replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
 	return ""
+
+
+## A named citizen's raw line for a denial on on_day (data/citizens.json): summary_denied for her first
+## denial of the run, then summary_denied_again in order, its last line repeating. Counts her denials up to
+## and including on_day, so call it after the stamp. The one lookup for the desk and the end-of-shift card.
+func _named_denied_line(n: Dictionary, on_day: int) -> String:
+	var denials := 0
+	for h: Dictionary in history:
+		if bool(h.get("named", false)) and String(h.get("citizen", "")) == String(n["id"]) and h["verdict"] == "deny" and int(h["day"]) <= on_day:
+			denials += 1
+	var again: Array = n.get("summary_denied_again", [])
+	if denials <= 1 or again.is_empty():
+		return String(n.get("summary_denied", ""))
+	return String(again[mini(denials - 2, again.size() - 1)])
 
 
 ## The Glass's current label for use mid-sentence after "the": "City View", "Glass" (drops a leading "The ").
@@ -430,8 +444,8 @@ func glass_peek_line() -> String:
 
 ## What a stamp just did, one line for the departing file (Playtest #2 death slice 2: every stamp shows
 ## its consequence). entry = a decide() history entry of TODAY. Named: her Glass line after an approval
-## (named_glass_line; her death line once the approval spent her last years), her summary_denied line
-## after a denial. Unnamed: data/glass.json levels.<today>.approved[request] after an approval, .died when
+## (named_glass_line; her death line once the approval spent her last years), her denial line
+## (_named_denied_line) after a denial. Unnamed: data/glass.json levels.<today>.approved[request] after an approval, .died when
 ## that approval spent their last years (entry.killed; worded no further than the stamp mark), .denied
 ## after a denial. "" for a concluded file or missing data. Pure, no rng. Reads today's level and her
 ## current wear, so call it right after decide() (as the desk does).
@@ -445,7 +459,7 @@ func consequence_line(entry: Dictionary) -> String:
 		if verdict == "deny":
 			for n: Dictionary in content["citizens"]["named"]:
 				if n["id"] == who:
-					return String(n.get("summary_denied", "")).replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
+					return _named_denied_line(n, int(entry.get("day", day))).replace("{name}", String(n["name"])).replace("{glass}", glass_noun())
 		return ""
 	var vg: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {})
 	var line := ""

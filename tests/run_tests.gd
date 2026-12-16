@@ -182,6 +182,7 @@ func _run() -> void:
 	await _test_late_change_card()
 	_test_playtest2_copy()
 	_test_narrative_pass()
+	_test_mercy_words()
 	await _test_no_stranger_card()
 	_test_ending_label_honesty()
 	_test_compliance_floor_measure()
@@ -2882,6 +2883,7 @@ func _test_consequence_lines() -> void:
 	var sim := ShiftSim.new(content, 42)
 	var all_ok := true
 	var unnamed_seen := 0
+	var mira_denials := 0
 	for d in SLICE_DAYS:
 		sim.start_shift()
 		var vg: Dictionary = levels[sim.calibration_id()]
@@ -2894,7 +2896,12 @@ func _test_consequence_lines() -> void:
 			var got := sim.consequence_line(e)
 			var want := ""
 			if c["named"]:
-				want = sim.named_glass_line("mira") if v == "approve" else String(mira["summary_denied"]).replace("{name}", String(mira["name"]))
+				# INTENT CHANGE (2026-12-16, backlog "Mercy gets an answer, words"; QA and code reviewer signed): the
+				# expected denial line is the one for her n-th denial of the run, counted here; still an exact match.
+				if v == "deny":
+					mira_denials += 1
+				var denied_lines: Array = [mira["summary_denied"]] + (mira["summary_denied_again"] as Array)
+				want = sim.named_glass_line("mira") if v == "approve" else String(denied_lines[mini(mira_denials, denied_lines.size()) - 1]).replace("{name}", String(mira["name"]))
 			else:
 				unnamed_seen += 1
 				var raw := String(vg["died"]) if bool(e["killed"]) else (String(vg["approved"][e["request"]]) if v == "approve" else String(vg["denied"]))
@@ -4788,6 +4795,62 @@ func _test_cameo_summary() -> void:
 	check(found, "cameo summary (desk): found a shift with both Mira and her file")
 	desk.queue_free()
 	await process_frame
+
+
+## Panel playthrough 12-16, top issue 2: Mira's denial line moves on each time she is denied, the same words on
+## the desk and on the end-of-shift card; plus the two reworded ending lines.
+func _test_mercy_words() -> void:
+	var mira: Dictionary = content["citizens"]["named"][0]
+	var again: Array = mira.get("summary_denied_again", [])
+	check(again == [
+		"{name} went home without it. She thanked you for looking.",
+		"{name} went home without it. She did not ask why.",
+		"{name} went home without it. She had kept her coat on.",
+	], "mercy: Mira's 2nd, 3rd and later denial lines verbatim")
+	var font := ThemeDB.fallback_font
+	var first_w := font.get_string_size(String(mira["summary_denied"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	var short := true
+	for l: Variant in again:
+		short = short and String(l).length() <= 90 and not String(l).contains("[") and not String(l).to_lower().contains("tomorrow") and font.get_string_size(String(l), HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x <= first_w
+	check(short, "mercy: the later lines are no wider than the first (whose fit is tested), no BBCode, no 'tomorrow'")
+	var all: Array[String] = []
+	for l: Variant in [mira["summary_denied"]] + again:
+		all.append(String(l).replace("{name}", String(mira["name"])))
+	# Deny her every shift; then with approvals on shifts 2 and 3 in between, which do not restart the count.
+	for kind: String in ["every shift", "approved on 2 and 3"]:
+		var sim := ShiftSim.new(content, 31)
+		var denials := 0
+		var ok := true
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			var deny := kind == "every shift" or not (sim.day in [2, 3])
+			var stamp_line := ""
+			for c: Dictionary in sim.cases:
+				var e := sim.decide(c, ("deny" if deny else "approve") if bool(c["named"]) else Rules.correct_verdict(c, sim.shift["rules"]))
+				if bool(c["named"]):
+					stamp_line = sim.consequence_line(e)
+			sim.choose_directive("comply")
+			sim.end_shift()
+			if not deny:
+				ok = ok and not (stamp_line in all) and not (sim.named_summary_lines()[0] in all)
+				continue
+			var want := all[mini(denials, all.size() - 1)]
+			denials += 1
+			ok = _check_soft(stamp_line == want and sim.named_summary_lines() == [want], "mercy (%s): day %d, denial %d reads '%s'" % [kind, sim.day, denials, want]) and ok
+		check(ok and denials == (SLICE_DAYS if kind == "every shift" else SLICE_DAYS - 2), "mercy (%s): the desk and the end-of-shift card share the line for that denial (%d)" % [kind, denials])
+		# A day's entry keeps its own line after later denials; a new run starts again at the first line.
+		for h: Dictionary in sim.history:
+			if bool(h["named"]) and int(h["day"]) == 1:
+				check(sim.consequence_line(h) == all[0], "mercy (%s): her day 1 denial still reads the first line at the end of the run" % kind)
+	# Without the list the first line repeats, as before.
+	var bare := content.duplicate(true)
+	(bare["citizens"]["named"][0] as Dictionary).erase("summary_denied_again")
+	var b := ShiftSim.new(bare, 31)
+	for d in 2:
+		b.start_shift()
+		_play_shift(b, "deny", false, "comply")
+	check(b.named_summary_lines() == [all[0]], "mercy: no later lines in the data, the first one repeats")
+	check(String(content["citizens"]["cameos"][0]["ending_fate"]) == "{name} sent the Bureau a drawing of the dome. Nobody ever filed it.", "mercy: Nell's fate line verbatim")
 
 
 ## Milestone 3 "Second named citizen", slice 2b-i-2 (2026-12-15): Nell's ending fate line (cameos
@@ -7542,7 +7605,9 @@ func _test_narrative_pass() -> void:
 	var kept := String(fate["by_wear"][0])
 	check(kept == "{name} kept her years. She never reached her mother's river. Some mornings she waves at the {glass}.", "narrative: Mira's untouched fate line verbatim")
 	check(String(fate["by_wear"][3]) == "{name} spent year after year at your desk. The balcony is very quiet now.", "narrative: Mira's nearly-gone fate line verbatim")
-	check(String(content["endings"]["roll_call"]["payoffs"]["d_quota"]["comply"]) == "You met the quota. Nobody at the Bureau ever said what the approvals cost.", "narrative: quota payoff verbatim")
+	# INTENT CHANGE (2026-12-16, backlog "Mercy gets an answer, words"; narrative, QA and code reviewer signed): "You met
+	# the quota" was untrue for a clerk who agreed and then denied everything. Expected string only.
+	check(String(content["endings"]["roll_call"]["payoffs"]["d_quota"]["comply"]) == "You agreed to meet the quota. Nobody at the Bureau ever said what the approvals cost.", "narrative: quota payoff verbatim")
 	# The roll call prints her years spent and left just above this line, so its words must fit the numbers
 	# (code reviewer + QA 12-15: "nearly every year" showed with 6.5 of 12 years left). Half-year steps = her costs.
 	var probe := ShiftSim.new(content, 3)

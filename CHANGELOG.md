@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Saying DENY to Mira again no longer repeats one sentence: the second, third and later times have their own lines, on the desk and on the end-of-shift card ("Mira Calder went home without it. She thanked you for looking."). Two ending lines reworded so they are always true: Nell Lark "sent the Bureau a drawing of the dome. Nobody ever filed it.", and agreeing to the quota reads "You agreed to meet the quota."
 - Once Mira is gone, her small tag ("Concluded: Mira Calder", later "Dead: Mira Calder") has its own place in the top line, between the window and your clock; before, it covered the lamp and, on the last shift, "Your own years: n".
 - Internal: notes from a full panel playthrough (four recorded runs, docs/panel/2026-12-16.md) and a top 5 of issues. No change on screen.
 - Internal: a 3-shift demo mode, off in the normal game. In a demo build, the end of shift 3 leads to a last card ("End of the demo. The Board looks forward to your next shift. The full game continues at shift 4.") with Start over. The full game is unchanged.
