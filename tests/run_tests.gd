@@ -7726,8 +7726,13 @@ func _test_roll_call_columns() -> void:
 		for l: String in content["citizens"]["last_names"]:
 			if font.get_string_size("%s %s" % [f, l]).x > font.get_string_size(who).x:
 				who = "%s %s" % [f, l]
-	var short := "Lena Stan  -  3.5 Years of Life taken  -  Dead"
-	var widest := "%s of District 12 (2)  -  55.0 Years of Life taken  -  Dead" % who
+	# The words as the truth shift writes them, read from data so that a new wording is measured too.
+	var words: Dictionary = content["endings"]["roll_call"]
+	var truth: Dictionary = content["calibration"]["levels"][-1]["labels"]
+	var dead := String(words["dead"]).replace("{currency}", String(truth["currency"])).replace("{dead}", String(truth["retired"]))
+	var top: int = content["citizens"]["districts"].map(func(d: Variant) -> int: return int(d)).max()
+	var short := dead.replace("{name}", "Lena Stan").replace("{spent}", "3.5")
+	var widest := dead.replace("{name}", String(words["same_name"]).replace("{name}", who).replace("{district}", str(top)) + " (2)").replace("{spent}", "55.0")
 	var lists := {"one name": [short], "short": [short, short, short, short], "widest": [widest, widest, widest, widest], "mixed, odd": [short, widest, widest, short, short], "long": []}
 	for i in 30:
 		lists["long"].append(widest if i % 3 == 0 else short)
@@ -7764,7 +7769,7 @@ func _check_roll_columns(desk: Control, id: String, large: bool) -> void:
 		if i % desk.ROLL_COLUMNS > 0:
 			least = minf(least, boxes[i].position.x - boxes[i - 1].end.x)
 			ok = ok and absf(boxes[i].position.y - boxes[i - 1].position.y) < 0.5 * row_h
-	check(ok and (least >= 32.0 or n == 1), "roll call columns: %s, %s text: names in one row stand clearly apart (%.0f px; %d of %d names found)" % [id, "large" if large else "normal", least, boxes.size(), n])
+	check(ok and (least >= 32.0 or n == 1), "roll call columns: %s, %s text: names in one row stand clearly apart (%s; %d of %d names found)" % [id, "large" if large else "normal", "%.0f px" % least if n > 1 else "one name", boxes.size(), n])
 
 
 ## Where each dead name of the roll call stands, in its content's coordinates. The engine has no call for that, but it
