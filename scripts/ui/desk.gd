@@ -19,6 +19,7 @@ const RECAP_FONT := GameSkin.RECAP_FONT
 const MARGIN := 24
 const GAP := 16
 const WINDOW_CENTRE_X := 70.0  ## the wall window's centre, px right of the title line's centre
+const CONCLUDED_RIGHT := 256.0  ## px from the screen's right edge to the concluded tag: between window and clock (room for ONE name)
 const PAD := GameSkin.PAD
 const STAMP_SIZE := Vector2(240, 72)
 const STAMP_FONT := GameSkin.STAMP_FONT
@@ -64,12 +65,15 @@ const SWAP_TYPE_MAX := 1.5  ## the reveal swap's type-in never takes longer (fir
 const RECAL_ROW_GAP := GameSkin.RECAL_ROW_GAP
 ## The intro/directive/summary card. Tall enough for the intro plus three recalibrated labels.
 const OVERLAY_SIZE := Vector2(760, 440)
+const DIRECTIVE_SLIP_H := 60.0  ## extra height of a directive card that repeats a slip: all its broken rules fit without scrolling
 const EMBLEM_LINE_FONT := 28  ## the ending text's blank line under the title, where the image sits (~33 px); larger breaks the protected 1280x720 worst-case ending fit
 const ROLL_MIN_H := 120.0  ## the ending card's roll call takes the room the ending text leaves, at least this
 const ROLL_ROOM_LARGE := 160.0  ## at large text the words around a longer roll call leave it this much (title and ~5 rows)
 const ROLL_FONT := GameSkin.ROLL_FONT
 const NAMED_FONT := GameSkin.NAMED_FONT
 const ROLL_COLUMNS := 2  ## 2 since Ending polish (d): "Name of District 7  -  55.0 Years of Life taken  -  Dead" wrapped in 3
+const ROLL_COLUMN_GAP := 40  ## px kept free right of every column but the last, so two names in a row never read as one
+const ROLL_CELL_SPARE := 4.0  ## px a column keeps beyond its widest name: the engine rounds widths up
 const ROLL_SCROLL_DELAY := GameSkin.ROLL_SCROLL_DELAY  ## a long roll call rolls up by itself like end credits, after this pause
 const OVERLAY_BORDER := 3
 const OVERLAY_CORNER := 8
@@ -130,7 +134,7 @@ var _stamp_mark: Label
 var _file_mark: Label  ## the dead mark already inked on a file that arrives after its citizen died
 var _stamps_row: HBoxContainer
 var _conclude_tween: Tween  ## holds a pre-stamped file, then lets it go (_conclude_current)
-var _concluded_slot: PanelContainer  ## top right: "Concluded: <name>" once a named citizen is gone
+var _concluded_slot: PanelContainer  ## title line, between window and clock: "Concluded: <name>" once a named citizen is gone
 var _concluded_text: Label
 var _file_portrait: CitizenPortrait
 var _ghost_portrait: CitizenPortrait
@@ -209,6 +213,8 @@ func _ready() -> void:
 	_build_title_screen()
 	GameSettings.load_saved()
 	_apply_settings()
+	if SmokeTrace.enabled():
+		_trace_places()
 	# The window's close button goes through the same safe quit as the Quit button (shutdown hang follow-up).
 	get_tree().set_auto_accept_quit(false)
 
@@ -312,7 +318,12 @@ func _fit_ending() -> void:
 		floor_size -= 1
 		_size_ending(floor_size)
 	if not _roll_text.fit_content:  # a short list gives the room it does not need to the words around it
-		_roll_text.custom_minimum_size.y = minf(ROLL_MIN_H, _roll_text.get_content_height()) if GameSettings.large_text else ROLL_MIN_H
+		var keep := minf(ROLL_MIN_H, _roll_text.get_content_height()) if GameSettings.large_text else ROLL_MIN_H
+		# The longest recap at normal size: the list, which scrolls, gives the few px the card is short of.
+		_roll_text.custom_minimum_size.y = keep
+		var over := _overlay.get_combined_minimum_size().y - (size.y - 2.0 * MARGIN)
+		if over > 0.0 and not GameSettings.large_text:
+			_roll_text.custom_minimum_size.y = maxf(keep - over, ROLL_MIN_H / 2.0)
 
 
 func _size_ending(floor_size: int) -> void:
@@ -328,7 +339,8 @@ func _size_ending(floor_size: int) -> void:
 ## The roll call's size for this floor: at most what keeps its widest name on one line of its column.
 func _roll_size(floor_size: int) -> int:
 	var font := _roll_text.get_theme_font("normal_font")
-	var column := (_roll_text.size.x - _roll_text.get_v_scroll_bar().get_combined_minimum_size().x) / ROLL_COLUMNS - GAP
+	var gaps := (ROLL_COLUMNS - 1) * (ROLL_COLUMN_GAP + _roll_text.get_theme_constant("table_h_separation"))
+	var column := (_roll_text.size.x - _roll_text.get_v_scroll_bar().get_combined_minimum_size().x - gaps) / ROLL_COLUMNS - ROLL_CELL_SPARE
 	var s := maxi(ROLL_FONT, floor_size)
 	while s > ROLL_FONT and _roll_dead.any(func(l: String) -> bool: return font.get_string_size(l, HORIZONTAL_ALIGNMENT_LEFT, -1, s).x > column):
 		s -= 1
@@ -366,6 +378,19 @@ func _apply_settings() -> void:
 			_roll_tween.kill()  # stops where it is; a roll-up still in its pause keeps waiting (_roll_up decides then)
 	_title_screen.show_settings(GameSettings.muted, still, GameSettings.large_text)
 	_request_fit()
+	SmokeTrace.say("settings muted %s still %s large %s" % [GameSettings.muted, still, GameSettings.large_text])
+
+
+## Debug web builds only: where tools/web_smoke.py finds the switches to click and the drawn art to compare.
+func _trace_places() -> void:
+	for i in 2:
+		await get_tree().process_frame  # the containers settle first
+	var places: Dictionary[String, Control] = {"sound": _title_screen.sound_button, "motion": _title_screen.motion_button,
+		"text": _title_screen.text_button, "city": _glass_city, "window": _window, "lamp": _lamp}
+	for key in places:
+		var r := places[key].get_global_rect()
+		SmokeTrace.say("place %s %d %d %d %d viewport %d %d" % [key, r.position.x, r.position.y, r.size.x, r.size.y,
+			get_viewport_rect().size.x, get_viewport_rect().size.y])
 
 
 # ---------- UI construction ----------
@@ -618,15 +643,15 @@ func _build_note() -> void:
 	add_child(_note)
 
 
-## A small grey slot in the desk's top-right corner (outside the layout, so nothing moves): once a named
-## citizen's years are all spent it reads sim.concluded_slot_line(), e.g. "Concluded: Mira Calder".
-## Test hooks: _concluded_slot, _concluded_text.
+## A small grey slot in the title line, between the window and the clerk's clock, so it covers neither the lamp nor
+## "Your own years: n" (outside the layout, so nothing moves). Once a named citizen's years are all spent it reads
+## sim.concluded_slot_line(), e.g. "Concluded: Mira Calder". Test hooks: _concluded_slot, _concluded_text.
 func _build_concluded_slot() -> void:
 	_concluded_slot = PanelContainer.new()
 	_concluded_slot.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_concluded_slot.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_concluded_slot.offset_right = -MARGIN
-	_concluded_slot.offset_top = MARGIN
+	_concluded_slot.offset_right = -CONCLUDED_RIGHT
+	_concluded_slot.offset_top = MARGIN + 4  # level with the window and the clock number
 	_concluded_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_concluded_slot.add_theme_stylebox_override("panel", GameSkin.concluded_box(PAD * 0.75, 4))
 	_concluded_text = _label("", 16)
@@ -960,13 +985,15 @@ func _build_citation_slip() -> void:
 
 
 ## file_no is 1-based so the slip says which (already stamped) file it is about.
-func _citation_bbcode(slip: Dictionary, file_no: int) -> String:
+## The directive card repeats the slip without its footer: what was wrong matters there, and the room is short.
+func _citation_bbcode(slip: Dictionary, file_no: int, with_footer := true) -> String:
 	var file_label := String(sim.content["shifts"]["citation_slip"].get("file_label", "File"))
-	var txt := "[b]%s  -  %s %d: %s[/b]\n" % [_bb_escape(String(slip["title"])), _bb_escape(file_label), file_no, _bb_escape(String(slip["name"]))]
+	var rows: Array[String] = ["[b]%s  -  %s %d: %s[/b]" % [_bb_escape(String(slip["title"])), _bb_escape(file_label), file_no, _bb_escape(String(slip["name"]))]]
 	for line: String in slip["lines"]:
-		txt += "%s\n" % _bb_escape(line)
-	txt += "[i]%s[/i]" % _bb_escape(String(slip["footer"]))
-	return txt
+		rows.append(_bb_escape(line))
+	if with_footer:
+		rows.append("[i]%s[/i]" % _bb_escape(String(slip["footer"])))
+	return "\n".join(rows)
 
 
 func _show_citation(slip: Dictionary, file_no: int) -> void:
@@ -1540,7 +1567,10 @@ func _show_directive() -> void:
 	if not last.is_empty():
 		var slip := sim.citation(last)
 		if not slip.is_empty():
-			txt = "[color=#%s]%s[/color]\n\n%s" % [GameSkin.SEALED_CITATION.to_html(false), _citation_bbcode(slip, sim.cases.size()), txt]
+			txt = "[color=#%s]%s[/color]\n\n%s" % [GameSkin.SEALED_CITATION.to_html(false), _citation_bbcode(slip, sim.cases.size(), false), txt]
+			# Taller from the centre; the next card's _set_overlay_full puts the usual size back.
+			_overlay.offset_top -= DIRECTIVE_SLIP_H / 2.0
+			_overlay.offset_bottom += DIRECTIVE_SLIP_H / 2.0
 	_overlay_text.text = txt
 	_set_sealed(true)
 	_clear_overlay_buttons()
@@ -1622,9 +1652,37 @@ func _show_summary() -> void:
 	_clear_overlay_buttons()
 	if sim.is_finished():
 		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_ending))
+	elif DemoMode.ends_after(sim.content["shifts"], sim.day):
+		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_demo_end))
 	else:
 		_overlay_buttons.add_child(_button("Next shift  (Enter)", _show_intro))
 	_update_status()
+
+
+## The demo's last card (DemoMode; words in data/shifts.json demo), after the last demo shift's summary: no ending,
+## no roll call, no link. In silence, like the ending. Its one button starts a fresh run; a press in the first
+## SKIP_ARM seconds is ignored, so a double Enter on Clock out cannot skip the card.
+func _show_demo_end() -> void:
+	_lounge.stop()
+	_set_overlay_full(false)
+	var demo: Dictionary = sim.content["shifts"]["demo"]
+	_overlay_text.text = "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(String(demo["title"])), _bb_escape("\n\n".join(PackedStringArray(demo["lines"])))]
+	_clear_overlay_buttons()
+	var opened := Time.get_ticks_msec()
+	_overlay_buttons.add_child(_button(START_OVER_TEXT, func() -> void:
+		if Time.get_ticks_msec() - opened >= SKIP_ARM * 1000.0:
+			_start_over()))
+
+
+## A fresh run from shift 1's intro card: the button of the ending and of the demo card.
+func _start_over() -> void:
+	if _tick_tween:
+		_tick_tween.kill()
+	_heartbeat.stop()
+	_ghost_portrait.set_dead(false)
+	_glass_portrait.set_dead(false)
+	sim = Game.new_run()
+	_show_intro()
 
 
 ## THE one escape helper: every piece of data text (data/*.json, names, sim lines) that goes into a
@@ -1657,13 +1715,7 @@ func _show_ending() -> void:
 			if _sky_tween.get_total_elapsed_time() >= SKIP_ARM:
 				_finish_reveal()
 			return
-		if _tick_tween:
-			_tick_tween.kill()
-		_heartbeat.stop()
-		_ghost_portrait.set_dead(false)
-		_glass_portrait.set_dead(false)
-		sim = Game.new_run()
-		_show_intro())
+		_start_over())
 	_overlay_buttons.add_child(_ending_button)
 	_show_final_sky()  # last: its tween reveals what is built above
 	SmokeTrace.say("ending %s dead %d reveal %.1f" % [String(e.get("id", "")), _reveal_marks.size(), _reveal_total()])
@@ -1857,8 +1909,9 @@ func _show_roll_call(rc: Dictionary) -> void:
 	# Ending polish (b): only the dead are named; the living are a count ("{n} still counting down.").
 	if not dead_lines.is_empty():
 		txt += "[table=%d]" % ROLL_COLUMNS
-		for l: String in dead_lines:
-			txt += "[cell expand=1][color=#%s]%s[/color][/cell]" % [C_ROLL_DEAD.to_html(false), _bb_escape(l)]
+		for i in dead_lines.size():
+			var gap := 0 if i % ROLL_COLUMNS == ROLL_COLUMNS - 1 else ROLL_COLUMN_GAP
+			txt += "[cell expand=1 padding=0,0,%d,0][color=#%s]%s[/color][/cell]" % [gap, C_ROLL_DEAD.to_html(false), _bb_escape(dead_lines[i])]
 		for i in range((ROLL_COLUMNS - dead_lines.size() % ROLL_COLUMNS) % ROLL_COLUMNS):
 			txt += "[cell expand=1] [/cell]"
 		txt += "[/table]"

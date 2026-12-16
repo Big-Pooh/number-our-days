@@ -172,7 +172,7 @@ static func citation_box(pad: float) -> StyleBoxFlat:
 	return box(CITATION_BG, CITATION, 2, 4, pad)
 
 
-## The "case concluded" tag in the corner: wider than tall.
+## The "case concluded" tag in the title line: wider than tall.
 static func concluded_box(pad_x: float, pad_y: float) -> StyleBoxFlat:
 	var sb := box(BG.darkened(0.06), DEAD, 2, 4)
 	sb.content_margin_left = pad_x

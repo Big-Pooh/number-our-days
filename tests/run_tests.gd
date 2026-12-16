@@ -51,6 +51,7 @@ func _run() -> void:
 	_test_endings_honesty()
 	_test_reachability_sweep()
 	_test_plausible_players()
+	_test_late_change()
 	_test_honest_fallbacks()
 	await _test_boot()
 	await _test_desk_citation()
@@ -73,6 +74,7 @@ func _run() -> void:
 	_test_smoke_trace()
 	_test_smoke_trace_stamp()
 	_test_smoke_trace_ending()
+	_test_smoke_trace_settings()
 	_test_friction_fixes()
 	await _test_desk_friction()
 	_test_friction_slice2()
@@ -146,6 +148,7 @@ func _run() -> void:
 	await _test_desk_death()
 	_test_concluded_sim()
 	await _test_desk_concluded()
+	await _test_desk_concluded_place()
 	await _test_bb_escape_everywhere()
 	_test_roll_call_sim()
 	await _test_desk_roll_call()
@@ -166,6 +169,9 @@ func _run() -> void:
 	await _test_desk_settings()
 	await _test_desk_large_text()
 	await _test_large_text_ending()
+	await _test_directive_card_slip()
+	_test_demo_mode_pure()
+	await _test_demo_mode()
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
@@ -173,12 +179,14 @@ func _run() -> void:
 	await _test_sky_alone_enter()
 	_test_ending_polish_texts()
 	_test_ending_card_words()
+	await _test_late_change_card()
 	_test_playtest2_copy()
 	_test_narrative_pass()
 	await _test_no_stranger_card()
 	_test_ending_label_honesty()
 	_test_compliance_floor_measure()
 	await _test_roll_call_no_wrap()
+	await _test_roll_call_columns()
 	await _test_suite_watchdog()
 	_test_shutdown_settle()
 	await _test_generator_retire()
@@ -919,6 +927,149 @@ func _start_years_mira() -> float:
 		if String(n["id"]) == "mira":
 			return float(n["years_left"])
 	return -1.0
+
+
+# ---------- late change of heart (Milestone 4, 2026-12-15) ----------
+
+## Approves everybody before shift turn_day, then denies whoever an approval would leave under
+## PROTECT_THRESHOLD_YEARS (and what the rules deny); answers with option, and opens the vents on the last day.
+func _late_change_run(seed_value: int, turn_day: int, option := "comply") -> ShiftSim:
+	var sim := ShiftSim.new(content, seed_value)
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		for c in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)
+				continue
+			var verdict := "approve"
+			if sim.day >= turn_day:
+				verdict = Rules.correct_verdict(c, sim.shift["rules"])
+				if float(c["years_left"]) - float(c["request"]["years_cost"]) < ShiftSim.PROTECT_THRESHOLD_YEARS:
+					verdict = "deny"
+			sim.decide(c, verdict)
+		sim.choose_directive("fudge" if sim.day == SLICE_DAYS else option)
+		sim.end_shift()
+	return sim
+
+
+## The ending rates are printed, NOT pinned: the panel's bounds (Caretaker <= 5%, Empty Tray >= 95% when turning on
+## shift 5) came from a bot that never turned kind, and do not hold (docs/BACKLOG.md "Late change of heart").
+func _test_late_change() -> void:
+	const SEEDS := 200
+	var line_ok := true
+	var shown := 0
+	for plan: Array in [[2, "comply"], [3, "comply"], [5, "comply"], [5, "refuse"], [5, "fudge"]]:
+		var ends := {}  # ending id -> seeds
+		for s in SEEDS:
+			var sim := _late_change_run(s, plan[0], plan[1])
+			var id := String(sim.ending()["id"])
+			ends[id] = int(ends.get(id, 0)) + 1
+			var first := 0
+			for h: Dictionary in sim.history:
+				if first == 0 and h["verdict"] == "deny":
+					first = int(h["day"])
+			var want := ""
+			if id == "empty_tray" and first >= 5:
+				want = "Your first DENY was on shift %d. The files before it had already gone through." % first
+				shown += 1
+			line_ok = _check_soft(sim.late_change_line() == want and sim.recap().has(want) == (want != ""), "late change: turn on %d (%s), seed %d, %s: '%s'" % [plan[0], plan[1], s, id, sim.late_change_line()]) and line_ok
+		print("  measured: approve all, kind from shift %d, %s, vents -> %s of %d seeds" % [plan[0], plan[1], ends, SEEDS])
+	check(line_ok and shown > 0, "late change: the line shows exactly on an Empty Tray run whose first DENY came on shift 5 or later (%d runs)" % shown)
+
+	# The exact conditions, one at a time, on one run that has the line.
+	var run := _late_change_run(_late_change_seed(), 5)
+	var lines := run.recap()
+	check(lines.size() == 4 and lines[2] == run.late_change_line() and lines[3].begins_with("Stamps on record"), "late change: the line comes before the stamps on record, which stay last: %s" % [lines])
+	var whole := run.history.duplicate(true)
+	for d in range(1, 5):
+		run.history = whole.filter(func(h: Dictionary) -> bool: return int(h["day"]) != d)
+		check(run.late_change_line() == "", "late change: no approval on shift %d -> no line" % d)
+	run.history = whole.duplicate(true)
+	for i in range(run.history.size() - 1, -1, -1):
+		if int(run.history[i]["day"]) == 4:
+			run.history[i]["verdict"] = "deny"  # the last file of shift 4
+			break
+	check(run.late_change_line() == "", "late change: a DENY on shift 4 -> no line")
+	run.history = whole.filter(func(h: Dictionary) -> bool: return h["verdict"] != "deny")
+	check(run.late_change_line() == "", "late change: never denied -> no line")
+	run.history = whole
+	run.flags["broadcast"] = true
+	run.flags.erase("vents_opened")
+	check(String(run.ending()["id"]) != "empty_tray" and run.late_change_line() == "", "late change: another ending -> no line")
+	var bare := content.duplicate(true)
+	(bare["endings"]["recap"] as Dictionary).erase("late_change")
+	var b := ShiftSim.new(bare, 1)
+	b.history = whole
+	b.flags = {"vents_opened": true}
+	b.scores["conscience"] = -20
+	check(String(b.ending()["id"]) == "empty_tray" and b.late_change_line() == "" and b.recap().size() == 3, "late change: no late_change in data -> no line")
+
+
+## The first seed whose shift-5 turn ends Empty Tray with the line.
+func _late_change_seed() -> int:
+	for s in 50:
+		if _late_change_run(s, 5).late_change_line() != "":
+			return s
+	check(false, "late change: one of seeds 0-49 shows the line")
+	return 0
+
+
+## The line on the ending card, with everything else the recap can hold (the day-6 choice's flag line, Nell
+## Lark's fate), for each set of payoffs: the card fits at both text sizes. One flag line at most: both flags
+## are set by options of the same directive, so no run has both.
+func _test_late_change_card() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	var cam: Dictionary = content["citizens"]["cameos"][0]
+	var fits := true
+	for option: String in ["comply", "refuse", "fudge"]:
+		var sim := _late_change_run(_late_change_seed(), 5)
+		for e: Dictionary in sim.directive_log:
+			e["option"] = option  # the card's payoffs only; the ending was already earned
+		var flag: String = {"comply": "", "refuse": "robot_has_code", "fudge": "code_copied"}[option]
+		if flag != "":
+			sim.flags[flag] = true
+		if sim.cameo_fate_lines().is_empty():
+			for h: Dictionary in sim.history:
+				if h["verdict"] == "deny" and not bool(h["named"]):
+					h["cameo"] = String(cam["id"])
+					break
+		check(sim.late_change_line() != "" and sim.recap().size() == 4 and sim.flag_recap().size() == (0 if flag == "" else 1) and sim.cameo_fate_lines().size() == 1, "late change (desk, %s): the recap holds all it can" % option)
+		desk.sim = sim
+		for large: bool in [false, true]:
+			GameSettings.large_text = large
+			desk._show_ending()
+			for i in 3:
+				await process_frame
+			var t: RichTextLabel = desk._overlay_text
+			var words := t.get_parsed_text()
+			fits = _check_soft(desk._overlay.size.y <= 720.0 - 2.0 * desk.MARGIN + 0.5 and desk._overlay.get_global_rect().encloses(desk._ending_button.get_global_rect()) and desk._ending_button.get_global_rect().end.y <= 720.0 - desk.MARGIN + 0.5 and t.get_content_height() <= t.size.y + 0.5 and words.contains(sim.late_change_line()), "late change (desk, %s, large %s): card %.0f px, text %.0f of %.0f, sizes %s" % [option, large, desk._overlay.size.y, t.get_content_height(), t.size.y, _ending_sizes(desk)]) and fits
+			if not large:
+				check(desk._roll_text.size.y >= 100.0, "late change (desk, %s): the roll call keeps its room (%.0f px)" % [option, desk._roll_text.size.y])
+	# Back to normal size on an open card, then a shorter ending: the list gets its full room again.
+	GameSettings.large_text = false
+	desk._apply_settings()
+	for i in 3:
+		await process_frame
+	check(desk._overlay.size.y <= 720.0 - 2.0 * desk.MARGIN + 0.5, "late change (desk): the card still fits after large text is turned off")
+	desk.sim = play(9, "approve_all", _all("comply"), true)
+	desk._show_ending()
+	for i in 3:
+		await process_frame
+	check(desk._roll_text.custom_minimum_size.y == desk.ROLL_MIN_H, "late change (desk): a shorter ending gives the roll call its room back")
+	check(fits, "late change (desk): the fullest Empty Tray card fits at both text sizes, the line on it")
+	GameSettings.large_text = false
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
 
 
 # ---------- plausible players (Milestone 4, Endings tuning) ----------
@@ -2038,6 +2189,29 @@ func _test_smoke_trace_ending() -> void:
 		ending_ids.append(String(e["id"]))
 		check(RegEx.create_from_string("^\\w+$").search(String(e["id"])) != null, "smoke trace: ending id '%s' matches web_smoke.py's (\\w+)" % e["id"])
 	check(ending_ids.size() >= 4, "smoke trace: every ending id checked")
+
+
+## The settings and drawn-art part of the web smoke (2026-12-16): the desk prints its settings whenever it applies
+## them and, once, where the switches and the drawn art are; tools/web_smoke.py clicks, reloads and compares.
+func _test_smoke_trace_settings() -> void:
+	var py := FileAccess.get_file_as_string("res://tools/web_smoke.py")
+	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	var apply_fn := desk_src.get_slice("func _apply_settings(", 1).get_slice("\nfunc ", 0)
+	check(apply_fn.contains('SmokeTrace.say("settings muted %s still %s large %s" % [GameSettings.muted, still, GameSettings.large_text])'),
+		"smoke trace: applying the settings prints them")
+	check(py.contains("settings muted (true|false) still (true|false) large (true|false)"), "smoke trace: web_smoke.py parses the settings line")
+	var places_fn := desk_src.get_slice("func _trace_places(", 1).get_slice("\nfunc ", 0)
+	check(places_fn.contains('SmokeTrace.say("place %s %d %d %d %d viewport %d %d"'), "smoke trace: the desk prints its places")
+	check(py.contains("place (\\w+) (-?\\d+) (-?\\d+) (\\d+) (\\d+) viewport (\\d+) (\\d+)"), "smoke trace: web_smoke.py parses a place line")
+	check(desk_src.contains("if SmokeTrace.enabled():\n\t\t_trace_places()"), "smoke trace: places are traced in debug web builds only")
+	for place in ["sound", "motion", "text", "city", "window", "lamp"]:
+		check(places_fn.contains('"%s": ' % place), "smoke trace: the desk traces the place '%s'" % place)
+		check(py.get_slice("\nPLACES = (", 1).get_slice(")", 0).contains('"%s"' % place), "smoke trace: web_smoke.py needs the place '%s'" % place)
+	var keys := (load("res://scripts/ui/desk.gd") as GDScript).get_script_constant_map()
+	check(py.contains('SWITCHES = (("sound", "%s"), ("motion", "%s"), ("text", "%s"))' % [OS.get_keycode_string(keys["KEY_SOUND"]).to_lower(),
+		OS.get_keycode_string(keys["KEY_MOTION"]).to_lower(), OS.get_keycode_string(keys["KEY_TEXT"]).to_lower()]), "smoke trace: web_smoke.py presses the settings keys")
+	check(py.contains("_settings_check(page, logs, problems, out_dir)") and py.contains("page.reload()"), "smoke trace: web_smoke.py checks the settings after a reload")
+	check(py.contains("_art_check(page, places, art_before, problems, out_dir)"), "smoke trace: web_smoke.py checks the drawn art")
 
 
 # ---------- first-tester friction fixes, slice 1 (Playtest by 6 Dec) ----------
@@ -6145,6 +6319,70 @@ func _test_desk_concluded() -> void:
 	await process_frame
 
 
+## Panel playthrough 12-16, top issue 1: the tag of a gone citizen has its own place in the title line. It meets
+## neither the title words, the window, the clerk's clock (widest number) nor the lamp, with every label it can
+## carry, at both text sizes; and the ending card hides all of it.
+func _test_desk_concluded_place() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	var gap := DeskWindow.FRAME * 4.0
+	var labels_seen := {}
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		desk._apply_settings()
+		for day: int in [6, 7]:
+			var sim := ShiftSim.new(content, 3)
+			_approve_all_to(sim, day - 1)
+			desk.sim = sim
+			desk._show_intro()  # starts the shift
+			desk._begin_cases()
+			if day == 6:  # approve-all spends Mira during shift 6, so the tag appears mid-shift
+				for c: Dictionary in sim.cases:
+					if not sim.is_concluded(c):
+						sim.decide(c, "approve")
+				desk._update_concluded_slot()
+			if desk._clock.visible:
+				desk._clock.text = String(content["calibration"]["clock"]["label"]).format({"n": 999})
+			await process_frame
+			await process_frame
+			var at := "shift %d, large text %s" % [sim.day, large]
+			check(sim.day == day, "concluded place: the shift under test (%s)" % at)
+			check(desk._concluded_slot.visible and desk._concluded_text.text == sim.concluded_slot_line(), "concluded place: the tag shows (%s)" % at)
+			check(desk._clock.visible == (day == 7), "concluded place: the clock number shows on the truth shift only (%s)" % at)
+			labels_seen[String(desk._concluded_text.text).get_slice(":", 0)] = true
+			var tag: Rect2 = desk._concluded_slot.get_global_rect()
+			var title: Rect2 = desk._title.get_global_rect()
+			var words_end: float = title.position.x + desk._title.get_theme_font("font").get_string_size(desk._title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._title.get_theme_font_size("font_size")).x
+			var win: Rect2 = desk._window.get_global_rect()
+			check(tag.position.x > words_end + gap and tag.position.x >= win.end.x + gap, "concluded place: right of the title words and the window (%s: tag %s, window %s)" % [at, tag, win])
+			# The clock's room is checked on both shifts, so the tag's place does not depend on the number showing.
+			var wide_clock := String(content["calibration"]["clock"]["label"]).format({"n": 999})
+			var clock_left: float = desk._clock.get_global_rect().end.x - desk._clock.get_theme_font("font").get_string_size(wide_clock, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._clock.get_theme_font_size("font_size")).x
+			check(tag.end.x + gap <= clock_left, "concluded place: left of even a 3-digit clock number (%s: tag %s, clock from %.0f)" % [at, tag, clock_left])
+			check(not tag.intersects(desk._lamp.get_global_rect()), "concluded place: clear of the lamp (%s)" % at)
+			check(tag.end.y <= desk._rules_text.get_global_rect().position.y, "concluded place: above the rules (%s: %s)" % [at, tag])
+	check(labels_seen.size() == 2, "concluded place: both labels were measured (%s)" % [labels_seen.keys()])
+	desk._show_ending()
+	await process_frame
+	await process_frame
+	var card: Rect2 = desk._overlay.get_global_rect()
+	var tag_end: Rect2 = desk._concluded_slot.get_global_rect()
+	var radius: float = (desk._overlay.get_theme_stylebox("panel") as StyleBoxFlat).corner_radius_top_right
+	check(card.encloses(tag_end) and tag_end.end.x <= card.end.x - radius and tag_end.position.x >= card.position.x + radius, "concluded place: the ending card covers the tag, away from its round corners (%s in %s)" % [tag_end, card])
+	check(desk._overlay.get_parent() == desk._concluded_slot.get_parent() and desk._overlay.get_index() > desk._concluded_slot.get_index(), "concluded place: the ending card is drawn over the tag")
+	GameSettings.large_text = false
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
 # ---------- shutdown settle (Shutdown hang, part 3, 2026-12-11) ----------
 
 func _test_shutdown_settle() -> void:
@@ -7035,7 +7273,9 @@ func _test_roll_words_sim() -> void:
 	# Narrative's 12-07 rewrites.
 	var rc: Dictionary = content["endings"]["roll_call"]
 	check(String(rc["payoffs"]["d_overtime"]["comply"]) == "You worked the overtime. It was paid in credits. Somebody else's years.", "payoff d_overtime.comply rewritten (no clerk-years mechanic)")
-	check(String(rc["payoffs"]["d_quota"]["refuse"]) == "You decided each file on its merits. Wellness sent you a pamphlet.", "payoff d_quota.refuse rewritten")
+	# INTENT CHANGE (2026-12-16, backlog "Two lines that can be untrue"; narrative, QA and code reviewer signed):
+	# the old text claimed what the clerk did and could stand above "Files denied: 0". Expected string only.
+	check(String(rc["payoffs"]["d_quota"]["refuse"]) == "You told the Board you would decide each file on its merits. Wellness sent you a pamphlet.", "payoff d_quota.refuse rewritten")
 	check(String(rc["living"]) == "{name}  -  {spent} {currency} taken  -  {left} left" and String(rc["same_name"]) == "{name} of District {district}", "roll_call.living says 'taken'; same_name has the district")
 	check(String(content["glass"]["levels"]["years"]["died"]) == "{name}'s number reaches zero. The {glass} moves on to someone else.", "glass years.died rewritten")
 	# Recap: no named line, whatever her fate; the fate is in the roll call, under her line.
@@ -7559,6 +7799,106 @@ func _test_roll_call_no_wrap() -> void:
 	check(desk._roll_text.size_flags_vertical == Control.SIZE_EXPAND_FILL and desk._roll_text.custom_minimum_size.y == desk.ROLL_MIN_H and not desk._roll_text.fit_content, "ending polish: a dead name gives the list its room back")
 	frame.queue_free()
 	await process_frame
+
+
+## Backlog "Roll call columns run together": two dead names in one row have a clear gap between them, at both text
+## sizes, for short and the widest names, in a list that fits and one that scrolls. Measured where the engine put them.
+func _test_roll_call_columns() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	desk.sim = play(9, "approve_all", _all("refuse"), true)
+	var font: Font = desk._roll_text.get_theme_font("normal_font")
+	var who := ""
+	for f: String in content["citizens"]["first_names"]:
+		for l: String in content["citizens"]["last_names"]:
+			if font.get_string_size("%s %s" % [f, l]).x > font.get_string_size(who).x:
+				who = "%s %s" % [f, l]
+	# The words as the truth shift writes them, read from data so that a new wording is measured too.
+	var words: Dictionary = content["endings"]["roll_call"]
+	var truth: Dictionary = content["calibration"]["levels"][-1]["labels"]
+	var dead := String(words["dead"]).replace("{currency}", String(truth["currency"])).replace("{dead}", String(truth["retired"]))
+	var top: int = content["citizens"]["districts"].map(func(d: Variant) -> int: return int(d)).max()
+	var short := dead.replace("{name}", "Lena Stan").replace("{spent}", "3.5")
+	var widest := dead.replace("{name}", String(words["same_name"]).replace("{name}", who).replace("{district}", str(top)) + " (2)").replace("{spent}", "55.0")
+	var lists := {"one name": [short], "short": [short, short, short, short], "widest": [widest, widest, widest, widest], "mixed, odd": [short, widest, widest, short, short], "long": []}
+	for i in 30:
+		lists["long"].append(widest if i % 3 == 0 else short)
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		desk._show_ending()
+		await process_frame
+		await process_frame
+		await _check_roll_columns(desk, "a real run", large)
+		for id: String in lists:
+			var lines: Array[String] = []
+			lines.assign(lists[id])
+			desk._show_roll_call({"title": "T", "lines": lines, "dead": lines.map(func(_l: String) -> bool: return true), "payoffs": [] as Array[String], "named": ["M"], "named_dead": [false], "fates": ["F"]})
+			await process_frame
+			await process_frame
+			await _check_roll_columns(desk, id, large)
+	GameSettings.large_text = false
+	desk._heartbeat.stop()
+	frame.queue_free()
+	await process_frame
+
+
+func _check_roll_columns(desk: Control, id: String, large: bool) -> void:
+	var roll: RichTextLabel = desk._roll_text
+	var n: int = desk._reveal_marks.size()
+	var boxes := await _roll_name_boxes(roll)
+	var bar := roll.get_v_scroll_bar()
+	var right := roll.size.x - (bar.size.x if bar.visible else 0.0)
+	var row_h := roll.get_theme_font("normal_font").get_height(roll.get_theme_font_size("normal_font_size"))
+	var ok := n > 0 and boxes.size() == n
+	var least := INF
+	for i in boxes.size():
+		ok = ok and boxes[i].end.x <= right and boxes[i].size.y < 1.5 * row_h  # inside the list, on one row (probed in steps of 4 px)
+		if i % desk.ROLL_COLUMNS > 0:
+			least = minf(least, boxes[i].position.x - boxes[i - 1].end.x)
+			ok = ok and absf(boxes[i].position.y - boxes[i - 1].position.y) < 0.5 * row_h
+	check(ok and (least >= 32.0 or n == 1), "roll call columns: %s, %s text: names in one row stand clearly apart (%s; %d of %d names found)" % [id, "large" if large else "normal", "%.0f px" % least if n > 1 else "one name", boxes.size(), n])
+
+
+## Where each dead name of the roll call stands, in its content's coordinates. The engine has no call for that, but it
+## finds the [hint] under a point: every name gets one (the cells stay as the desk wrote them), then the list is probed.
+func _roll_name_boxes(roll: RichTextLabel) -> Array[Rect2]:
+	var cell := RegEx.create_from_string("(\\[cell[^\\]]*\\]\\[color=[^\\]]*\\])(.*?)(\\[/color\\]\\[/cell\\])")
+	var txt := ""
+	var at := 0
+	var n := 0
+	for m: RegExMatch in cell.search_all(roll.text):
+		txt += roll.text.substr(at, m.get_start() - at) + "%s[hint=%d]%s[/hint]%s" % [m.get_string(1), n, m.get_string(2), m.get_string(3)]
+		at = m.get_end()
+		n += 1
+	roll.text = txt + roll.text.substr(at)
+	roll.visible_characters = -1
+	await process_frame
+	await process_frame
+	var found := {}
+	var bar := roll.get_v_scroll_bar()
+	var top := 0.0
+	while true:
+		bar.value = top
+		for y in range(0, int(roll.size.y), 4):
+			for x in range(0, int(roll.size.x), 2):
+				var tip := roll.get_tooltip(Vector2(x, y))
+				if tip != "":
+					var p := Rect2(x, y + bar.value, 2, 4)
+					found[int(tip)] = (found[int(tip)] as Rect2).merge(p) if found.has(int(tip)) else p
+		if top + roll.size.y >= roll.get_content_height():
+			break
+		top += roll.size.y / 2.0
+	var boxes: Array[Rect2] = []
+	for i in n:
+		if found.has(i):
+			boxes.append(found[i])
+	return boxes
 
 
 ## Backlog "Skin layer", slice 1: the desk's palette and style boxes live in scripts/ui/skin.gd, built
@@ -9502,6 +9842,197 @@ func _ending_sizes(desk: Control) -> Dictionary:
 		"roll": desk._roll_text.get_theme_font_size("normal_font_size"), "payoff": desk._roll_payoff.get_theme_font_size("italics_font_size"),
 		"named": desk._roll_named.get_theme_font_size("bold_font_size"), "text": desk._overlay_text.get_theme_font_size("normal_font_size"),
 		"small": int(in_text[-1].get_string(1)), "fate": int(in_named[-1].get_string(1)) if not in_named.is_empty() else -1}
+
+
+## Backlog "Directive card scrolls after a wrong LAST stamp": on every shift, at both text sizes, the directive card
+## with the repeated slip shows every word without scrolling, whichever of the shift's rules the last stamp broke.
+func _test_directive_card_slip() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	var slip_words: Dictionary = content["shifts"]["citation_slip"]
+	var longest := String(_worst_case_file(String(content["citizens"]["named"][0]["id"]), desk._file_text.get_theme_font("bold_font"), GameSkin.FILE_FONT)["name"])
+	var fits := true
+	var words_ok := true
+	var sizes_ok := true
+	var refits_ok := true
+	var tightest := 999.0
+	var cards := 0
+	desk.sim = ShiftSim.new(content, 7)
+	desk.sim.flags["code_copied"] = true  # day 7's longest button
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		desk.case_index = desk.sim.cases.size()
+		var rules: Array = desk.sim.shift["rules"]
+		var all_broken: Array = rules.map(func(r: Dictionary) -> String: return String(r["id"]))
+		var d := Content.directive_by_id(content, String(desk.sim.shift["directive"]))
+		for broken: Array in [[], all_broken.slice(0, 1), all_broken]:  # a wrong denial, one broken rule, every rule broken
+			var entry := {"day": desk.sim.day, "verdict": "approve" if not broken.is_empty() else "deny", "cited": true, "broken": broken, "name": longest}
+			desk.sim.history.append(entry)
+			for large: bool in [false, true]:
+				GameSettings.large_text = large
+				desk._show_directive()
+				await process_frame
+				await process_frame
+				var what := "directive card with slip: day %d, broken %s, %s" % [desk.sim.day, broken, "large" if large else "normal"]
+				fits = _slip_card_ok(desk, what) and fits
+				tightest = minf(tightest, desk._overlay_text.size.y - desk._overlay_text.get_content_height())
+				var shown: String = desk.shown_card()
+				words_ok = _check_soft(shown.contains(longest) and shown.contains(String(slip_words["title"])) and not shown.contains(String(slip_words["footer"])) and shown.contains(String(d["text"])), what + ": names the file, no footer, whole directive") and words_ok
+				for line: String in desk.sim.citation(entry)["lines"]:
+					words_ok = _check_soft(shown.contains(line), what + ": reason '%s'" % line) and words_ok
+				cards += 1
+			# T while the card is up: refitted in place, both ways.
+			var fonts: Array[int] = [desk._overlay_text.get_theme_font_size("normal_font_size")]
+			for k in 2:
+				desk.handle_key(KEY_T)
+				await process_frame
+				await process_frame
+				fonts.append(desk._overlay_text.get_theme_font_size("normal_font_size"))
+				refits_ok = _slip_card_ok(desk, "directive card with slip: day %d, T" % desk.sim.day) and refits_ok
+			# Large, normal, large again; with every rule broken the card may be too full for a larger font.
+			refits_ok = _check_soft(fonts[1] == GameSkin.CARD_FONT and fonts[2] == fonts[0] and (broken.size() > 1 or fonts[0] > fonts[1]), "directive card with slip: day %d, broken %s, T changes the size %s" % [desk.sim.day, broken, fonts]) and refits_ok
+			desk.sim.history.pop_back()
+		GameSettings.large_text = false
+		# A right last stamp after it: the usual size, no slip.
+		desk._show_directive()
+		await process_frame
+		sizes_ok = _check_soft(desk._overlay.size.is_equal_approx(desk.OVERLAY_SIZE) and not desk.shown_card().contains(String(slip_words["title"])), "directive card without slip: day %d keeps its size (%s)" % [desk.sim.day, desk._overlay.size]) and sizes_ok
+		# From the taller card to the summary: the usual size again.
+		desk.sim.history.append({"day": desk.sim.day, "verdict": "approve", "cited": true, "broken": all_broken, "name": longest, "correct": "deny", "delta": {}, "named": false, "citizen": "", "district": 1, "cameo": "", "killed": false, "case": 99, "request": "", "years_before": 9.0, "years_after": 8.0})
+		desk._show_directive()
+		await process_frame
+		desk._directive_chosen(d["options"][0]["id"])
+		await process_frame
+		sizes_ok = _check_soft(desk._overlay.size.is_equal_approx(desk.OVERLAY_SIZE), "summary after a slip card: day %d is the usual size (%s)" % [desk.sim.day, desk._overlay.size]) and sizes_ok
+	check(cards == SLICE_DAYS * 6, "directive card with slip: every shift, three slips, both text sizes (%d cards)" % cards)
+	check(fits, "directive card with slip: nothing scrolls, the card stays on screen with its buttons (tightest %.0f px)" % tightest)
+	check(words_ok, "directive card with slip: the file, every reason and the whole directive, without the footer")
+	check(refits_ok, "directive card with slip: T refits it in place")
+	check(sizes_ok, "directive card with slip: only that card is taller")
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	frame.queue_free()
+	await process_frame
+	DirAccess.remove_absolute(settings_test_path)
+	GameSettings.load_saved()
+	GameSettings.apply_audio()
+
+
+## Backlog "3-shift demo mode": off by default, ends after data demo.last_shift, and the card's words give nothing away.
+func _test_demo_mode_pure() -> void:
+	var data: Dictionary = content["shifts"]
+	var demo: Dictionary = data["demo"]
+	check(not DemoMode.forced and not DemoMode.enabled(), "demo: off by default")
+	check(range(1, SLICE_DAYS + 1).all(func(d: int) -> bool: return not DemoMode.ends_after(data, d)), "demo off: no shift ends the game early")
+	check(int(demo["last_shift"]) == 3 and (demo["lines"] as Array) == ["The Board looks forward to your next shift.", "The full game continues at shift 4."], "demo: ends after shift 3 with the agreed lines")
+	DemoMode.forced = true
+	check(range(1, SLICE_DAYS + 1).map(func(d: int) -> bool: return DemoMode.ends_after(data, d)) == [false, false, true, true, true, true, true], "demo on: ends after shift 3, not before")
+	check(not DemoMode.ends_after({}, 3) and not DemoMode.ends_after({"demo": {"last_shift": 3}}, 3), "demo on without data or words: the full game")
+	DemoMode.forced = false
+	# The suite cannot run with the export feature, so pin that it is asked for, and that no preset ships it by accident.
+	check(FileAccess.get_file_as_string("res://scripts/ui/demo_mode.gd").contains('return forced or OS.has_feature("demo")'), "demo: an export with the demo feature turns it on")
+	var cfg := ConfigFile.new()
+	check(cfg.load("res://export_presets.cfg") == OK, "demo: export_presets.cfg loads")
+	for section in cfg.get_sections():
+		if cfg.get_value(section, "name", "") == "Web":
+			check(not String(cfg.get_value(section, "custom_features", "")).contains("demo"), "demo: the Web preset builds the full game")
+	var words := (String(demo["title"]) + " " + " ".join(PackedStringArray(demo["lines"]))).to_lower()
+	for bad: String in ["dead", "death", "died", "years", "http", "www", "steam", "wishlist", "$", "€", "202"]:
+		check(not words.contains(bad), "demo card: its words do not contain '%s'" % bad)
+	# The shifts the demo shows stay free of the reveal: no dealt deaths, labels before the years level.
+	for d in range(1, int(demo["last_shift"]) + 1):
+		var sh := Content.shift_for_day(content, d)
+		check(int(sh.get("doomed", 0)) == 0 and ["none", "retired"].has(String(sh["calibration"])), "demo: shift %d has no dealt death and no years words" % d)
+
+
+## Plays the desk by keys alone. Demo on: shift 3's summary leads to the demo card, at both text sizes, and no key
+## there reaches shift 4 or an ending; Start over gives a fresh run that ends the same way. Demo off: day 7's ending.
+func _test_demo_mode() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	var demo: Dictionary = content["shifts"]["demo"]
+	DemoMode.forced = true
+	desk.handle_key(KEY_ENTER)  # Begin on the start screen
+	for verdict: Key in [KEY_A, KEY_D]:  # approve everything, then (after Start over) deny everything
+		var what := "demo on (%s)" % ("approve all" if verdict == KEY_A else "deny all")
+		for day in [1, 2, 3]:
+			check(desk.sim.day == day and desk._overlay.visible, "%s: shift %d's intro" % [what, day])
+			_play_shift_by_keys(desk, verdict)
+			check(desk.shown_card().contains(desk.sim.summary_title()), "%s: shift %d's summary" % [what, day])
+			var label: String = desk._overlay_buttons.get_child(0).text
+			check(label == ("Clock out  (Enter)" if day == 3 else "Next shift  (Enter)"), "%s: shift %d's button is '%s'" % [what, day, label])
+			desk.handle_key(KEY_ENTER)
+		var shown: String = desk.shown_card()
+		check(shown.contains(String(demo["title"])) and (demo["lines"] as Array).all(func(l: String) -> bool: return shown.contains(l)), "%s: the demo card shows its words" % what)
+		check(desk.sim.day == 3 and not desk.sim.is_finished() and desk._overlay.visible and desk._dim.visible, "%s: still shift 3" % what)
+		check(not desk._roll_text.visible and not desk._roll_named.visible and not desk._ending_sky.visible and not desk._interlude.is_open, "%s: no roll call, no ending sky, no robot" % what)
+		check(not desk._lounge.looping and not desk._heartbeat.is_sounding(), "%s: the demo card is silent" % what)
+		check(desk._overlay_buttons.get_child_count() == 1 and desk._overlay_buttons.get_child(0).text == desk.START_OVER_TEXT, "%s: one button, Start over" % what)
+		for large: bool in [false, true]:
+			GameSettings.large_text = large
+			desk._request_fit()
+			await process_frame
+			await process_frame
+			check(_large_card_ok(desk, "demo card"), "%s: the demo card fits (%s text)" % [what, "large" if large else "normal"])
+		GameSettings.large_text = false
+		# No stamp or Glass key does anything here; a double Enter on Clock out keeps the card.
+		var files: int = desk.sim.history.size()
+		for k: Key in [KEY_A, KEY_D, KEY_G, KEY_1, KEY_2]:
+			check(not desk.handle_key(k), "%s: key %s does nothing on the demo card" % [what, OS.get_keycode_string(k)])
+		check(desk.sim.history.size() == files and desk.shown_card() == shown, "%s: the card stays" % what)
+		desk._show_demo_end()  # fresh, so the next press is certainly early
+		desk.handle_key(KEY_ENTER)
+		check(desk.sim.day == 3 and desk.shown_card() == shown, "%s: an Enter right after the card opens is ignored" % what)
+		await create_timer(desk.SKIP_ARM + 0.3).timeout  # the card counts real time, this timer frames: a margin
+		desk.handle_key(KEY_ENTER)
+		check(desk.sim.day == 1 and desk.sim.history.is_empty() and desk.shown_card().contains(desk.sim.shift_title()), "%s: Start over opens a fresh shift 1" % what)
+	DemoMode.forced = false
+	for day in range(1, SLICE_DAYS + 1):
+		check(desk.sim.day == day, "demo off: shift %d is reached" % day)
+		_play_shift_by_keys(desk, KEY_D)
+		desk.handle_key(KEY_ENTER)
+	check(desk._ending_sky.visible and desk._roll_text.visible and desk.sim.is_finished(), "demo off: day 7 leads to the ending")
+	desk._show_intro()
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	frame.queue_free()
+	await process_frame
+
+
+## From a shift's intro card to its summary: Enter, one stamp key per file, the directive's first answer.
+func _play_shift_by_keys(desk: Control, verdict: Key) -> void:
+	desk.handle_key(KEY_ENTER)
+	for i in desk.sim.cases.size():
+		if desk.case_index < desk.sim.cases.size():
+			if desk.sim.is_concluded(desk.sim.cases[desk.case_index]):
+				desk._conclude_current()
+			else:
+				desk.handle_key(verdict)
+	desk.handle_key(KEY_ENTER)  # shows a directive still typing in
+	if desk._overlay_buttons.get_child_count() > 1:
+		desk.handle_key(KEY_1)
+	else:
+		desk.handle_key(KEY_ENTER)
+
+
+## The directive card with a slip: every word in view, the card exactly its taller size and on screen, buttons inside.
+func _slip_card_ok(desk: Control, what: String) -> bool:
+	var t: RichTextLabel = desk._overlay_text
+	var card: Rect2 = desk._overlay.get_global_rect()
+	var ok: bool = desk._overlay.visible and t.get_content_height() <= t.size.y
+	ok = ok and card.size.is_equal_approx(desk.OVERLAY_SIZE + Vector2(0.0, desk.DIRECTIVE_SLIP_H)) and Rect2(Vector2.ZERO, Vector2(1280, 720)).encloses(card)
+	for b: Button in desk._overlay_buttons.get_children():
+		ok = ok and card.encloses(b.get_global_rect())
+	return _check_soft(ok, "%s (%d px font, %.0f px of %.0f, card %s)" % [what, t.get_theme_font_size("normal_font_size"), t.get_content_height(), t.size.y, card])
 
 
 ## A centred card at large text: its words need no scrolling, its buttons stay inside it, and it has not grown.

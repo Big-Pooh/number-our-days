@@ -41,7 +41,7 @@
       "requests": ["sun_lamp", "dream_sleep", "festival_pass", "joy_infusion"],
       "never_requests": ["youth_cream", "private_pod"],
       "summary_denied": "{name} went home to District 7. She left a drawing of the dome on your desk.",
-      "ending_fate": "{name} grew up in District 7. Nobody ever finished the renovation.",
+      "ending_fate": "{name} went on drawing District 7. Nobody ever finished the renovation.",
       "arc": "A child in District 7. The renovation rule denies everything her district asks for."}
   ]
 }
