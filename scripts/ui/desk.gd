@@ -19,7 +19,7 @@ const RECAP_FONT := GameSkin.RECAP_FONT
 const MARGIN := 24
 const GAP := 16
 const WINDOW_CENTRE_X := 70.0  ## the wall window's centre, px right of the title line's centre
-const CONCLUDED_RIGHT := 248.0  ## px from the screen's right edge to the concluded tag: between the window and the clerk's clock
+const CONCLUDED_RIGHT := 256.0  ## px from the screen's right edge to the concluded tag: between window and clock (room for ONE name)
 const PAD := GameSkin.PAD
 const STAMP_SIZE := Vector2(240, 72)
 const STAMP_FONT := GameSkin.STAMP_FONT
@@ -643,10 +643,9 @@ func _build_note() -> void:
 	add_child(_note)
 
 
-## A small grey slot in the title line, between the window and the clerk's clock (outside the layout, so nothing moves;
-## it must not cover the lamp or "Your own years: n"): once a named
-## citizen's years are all spent it reads sim.concluded_slot_line(), e.g. "Concluded: Mira Calder".
-## Test hooks: _concluded_slot, _concluded_text.
+## A small grey slot in the title line, between the window and the clerk's clock, so it covers neither the lamp nor
+## "Your own years: n" (outside the layout, so nothing moves). Once a named citizen's years are all spent it reads
+## sim.concluded_slot_line(), e.g. "Concluded: Mira Calder". Test hooks: _concluded_slot, _concluded_text.
 func _build_concluded_slot() -> void:
 	_concluded_slot = PanelContainer.new()
 	_concluded_slot.set_anchors_preset(Control.PRESET_TOP_RIGHT)

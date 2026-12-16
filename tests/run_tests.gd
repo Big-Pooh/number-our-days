@@ -6334,26 +6334,27 @@ func _test_desk_concluded_place() -> void:
 	var labels_seen := {}
 	for large: bool in [false, true]:
 		GameSettings.large_text = large
+		desk._apply_settings()
 		for day: int in [6, 7]:
-			var seed_no := 3  # the first seed from 3 on whose approve-all run has spent Mira before this shift
-			var sim := ShiftSim.new(content, seed_no)
+			var sim := ShiftSim.new(content, 3)
 			_approve_all_to(sim, day - 1)
-			while sim.concluded_slot_line() == "" and seed_no < 40:
-				seed_no += 1
-				sim = ShiftSim.new(content, seed_no)
-				_approve_all_to(sim, day - 1)
 			desk.sim = sim
 			desk._show_intro()  # starts the shift
 			desk._begin_cases()
+			if day == 6:  # approve-all spends Mira during shift 6, so the tag appears mid-shift
+				for c: Dictionary in sim.cases:
+					if not sim.is_concluded(c):
+						sim.decide(c, "approve")
+				desk._update_concluded_slot()
 			if desk._clock.visible:
 				desk._clock.text = String(content["calibration"]["clock"]["label"]).format({"n": 999})
 			await process_frame
 			await process_frame
-			var at := "shift %d, seed %d, large text %s" % [sim.day, seed_no, large]
+			var at := "shift %d, large text %s" % [sim.day, large]
 			check(sim.day == day, "concluded place: the shift under test (%s)" % at)
 			check(desk._concluded_slot.visible and desk._concluded_text.text == sim.concluded_slot_line(), "concluded place: the tag shows (%s)" % at)
 			check(desk._clock.visible == (day == 7), "concluded place: the clock number shows on the truth shift only (%s)" % at)
-			labels_seen[String(sim.labels()["retired"])] = true
+			labels_seen[String(desk._concluded_text.text).get_slice(":", 0)] = true
 			var tag: Rect2 = desk._concluded_slot.get_global_rect()
 			var title: Rect2 = desk._title.get_global_rect()
 			var words_end: float = title.position.x + desk._title.get_theme_font("font").get_string_size(desk._title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._title.get_theme_font_size("font_size")).x
@@ -6373,6 +6374,7 @@ func _test_desk_concluded_place() -> void:
 	var tag_end: Rect2 = desk._concluded_slot.get_global_rect()
 	var radius: float = (desk._overlay.get_theme_stylebox("panel") as StyleBoxFlat).corner_radius_top_right
 	check(card.encloses(tag_end) and tag_end.end.x <= card.end.x - radius and tag_end.position.x >= card.position.x + radius, "concluded place: the ending card covers the tag, away from its round corners (%s in %s)" % [tag_end, card])
+	check(desk._overlay.get_parent() == desk._concluded_slot.get_parent() and desk._overlay.get_index() > desk._concluded_slot.get_index(), "concluded place: the ending card is drawn over the tag")
 	GameSettings.large_text = false
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
