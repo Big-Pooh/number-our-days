@@ -74,6 +74,7 @@ func _run() -> void:
 	_test_smoke_trace()
 	_test_smoke_trace_stamp()
 	_test_smoke_trace_ending()
+	_test_smoke_trace_settings()
 	_test_friction_fixes()
 	await _test_desk_friction()
 	_test_friction_slice2()
@@ -2185,6 +2186,29 @@ func _test_smoke_trace_ending() -> void:
 		ending_ids.append(String(e["id"]))
 		check(RegEx.create_from_string("^\\w+$").search(String(e["id"])) != null, "smoke trace: ending id '%s' matches web_smoke.py's (\\w+)" % e["id"])
 	check(ending_ids.size() >= 4, "smoke trace: every ending id checked")
+
+
+## The settings and drawn-art part of the web smoke (2026-12-16): the desk prints its settings whenever it applies
+## them and, once, where the switches and the drawn art are; tools/web_smoke.py clicks, reloads and compares.
+func _test_smoke_trace_settings() -> void:
+	var py := FileAccess.get_file_as_string("res://tools/web_smoke.py")
+	var desk_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
+	var apply_fn := desk_src.get_slice("func _apply_settings(", 1).get_slice("\nfunc ", 0)
+	check(apply_fn.contains('SmokeTrace.say("settings muted %s still %s large %s" % [GameSettings.muted, still, GameSettings.large_text])'),
+		"smoke trace: applying the settings prints them")
+	check(py.contains("settings muted (true|false) still (true|false) large (true|false)"), "smoke trace: web_smoke.py parses the settings line")
+	var places_fn := desk_src.get_slice("func _trace_places(", 1).get_slice("\nfunc ", 0)
+	check(places_fn.contains('SmokeTrace.say("place %s %d %d %d %d viewport %d %d"'), "smoke trace: the desk prints its places")
+	check(py.contains("place (\\w+) (-?\\d+) (-?\\d+) (\\d+) (\\d+) viewport (\\d+) (\\d+)"), "smoke trace: web_smoke.py parses a place line")
+	check(desk_src.contains("if SmokeTrace.enabled():\n\t\t_trace_places()"), "smoke trace: places are traced in debug web builds only")
+	for place in ["sound", "motion", "text", "city", "window", "lamp"]:
+		check(places_fn.contains('"%s": ' % place), "smoke trace: the desk traces the place '%s'" % place)
+		check(py.get_slice("\nPLACES = (", 1).get_slice(")", 0).contains('"%s"' % place), "smoke trace: web_smoke.py needs the place '%s'" % place)
+	var keys := (load("res://scripts/ui/desk.gd") as GDScript).get_script_constant_map()
+	check(py.contains('SWITCHES = (("sound", "%s"), ("motion", "%s"), ("text", "%s"))' % [OS.get_keycode_string(keys["KEY_SOUND"]).to_lower(),
+		OS.get_keycode_string(keys["KEY_MOTION"]).to_lower(), OS.get_keycode_string(keys["KEY_TEXT"]).to_lower()]), "smoke trace: web_smoke.py presses the settings keys")
+	check(py.contains("_settings_check(page, logs, problems, out_dir)") and py.contains("page.reload()"), "smoke trace: web_smoke.py checks the settings after a reload")
+	check(py.contains("_art_check(page, places, art_before, problems, out_dir)"), "smoke trace: web_smoke.py checks the drawn art")
 
 
 # ---------- first-tester friction fixes, slice 1 (Playtest by 6 Dec) ----------
