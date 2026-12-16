@@ -167,6 +167,7 @@ func _run() -> void:
 	await _test_desk_settings()
 	await _test_desk_large_text()
 	await _test_large_text_ending()
+	await _test_directive_card_slip()
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
@@ -9647,6 +9648,92 @@ func _ending_sizes(desk: Control) -> Dictionary:
 		"roll": desk._roll_text.get_theme_font_size("normal_font_size"), "payoff": desk._roll_payoff.get_theme_font_size("italics_font_size"),
 		"named": desk._roll_named.get_theme_font_size("bold_font_size"), "text": desk._overlay_text.get_theme_font_size("normal_font_size"),
 		"small": int(in_text[-1].get_string(1)), "fate": int(in_named[-1].get_string(1)) if not in_named.is_empty() else -1}
+
+
+## Backlog "Directive card scrolls after a wrong LAST stamp": on every shift, at both text sizes, the directive card
+## with the repeated slip shows every word without scrolling, whichever of the shift's rules the last stamp broke.
+func _test_directive_card_slip() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	var slip_words: Dictionary = content["shifts"]["citation_slip"]
+	var longest := String(_worst_case_file(String(content["citizens"]["named"][0]["id"]), desk._file_text.get_theme_font("bold_font"), GameSkin.FILE_FONT)["name"])
+	var fits := true
+	var words_ok := true
+	var sizes_ok := true
+	var refits_ok := true
+	var tightest := 999.0
+	var cards := 0
+	desk.sim = ShiftSim.new(content, 7)
+	desk.sim.flags["code_copied"] = true  # day 7's longest button
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		desk.case_index = desk.sim.cases.size()
+		var rules: Array = desk.sim.shift["rules"]
+		var all_broken: Array = rules.map(func(r: Dictionary) -> String: return String(r["id"]))
+		var d := Content.directive_by_id(content, String(desk.sim.shift["directive"]))
+		for broken: Array in [[], all_broken.slice(0, 1), all_broken]:  # a wrong denial, one broken rule, every rule broken
+			var entry := {"day": desk.sim.day, "verdict": "approve" if not broken.is_empty() else "deny", "cited": true, "broken": broken, "name": longest}
+			desk.sim.history.append(entry)
+			for large: bool in [false, true]:
+				GameSettings.large_text = large
+				desk._show_directive()
+				await process_frame
+				await process_frame
+				var what := "directive card with slip: day %d, broken %s, %s" % [desk.sim.day, broken, "large" if large else "normal"]
+				fits = _slip_card_ok(desk, what) and fits
+				tightest = minf(tightest, desk._overlay_text.size.y - desk._overlay_text.get_content_height())
+				var shown: String = desk.shown_card()
+				words_ok = _check_soft(shown.contains(longest) and shown.contains(String(slip_words["title"])) and not shown.contains(String(slip_words["footer"])) and shown.contains(String(d["text"])), what + ": names the file, no footer, whole directive") and words_ok
+				for line: String in desk.sim.citation(entry)["lines"]:
+					words_ok = _check_soft(shown.contains(line), what + ": reason '%s'" % line) and words_ok
+				cards += 1
+			# T while the card is up: refitted in place, both ways.
+			for k in 2:
+				desk.handle_key(KEY_T)
+				await process_frame
+				await process_frame
+				refits_ok = _slip_card_ok(desk, "directive card with slip: day %d, T" % desk.sim.day) and refits_ok
+			desk.sim.history.pop_back()
+		GameSettings.large_text = false
+		# A right last stamp after it: the usual size, no slip.
+		desk._show_directive()
+		await process_frame
+		sizes_ok = _check_soft(desk._overlay.size.is_equal_approx(desk.OVERLAY_SIZE) and not desk.shown_card().contains(String(slip_words["title"])), "directive card without slip: day %d keeps its size (%s)" % [desk.sim.day, desk._overlay.size]) and sizes_ok
+		# From the taller card to the summary: the usual size again.
+		desk.sim.history.append({"day": desk.sim.day, "verdict": "approve", "cited": true, "broken": all_broken, "name": longest, "correct": "deny", "delta": {}, "named": false, "citizen": "", "district": 1, "cameo": "", "killed": false, "case": 99, "request": "", "years_before": 9.0, "years_after": 8.0})
+		desk._show_directive()
+		await process_frame
+		desk._directive_chosen(d["options"][0]["id"])
+		await process_frame
+		sizes_ok = _check_soft(desk._overlay.size.is_equal_approx(desk.OVERLAY_SIZE), "summary after a slip card: day %d is the usual size (%s)" % [desk.sim.day, desk._overlay.size]) and sizes_ok
+	check(cards == SLICE_DAYS * 6, "directive card with slip: every shift, three slips, both text sizes (%d cards)" % cards)
+	check(fits, "directive card with slip: nothing scrolls, the card stays on screen with its buttons (tightest %.0f px)" % tightest)
+	check(words_ok, "directive card with slip: the file, every reason and the whole directive, without the footer")
+	check(refits_ok, "directive card with slip: T refits it in place")
+	check(sizes_ok, "directive card with slip: only that card is taller")
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	frame.queue_free()
+	await process_frame
+	DirAccess.remove_absolute(settings_test_path)
+	GameSettings.load_saved()
+	GameSettings.apply_audio()
+
+
+## The directive card with a slip: every word in view, the card exactly its taller size and on screen, buttons inside.
+func _slip_card_ok(desk: Control, what: String) -> bool:
+	var t: RichTextLabel = desk._overlay_text
+	var card: Rect2 = desk._overlay.get_global_rect()
+	var ok: bool = desk._overlay.visible and t.get_content_height() <= t.size.y
+	ok = ok and card.size.is_equal_approx(desk.OVERLAY_SIZE + Vector2(0.0, desk.DIRECTIVE_SLIP_H)) and Rect2(Vector2.ZERO, Vector2(1280, 720)).encloses(card)
+	for b: Button in desk._overlay_buttons.get_children():
+		ok = ok and card.encloses(b.get_global_rect())
+	return _check_soft(ok, "%s (%d px font, %.0f px of %.0f, card %s)" % [what, t.get_theme_font_size("normal_font_size"), t.get_content_height(), t.size.y, card])
 
 
 ## A centred card at large text: its words need no scrolling, its buttons stay inside it, and it has not grown.

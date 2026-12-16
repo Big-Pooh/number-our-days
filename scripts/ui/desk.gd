@@ -64,6 +64,7 @@ const SWAP_TYPE_MAX := 1.5  ## the reveal swap's type-in never takes longer (fir
 const RECAL_ROW_GAP := GameSkin.RECAL_ROW_GAP
 ## The intro/directive/summary card. Tall enough for the intro plus three recalibrated labels.
 const OVERLAY_SIZE := Vector2(760, 440)
+const DIRECTIVE_SLIP_H := 60.0  ## extra height of a directive card that repeats a slip: all its broken rules fit without scrolling
 const EMBLEM_LINE_FONT := 28  ## the ending text's blank line under the title, where the image sits (~33 px); larger breaks the protected 1280x720 worst-case ending fit
 const ROLL_MIN_H := 120.0  ## the ending card's roll call takes the room the ending text leaves, at least this
 const ROLL_ROOM_LARGE := 160.0  ## at large text the words around a longer roll call leave it this much (title and ~5 rows)
@@ -965,13 +966,15 @@ func _build_citation_slip() -> void:
 
 
 ## file_no is 1-based so the slip says which (already stamped) file it is about.
-func _citation_bbcode(slip: Dictionary, file_no: int) -> String:
+## The directive card repeats the slip without its footer: what was wrong matters there, and the room is short.
+func _citation_bbcode(slip: Dictionary, file_no: int, with_footer := true) -> String:
 	var file_label := String(sim.content["shifts"]["citation_slip"].get("file_label", "File"))
-	var txt := "[b]%s  -  %s %d: %s[/b]\n" % [_bb_escape(String(slip["title"])), _bb_escape(file_label), file_no, _bb_escape(String(slip["name"]))]
+	var rows: Array[String] = ["[b]%s  -  %s %d: %s[/b]" % [_bb_escape(String(slip["title"])), _bb_escape(file_label), file_no, _bb_escape(String(slip["name"]))]]
 	for line: String in slip["lines"]:
-		txt += "%s\n" % _bb_escape(line)
-	txt += "[i]%s[/i]" % _bb_escape(String(slip["footer"]))
-	return txt
+		rows.append(_bb_escape(line))
+	if with_footer:
+		rows.append("[i]%s[/i]" % _bb_escape(String(slip["footer"])))
+	return "\n".join(rows)
 
 
 func _show_citation(slip: Dictionary, file_no: int) -> void:
@@ -1545,7 +1548,10 @@ func _show_directive() -> void:
 	if not last.is_empty():
 		var slip := sim.citation(last)
 		if not slip.is_empty():
-			txt = "[color=#%s]%s[/color]\n\n%s" % [GameSkin.SEALED_CITATION.to_html(false), _citation_bbcode(slip, sim.cases.size()), txt]
+			txt = "[color=#%s]%s[/color]\n\n%s" % [GameSkin.SEALED_CITATION.to_html(false), _citation_bbcode(slip, sim.cases.size(), false), txt]
+			# Taller from the centre; the next card's _set_overlay_full puts the usual size back.
+			_overlay.offset_top -= DIRECTIVE_SLIP_H / 2.0
+			_overlay.offset_bottom += DIRECTIVE_SLIP_H / 2.0
 	_overlay_text.text = txt
 	_set_sealed(true)
 	_clear_overlay_buttons()
