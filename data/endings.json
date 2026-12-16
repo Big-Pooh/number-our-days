@@ -10,7 +10,7 @@
     "payoffs": {
       "d_quota": {
         "comply": "You met the quota. Nobody at the Bureau ever said what the approvals cost.",
-        "refuse": "You decided each file on its merits. Wellness sent you a pamphlet.",
+        "refuse": "You told the Board you would decide each file on its merits. Wellness sent you a pamphlet.",
         "fudge": "You logged approvals you never made. The Board never checked a single name."
       },
       "d_rebalance": {
