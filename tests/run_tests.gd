@@ -148,6 +148,7 @@ func _run() -> void:
 	await _test_desk_death()
 	_test_concluded_sim()
 	await _test_desk_concluded()
+	await _test_desk_concluded_place()
 	await _test_bb_escape_everywhere()
 	_test_roll_call_sim()
 	await _test_desk_roll_call()
@@ -6311,6 +6312,68 @@ func _test_desk_concluded() -> void:
 	restart.pressed.emit()
 	await create_timer(desk.CONCLUDE_HOLD + desk.SLIDE_TIME + 0.3).timeout
 	check(not desk._concluded_slot.visible and desk.sim.day == 1 and desk.sim.history.is_empty(), "concluded UI: Start over hides the slot and a pending move-on never reaches the new run")
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+## Panel playthrough 12-16, top issue 1: the tag of a gone citizen has its own place in the title line. It meets
+## neither the title words, the window, the clerk's clock (widest number) nor the lamp, with every label it can
+## carry, at both text sizes; and the ending card hides all of it.
+func _test_desk_concluded_place() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	var gap := DeskWindow.FRAME * 4.0
+	var labels_seen := {}
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		for day: int in [6, 7]:
+			var seed_no := 3  # the first seed from 3 on whose approve-all run has spent Mira before this shift
+			var sim := ShiftSim.new(content, seed_no)
+			_approve_all_to(sim, day - 1)
+			while sim.concluded_slot_line() == "" and seed_no < 40:
+				seed_no += 1
+				sim = ShiftSim.new(content, seed_no)
+				_approve_all_to(sim, day - 1)
+			desk.sim = sim
+			desk._show_intro()  # starts the shift
+			desk._begin_cases()
+			if desk._clock.visible:
+				desk._clock.text = String(content["calibration"]["clock"]["label"]).format({"n": 999})
+			await process_frame
+			await process_frame
+			var at := "shift %d, seed %d, large text %s" % [sim.day, seed_no, large]
+			check(sim.day == day, "concluded place: the shift under test (%s)" % at)
+			check(desk._concluded_slot.visible and desk._concluded_text.text == sim.concluded_slot_line(), "concluded place: the tag shows (%s)" % at)
+			check(desk._clock.visible == (day == 7), "concluded place: the clock number shows on the truth shift only (%s)" % at)
+			labels_seen[String(sim.labels()["retired"])] = true
+			var tag: Rect2 = desk._concluded_slot.get_global_rect()
+			var title: Rect2 = desk._title.get_global_rect()
+			var words_end: float = title.position.x + desk._title.get_theme_font("font").get_string_size(desk._title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._title.get_theme_font_size("font_size")).x
+			var win: Rect2 = desk._window.get_global_rect()
+			check(tag.position.x > words_end + gap and tag.position.x >= win.end.x + gap, "concluded place: right of the title words and the window (%s: tag %s, window %s)" % [at, tag, win])
+			# The clock's room is checked on both shifts, so the tag's place does not depend on the number showing.
+			var wide_clock := String(content["calibration"]["clock"]["label"]).format({"n": 999})
+			var clock_left: float = desk._clock.get_global_rect().end.x - desk._clock.get_theme_font("font").get_string_size(wide_clock, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._clock.get_theme_font_size("font_size")).x
+			check(tag.end.x + gap <= clock_left, "concluded place: left of even a 3-digit clock number (%s: tag %s, clock from %.0f)" % [at, tag, clock_left])
+			check(not tag.intersects(desk._lamp.get_global_rect()), "concluded place: clear of the lamp (%s)" % at)
+			check(tag.end.y <= desk._rules_text.get_global_rect().position.y, "concluded place: above the rules (%s: %s)" % [at, tag])
+	check(labels_seen.size() == 2, "concluded place: both labels were measured (%s)" % [labels_seen.keys()])
+	desk._show_ending()
+	await process_frame
+	await process_frame
+	var card: Rect2 = desk._overlay.get_global_rect()
+	var tag_end: Rect2 = desk._concluded_slot.get_global_rect()
+	var radius: float = (desk._overlay.get_theme_stylebox("panel") as StyleBoxFlat).corner_radius_top_right
+	check(card.encloses(tag_end) and tag_end.end.x <= card.end.x - radius and tag_end.position.x >= card.position.x + radius, "concluded place: the ending card covers the tag, away from its round corners (%s in %s)" % [tag_end, card])
+	GameSettings.large_text = false
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
