@@ -1651,9 +1651,37 @@ func _show_summary() -> void:
 	_clear_overlay_buttons()
 	if sim.is_finished():
 		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_ending))
+	elif DemoMode.ends_after(sim.content["shifts"], sim.day):
+		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_demo_end))
 	else:
 		_overlay_buttons.add_child(_button("Next shift  (Enter)", _show_intro))
 	_update_status()
+
+
+## The demo's last card (DemoMode; words in data/shifts.json demo), after the last demo shift's summary: no ending,
+## no roll call, no link. In silence, like the ending. Its one button starts a fresh run; a press in the first
+## SKIP_ARM seconds is ignored, so a double Enter on Clock out cannot skip the card.
+func _show_demo_end() -> void:
+	_lounge.stop()
+	_set_overlay_full(false)
+	var demo: Dictionary = sim.content["shifts"]["demo"]
+	_overlay_text.text = "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(String(demo["title"])), _bb_escape("\n\n".join(PackedStringArray(demo["lines"])))]
+	_clear_overlay_buttons()
+	var opened := Time.get_ticks_msec()
+	_overlay_buttons.add_child(_button(START_OVER_TEXT, func() -> void:
+		if Time.get_ticks_msec() - opened >= SKIP_ARM * 1000.0:
+			_start_over()))
+
+
+## A fresh run from shift 1's intro card: the button of the ending and of the demo card.
+func _start_over() -> void:
+	if _tick_tween:
+		_tick_tween.kill()
+	_heartbeat.stop()
+	_ghost_portrait.set_dead(false)
+	_glass_portrait.set_dead(false)
+	sim = Game.new_run()
+	_show_intro()
 
 
 ## THE one escape helper: every piece of data text (data/*.json, names, sim lines) that goes into a
@@ -1686,13 +1714,7 @@ func _show_ending() -> void:
 			if _sky_tween.get_total_elapsed_time() >= SKIP_ARM:
 				_finish_reveal()
 			return
-		if _tick_tween:
-			_tick_tween.kill()
-		_heartbeat.stop()
-		_ghost_portrait.set_dead(false)
-		_glass_portrait.set_dead(false)
-		sim = Game.new_run()
-		_show_intro())
+		_start_over())
 	_overlay_buttons.add_child(_ending_button)
 	_show_final_sky()  # last: its tween reveals what is built above
 	SmokeTrace.say("ending %s dead %d reveal %.1f" % [String(e.get("id", "")), _reveal_marks.size(), _reveal_total()])
