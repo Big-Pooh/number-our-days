@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Ending words: two lines that could be untrue now always hold. Refusing the quota reads "You told the Board you would decide each file on its merits." (it could claim you had, above "Files denied: 0"), and Nell Lark "went on drawing District 7" (she is nine, and may have little time left, so "grew up" could be false).
 - The ending's roll call now leaves a clear gap between its two columns of names, at both text sizes; before, two people in one row touched and read as one.
 - After a wrong last stamp, the Board's directive card now shows the citation's reasons and the whole directive at once, at both text sizes; before, the last line could start below the edge and needed scrolling.
 - Ending words: if you approved on each of the first four shifts, denied nobody until later and still end in Empty Tray, your record now says on which shift your first DENY came: "Your first DENY was on shift 5. The files before it had already gone through."
@@ -10,7 +11,7 @@
 - Internal: six human-like test players (they misread files, get curious on some shifts, change their minds about directives) now check that a normal person can reach each of the six endings. No change on screen.
 - Ending words: if you denied Mira everything, the ending now says what that cost her ("She never reached her mother's river."); if you approved her, her fate line now fits the years shown above it (it could say "nearly every year" with half of them left); the line for meeting the quota is clearer.
 - If you approved Nell Lark on more than one shift, the ending roll call now treats her as one person: one entry with all the years you took from her, and she counts once in "still counting down" (before, she counted as two).
-- If Nell Lark came to your desk and none of your approvals spent her years, the ending card's "your choices" recap now closes with her fate: "Nell Lark grew up in District 7. Nobody ever finished the renovation." (if an approval spent her years, the roll call already lists her among the dead, so the ending says it once).
+- If Nell Lark came to your desk and none of your approvals spent her years, the ending card's "your choices" recap now closes with her fate: "Nell Lark went on drawing District 7. Nobody ever finished the renovation." (if an approval spent her years, the roll call already lists her among the dead, so the ending says it once).
 - Nell Lark stays 9 on every shift (she no longer ages between her two shifts), asks for small things first (Sun Lamp, Dream-Sleep, Festival Pass, Joy Infusion; Youth Cream or the Private Pod only when the shift has no other file for her), and when you deny her the end-of-shift card adds, in italics after Mira's line: "Nell Lark went home to District 7. She left a drawing of the dome on your desk."
 - Between shifts the robot outside is already a third of the way through its sweep when the end-of-shift card opens (data/shifts.json interlude start 0.35); near-swept dust heaps no longer draw as slivers.
 - Internal: each stamped file now records whether it was Nell Lark's (groundwork for giving her one line in the ending roll call); a wrong approval of her file is named on the end-of-shift card, now checked by a test. No change on screen.

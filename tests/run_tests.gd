@@ -7182,7 +7182,9 @@ func _test_roll_words_sim() -> void:
 	# Narrative's 12-07 rewrites.
 	var rc: Dictionary = content["endings"]["roll_call"]
 	check(String(rc["payoffs"]["d_overtime"]["comply"]) == "You worked the overtime. It was paid in credits. Somebody else's years.", "payoff d_overtime.comply rewritten (no clerk-years mechanic)")
-	check(String(rc["payoffs"]["d_quota"]["refuse"]) == "You decided each file on its merits. Wellness sent you a pamphlet.", "payoff d_quota.refuse rewritten")
+	# INTENT CHANGE (2026-12-16, backlog "Two lines that can be untrue"; narrative, QA and code reviewer signed):
+	# the old text claimed what the clerk did and could stand above "Files denied: 0". Expected string only.
+	check(String(rc["payoffs"]["d_quota"]["refuse"]) == "You told the Board you would decide each file on its merits. Wellness sent you a pamphlet.", "payoff d_quota.refuse rewritten")
 	check(String(rc["living"]) == "{name}  -  {spent} {currency} taken  -  {left} left" and String(rc["same_name"]) == "{name} of District {district}", "roll_call.living says 'taken'; same_name has the district")
 	check(String(content["glass"]["levels"]["years"]["died"]) == "{name}'s number reaches zero. The {glass} moves on to someone else.", "glass years.died rewritten")
 	# Recap: no named line, whatever her fate; the fate is in the roll call, under her line.
