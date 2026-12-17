@@ -135,6 +135,7 @@ func _run() -> void:
 	_test_deny_under_tips()
 	_test_unnamed_death_dealing()
 	_test_cameo_child()
+	_test_stranger_names()
 	_test_cameo_roll_call()
 	await _test_cameo_roll_merge()
 	await _test_cameo_summary()
@@ -5167,6 +5168,65 @@ func _test_cameo_fate() -> void:
 	check(found, "cameo summary (desk): found a shift with her file and no Mira file")
 	desk.queue_free()
 	await process_frame
+
+
+## Strangers' names, slice 1 (panel playthrough 12-16, top issue 3): no two files of one shift share a name and
+## no stranger has a name the story uses. Only names move: the rest of the deal is the same.
+func _test_stranger_names() -> void:
+	var cit: Dictionary = content["citizens"]
+	var reserved: Array = cit.get("reserved_names", [])
+	# Every generator name a text mentions is reserved, so a new directive cannot bring the mix-up back.
+	var texts := ""
+	for key: String in content:
+		if key != "citizens":
+			texts += JSON.stringify(content[key])
+	for f: String in cit["first_names"]:
+		for l: String in cit["last_names"]:
+			if texts.contains("%s %s" % [f, l]):
+				check(reserved.has("%s %s" % [f, l]), "stranger names: '%s %s' is in a text, so it is reserved" % [f, l])
+	check(reserved.has("Ilie Stan") and texts.contains("Ilie Stan"), "stranger names: the shift 3 directive's citizen is reserved")
+	var open := content.duplicate(true)
+	open["citizens"].erase("reserved_names")
+	var unique := true
+	var apart := true
+	var same_deal := true
+	var stepped := 0
+	for sd in 200:
+		var sim := ShiftSim.new(content, sd)
+		var plain := ShiftSim.new(open, sd)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			plain.start_shift()
+			var seen := {}
+			for i in sim.cases.size():
+				var c: Dictionary = sim.cases[i]
+				unique = _check_soft(not seen.has(c["name"]), "stranger names: seed %d day %d repeats %s" % [sd, sim.day, c["name"]]) and unique
+				seen[c["name"]] = true
+				apart = _check_soft(not reserved.has(c["name"]), "stranger names: seed %d day %d deals %s" % [sd, sim.day, c["name"]]) and apart
+				var a := c.duplicate()
+				var b: Dictionary = plain.cases[i].duplicate()
+				stepped += 1 if reserved.has(b["name"]) else 0
+				a.erase("name")
+				b.erase("name")
+				same_deal = same_deal and JSON.stringify(a) == JSON.stringify(b)
+			same_deal = same_deal and sim.rng.state == plain.rng.state
+			for s: ShiftSim in [sim, plain]:
+				for c: Dictionary in s.cases:
+					s.decide(c, Rules.correct_verdict(c, s.shift["rules"]))
+				s.choose_directive("comply")
+				s.end_shift()
+	check(unique, "stranger names: no name twice within a shift (200 seeds, 7 shifts)")
+	check(apart and stepped > 0, "stranger names: a reserved name is never dealt (it would be %d times)" % stepped)
+	check(same_deal, "stranger names: only the name changes, with no rng draw")
+	# The step itself, on a tiny name list: A X, A Y, B X, B Y.
+	var tiny := {"first_names": ["A", "B"], "last_names": ["X", "Y"], "reserved_names": ["B X"]}
+	var run := func(names: Array) -> Array:
+		var cases := names.map(func(n: String) -> Dictionary: return {"name": n, "named": n == "Mira"})
+		CaseGen._unique_names(tiny, cases)
+		return cases.map(func(c: Dictionary) -> String: return c["name"])
+	check(run.call(["A X", "Mira", "A X", "A Y"]) == ["A X", "Mira", "B Y", "A Y"], "stranger names: a repeat skips a later file's name and a reserved one")
+	check(run.call(["B X", "B Y"]) == ["A X", "B Y"], "stranger names: a reserved name steps on, past the end of the list to its start")
+	check(run.call(["A X", "A X", "A X", "A X"]) == ["A X", "A Y", "B Y", "A X"], "stranger names: with no free name left the dealt one stays")
 
 
 func _test_cameo_child() -> void:

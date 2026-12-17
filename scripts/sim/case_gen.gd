@@ -41,11 +41,42 @@ static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNum
 		out.append(c)
 	_pin_named_early(out, named_slot, day)
 	_ensure_denials(content, day, out, rng, rules, min_deny)
+	_unique_names(cit, out)
 	if deny_under_tips and not rules.is_empty():
 		_deny_under_tips(out, rules, day)
 	_apply_cameos(content, out, rules)
 	_deal_doomed(out, rules, doomed)
 	return out
+
+
+## No two strangers share a name within one shift, and none has a name the story uses (data/citizens.json
+## reserved_names, e.g. the citizen in shift 3's directive). The first file with a name keeps it; a repeat or
+## a reserved name steps to the next name (first_names x last_names order) that nobody on the shift has.
+## Only names change, with no rng draws. Runs after the re-deals (they draw names) and before the cameos, so
+## a cameo-free twin deals the same names. Names can still repeat BETWEEN shifts (roll_call.same_name).
+static func _unique_names(cit: Dictionary, cases: Array) -> void:
+	var all: Array[String] = []
+	for f: String in cit["first_names"]:
+		for l: String in cit["last_names"]:
+			all.append("%s %s" % [f, l])
+	var seen := {}  # reserved, or on an earlier file
+	for n: String in cit.get("reserved_names", []):
+		seen[n] = true
+	var taken := seen.duplicate()  # + every dealt name, so a step never takes a later file's name
+	for c: Dictionary in cases:
+		taken[String(c["name"])] = true
+	for c: Dictionary in cases:
+		if bool(c["named"]):
+			continue
+		if seen.has(String(c["name"])):
+			var at := all.find(String(c["name"]))
+			for k in range(1, all.size()):
+				var next := all[(at + k) % all.size()]
+				if not taken.has(next):
+					c["name"] = next
+					taken[next] = true
+					break
+		seen[String(c["name"])] = true
 
 
 ## Recurring cameo citizens (data/citizens.json cameos; Milestone 3 "Second named citizen", slice 1):
