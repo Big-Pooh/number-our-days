@@ -177,7 +177,7 @@ func conclude(case: Dictionary) -> Dictionary:
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": "concluded", "correct": "concluded", "delta": {},
 		"request": String(req.get("id", "")), "named": true, "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": "",  # same keys as decide()'s entry
-		"cited": false, "broken": [], "killed": false,
+		"cited": false, "broken": [], "killed": false, "spared": false,
 	}
 	history.append(entry)
 	return entry
@@ -447,7 +447,8 @@ func glass_peek_line() -> String:
 ## (named_glass_line; her death line once the approval spent her last years), her denial line
 ## (_named_denied_line) after a denial. Unnamed: data/glass.json levels.<today>.approved[request] after an approval, .died when
 ## that approval spent their last years (entry.killed; worded no further than the stamp mark), .denied
-## after a denial. "" for a concluded file or missing data. Pure, no rng. Reads today's level and her
+## after a denial, or .spared[<the entry's day>] when that denial saved their life (entry.spared; shift 5 on;
+## here only, never in the Glass). "" for a concluded file or missing data. Pure, no rng. Reads today's level and her
 ## current wear, so call it right after decide() (as the desk does).
 func consequence_line(entry: Dictionary) -> String:
 	var verdict := String(entry.get("verdict", ""))
@@ -467,6 +468,8 @@ func consequence_line(entry: Dictionary) -> String:
 		line = String(vg.get("died", "")) if bool(entry.get("killed", false)) else String(vg.get("approved", {}).get(String(entry.get("request", "")), ""))
 	elif verdict == "deny":
 		line = String(vg.get("denied", ""))
+		if bool(entry.get("spared", false)):
+			line = String(vg.get("spared", {}).get(str(int(entry.get("day", day))), line))
 	return line.replace("{name}", who_name).replace("{glass}", glass_noun())
 
 
@@ -754,7 +757,10 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	var cost := float(req["years_cost"])
 	var after := float(case["years_left"]) - cost
 	var delta := {"compliance": compliance_delta(verdict, correct)}
-	var killed := verdict == "approve" and approval_kills(case)  # read before named_years drops
+	var kills := approval_kills(case)  # read before named_years drops
+	var killed := verdict == "approve" and kills
+	# A stranger whose approval would have killed them, saved by this DENY (never Mira, never a cameo).
+	var spared := verdict == "deny" and kills and not bool(case.get("named", false)) and String(case.get("cameo", "")) == ""
 	if verdict == "approve":
 		delta["planet"] = int(req["pollution"])
 		if after < PROTECT_THRESHOLD_YEARS:
@@ -769,7 +775,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
 		"request": String(req.get("id", "")), "named": bool(case.get("named", false)), "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": String(case.get("cameo", "")),
-		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed,
+		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed, "spared": spared,
 		"years_before": years_left(case), "years_after": years_after(case, verdict),
 	}
 	history.append(entry)

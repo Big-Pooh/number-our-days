@@ -1,5 +1,5 @@
 {
-  "_doc": "Glass vignettes, by calibration level id (data/calibration.json). When the clerk peeks: if they approved an unnamed citizen's file earlier this shift, the Glass shows the latest such file's outcome from approved[<request id>] ({name} = that citizen). Otherwise it shows idle line (day - 1) % count, where the idle lines are the level's calibration.json glass_peek followed by idle[] here. No randomness: the golden replay is unaffected. {name} and {glass} (the Glass's current label) are filled in. Lines at 'none' and 'retired' hint; they never state the twist. denied: one line per level, shown UNDER the peek line when the latest unnamed decision (this shift, else the previous one) was a denial ({name} = that citizen); never replaces the peek line. died: one line per level for the consequence of an approval that spent an unnamed citizen's last years (ShiftSim.consequence_line), worded no further than that level's stamp mark (Retired / Concluded / Dead); at 'none' and 'retired' it never states the twist. yesterday_cue: put in front of a peek or denied line that is about a citizen decided on the PREVIOUS shift (the first peek of a shift), so the player knows it is yesterday's stamp. button: the Glass button's words ({glass} = the Glass noun, {left} = the count below; ShiftSim.glass_button_label; missing or empty, or no count = 'Look into the {glass}  (G)'). peeks_left: the count while a look is left ({n} = looks left this shift, always 1 before the one peek: the wording does not pluralise, reword it if a shift ever gets more looks; ShiftSim.glass_peeks_left_label; missing or empty = no count). peeks_spent: the count once the shift's look is spent, e.g. \"seen today\" (missing or empty = peeks_left with {n} = 0). Worded as an invitation, not a resource to hoard (daily panel 2026-12-12).",
+  "_doc": "Glass vignettes, by calibration level id (data/calibration.json). When the clerk peeks: if they approved an unnamed citizen's file earlier this shift, the Glass shows the latest such file's outcome from approved[<request id>] ({name} = that citizen). Otherwise it shows idle line (day - 1) % count, where the idle lines are the level's calibration.json glass_peek followed by idle[] here. No randomness: the golden replay is unaffected. {name} and {glass} (the Glass's current label) are filled in. Lines at 'none' and 'retired' hint; they never state the twist. denied: one line per level, shown UNDER the peek line when the latest unnamed decision (this shift, else the previous one) was a denial ({name} = that citizen); never replaces the peek line. died: one line per level for the consequence of an approval that spent an unnamed citizen's last years (ShiftSim.consequence_line), worded no further than that level's stamp mark (Retired / Concluded / Dead); at 'none' and 'retired' it never states the twist. spared: from level years on, replaces denied in the line under the stamp (ShiftSim.consequence_line) when the denied file's approval would have spent that unnamed citizen's last years; keyed by shift number (a shift without a key keeps denied); stamp only, never in the Glass, and never for a cameo such as Nell Lark. yesterday_cue: put in front of a peek or denied line that is about a citizen decided on the PREVIOUS shift (the first peek of a shift), so the player knows it is yesterday's stamp. button: the Glass button's words ({glass} = the Glass noun, {left} = the count below; ShiftSim.glass_button_label; missing or empty, or no count = 'Look into the {glass}  (G)'). peeks_left: the count while a look is left ({n} = looks left this shift, always 1 before the one peek: the wording does not pluralise, reword it if a shift ever gets more looks; ShiftSim.glass_peeks_left_label; missing or empty = no count). peeks_spent: the count once the shift's look is spent, e.g. \"seen today\" (missing or empty = peeks_left with {n} = 0). Worded as an invitation, not a resource to hoard (daily panel 2026-12-12).",
   "yesterday_cue": "Yesterday: ",
   "button": "Look into the {glass}: {left}  (G)",
   "peeks_left": "{n} look today",
@@ -54,6 +54,10 @@
         "private_pod": "{name}'s pod rises over the towers. The number above it shrinks out of sight."
       },
       "denied": "{name} goes home without. The number above them holds.",
+      "spared": {
+        "5": "The price was every year {name} had left. They go home with all of them.",
+        "6": "Approved, {name}'s number would read zero. It is still counting."
+      },
       "died": "{name}'s number reaches zero. The {glass} moves on to someone else."
     },
     "truth": {
@@ -71,6 +75,9 @@
         "private_pod": "{name}'s pod leaves a long grey ribbon across the sky."
       },
       "denied": "{name} goes home without, grumbling. The sky is grey. They are still breathing.",
+      "spared": {
+        "7": "{name} would be dead by now. They are at home, complaining about you."
+      },
       "died": "{name}'s number reaches zero under the grey sky. They are dead before the ink is dry."
     }
   }
