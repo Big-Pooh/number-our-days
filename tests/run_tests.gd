@@ -958,12 +958,17 @@ func _late_change_run(seed_value: int, turn_day: int, option := "comply") -> Shi
 	return sim
 
 
-## The ending rates are printed, NOT pinned: the panel's bounds (Caretaker <= 5%, Empty Tray >= 95% when turning on
-## shift 5) came from a bot that never turned kind, and do not hold (docs/BACKLOG.md "Late change of heart").
+## The panel decided (2026-12-16) that late kindness often works: an obedient clerk who turns on shift 5 can end either
+## way, and turning on shift 3 is early enough. Loose floors under the measured rates (Caretaker 73 / Empty Tray 127, and
+## Caretaker 200, of 200 seeds), so a balance change that takes either away is noticed. The other plans are only printed.
 func _test_late_change() -> void:
 	const SEEDS := 200
 	var line_ok := true
 	var shown := 0
+	var floors := {  # "turn day option": {ending id: minimum runs of SEEDS}
+		"3 comply": {"caretaker": 190},
+		"5 comply": {"caretaker": 40, "empty_tray": 40},
+	}
 	for plan: Array in [[2, "comply"], [3, "comply"], [5, "comply"], [5, "refuse"], [5, "fudge"]]:
 		var ends := {}  # ending id -> seeds
 		for s in SEEDS:
@@ -980,6 +985,12 @@ func _test_late_change() -> void:
 				shown += 1
 			line_ok = _check_soft(sim.late_change_line() == want and sim.recap().has(want) == (want != ""), "late change: turn on %d (%s), seed %d, %s: '%s'" % [plan[0], plan[1], s, id, sim.late_change_line()]) and line_ok
 		print("  measured: approve all, kind from shift %d, %s, vents -> %s of %d seeds" % [plan[0], plan[1], ends, SEEDS])
+		var key := "%d %s" % plan
+		var floor_of: Dictionary = floors.get(key, {})
+		for id: String in floor_of:
+			check(int(ends.get(id, 0)) >= int(floor_of[id]), "late change: kind from shift %d, %s, vents reaches %s on >= %d of %d seeds (got %d)" % [plan[0], plan[1], id, floor_of[id], SEEDS, int(ends.get(id, 0))])
+		floors.erase(key)
+	check(floors.is_empty(), "late change: every floor belongs to a plan that ran (left: %s)" % [floors.keys()])
 	check(line_ok and shown > 0, "late change: the line shows exactly on an Empty Tray run whose first DENY came on shift 5 or later (%d runs)" % shown)
 
 	# The exact conditions, one at a time, on one run that has the line.
