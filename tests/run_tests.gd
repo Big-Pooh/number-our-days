@@ -114,6 +114,7 @@ func _run() -> void:
 	await _test_desk_hover_tilt()
 	await _test_desk_file_outline()
 	await _test_glass_button_contrast()
+	await _test_glass_button_live()
 	await _test_glass_words_pad()
 	await _test_desk_pip_legend()
 	await _test_desk_pip_shapes()
@@ -8524,6 +8525,54 @@ func _test_glass_button_contrast() -> void:
 		var spent: float = on_box.call(b.get_theme_color("font_disabled_color"))
 		check(b.disabled and b.text.contains("seen today") and spent >= 4.5, "Glass button, large %s: the spent look reads >= 4.5:1 (%.1f)" % [large, spent])
 	GameSettings.large_text = was_large
+	plain.queue_free()
+	desk.queue_free()
+	await process_frame
+
+
+## Backlog "Enabled Glass button words": the live button reads >= 4.5:1 in every state, each against that state's own
+## box, at both text sizes; its states look different from each other and its box keeps the engine's size.
+func _test_glass_button_live() -> void:
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 7)
+	desk._show_intro()
+	desk._begin_cases()
+	var plain := Button.new()
+	root.add_child(plain)
+	var b: Button = desk._glass_btn
+	var under := func(from: Control, state: String) -> Color:  # the boxes are see-through: what the eye gets
+		var bg := (from.get_theme_stylebox(state) as StyleBoxFlat).bg_color
+		return GameSkin.BG.lerp(Color(bg, 1.0), bg.a)
+	var reads := func(from: Control, state: String, word: String) -> float:
+		var back: Color = under.call(from, state)
+		var ink := from.get_theme_color(word)
+		return _contrast(back.lerp(Color(ink, 1.0), ink.a), back)
+	# [box, words]: focus has no fill of its own (a ring over the normal or the hover box).
+	var looks := [["normal", "font_color"], ["hover", "font_hover_color"], ["pressed", "font_pressed_color"], ["hover_pressed", "font_hover_pressed_color"], ["normal", "font_focus_color"], ["hover", "font_focus_color"]]
+	check(reads.call(plain, "normal", "font_color") < 4.5 and reads.call(plain, "hover", "font_hover_color") < 4.5, "live Glass button: the engine's own look fails here (the next checks are not vacuous)")
+	check(not (b.get_theme_stylebox("focus") as StyleBoxFlat).draw_center, "live Glass button: focus is only a ring, so its words sit on the normal or hover box")
+	var was_large := GameSettings.large_text
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		desk._fit_texts()
+		desk._set_desk_enabled(true)
+		check(not b.disabled and b.text.contains("1 look today") and b.modulate == Color.WHITE and b.self_modulate == Color.WHITE, "live Glass button, large %s: open and drawn untinted" % large)
+		for look: Array in looks:
+			var r: float = reads.call(b, look[0], look[1])
+			check(r >= 4.5, "live Glass button, large %s: %s on the %s box reads >= 4.5:1 (%.1f)" % [large, look[1], look[0], r])
+	GameSettings.large_text = was_large
+	var shades: Array[float] = []
+	for state: String in ["disabled", "normal", "hover", "pressed"]:
+		shades.append((under.call(b, state) as Color).get_luminance())
+	check(shades[0] - shades[1] > 0.2 and shades[1] - shades[2] > 0.08 and shades[2] - shades[3] > 0.05, "live Glass button: clearly darker than the spent one, darker again on hover, darkest pressed (%s)" % [shades])
+	var same_size := true
+	for state: String in ["normal", "hover", "pressed", "hover_pressed"]:
+		var engine_box := plain.get_theme_stylebox("pressed" if state == "hover_pressed" else state)
+		same_size = same_size and b.get_theme_stylebox(state).get_minimum_size() == engine_box.get_minimum_size() and b.get_theme_stylebox(state) != engine_box
+	check(same_size, "live Glass button: its own boxes, as large as the engine's (no shift on hover or press)")
+	check((plain.get_theme_stylebox("normal") as StyleBoxFlat).bg_color != (b.get_theme_stylebox("normal") as StyleBoxFlat).bg_color, "live Glass button: the engine's shared box is not changed")
 	plain.queue_free()
 	desk.queue_free()
 	await process_frame
