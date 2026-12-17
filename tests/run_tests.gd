@@ -112,6 +112,7 @@ func _run() -> void:
 	await _test_desk_sealed_room()
 	await _test_desk_shake()
 	await _test_desk_hover_tilt()
+	await _test_desk_file_outline()
 	await _test_glass_button_contrast()
 	await _test_glass_words_pad()
 	await _test_desk_pip_legend()
@@ -8447,6 +8448,48 @@ func _test_desk_hover_tilt() -> void:
 	desk._stop_shake()
 	desk.queue_free()
 	await process_frame
+
+
+## Backlog "the tilted card's outline" (2026-12-17 panel): the leaning file keeps all four corners, outline
+## included, inside its clip at 1280 and 1680 px wide, and the file keeps the slot's full size.
+func _test_desk_file_outline() -> void:
+	for win: Vector2 in [Vector2(1280, 720), Vector2(1680, 1050)]:
+		var frame := Control.new()
+		frame.size = win
+		root.add_child(frame)
+		var desk: Control = load("res://scenes/main.tscn").instantiate()
+		frame.add_child(desk)
+		await process_frame
+		desk.sim = ShiftSim.new(Content.load_all(), 7)
+		desk._show_intro()
+		desk._begin_cases()
+		await _settle()
+		await _settle()
+		desk._card_tween.custom_step(5.0)  # the slide-in is over: the card is at rest
+		var slot: Rect2 = desk._file_slot.get_global_rect()
+		var clip: Rect2 = desk._file_clip.get_global_rect()
+		var at := "file outline, %d px wide" % int(win.x)
+		check(desk._file_card.get_global_rect().is_equal_approx(slot) and desk._shake.get_global_rect().is_equal_approx(slot), "%s: upright, the file still fills its whole slot" % at)
+		check(desk._file_clip.clip_contents and not desk._file_slot.clip_contents and desk._file_clip.is_ancestor_of(desk._file_card) and desk._file_clip.is_ancestor_of(desk._file_ghost) and not desk._shake.clip_contents and not desk._shake.get_parent().clip_contents, "%s: one clip cuts the file and its ghost" % at)
+		check(clip.is_equal_approx(slot.grow(desk.FILE_CLIP_REACH)), "%s: the clip reaches past the slot on every side" % at)
+		check(not clip.intersects(desk._approve.get_global_rect()) and not clip.intersects(desk._rules_text.get_global_rect()) and Rect2(Vector2.ZERO, win).encloses(clip), "%s: the clip stays off the stamps, the rules and the window's edge" % at)
+		for c: Control in [desk._file_clip, desk._shake, desk._shake.get_parent()]:
+			check(c.mouse_filter == Control.MOUSE_FILTER_IGNORE, "%s: the holders take no clicks" % at)
+		desk._tilt_card(true)
+		desk._tilt_tween.custom_step(desk.TILT_TIME + 0.01)
+		var t: Transform2D = desk._file_card.get_global_transform()
+		var size: Vector2 = desk._file_card.size
+		var inside := true
+		var past := false
+		for p: Vector2 in [Vector2.ZERO, Vector2(size.x, 0.0), size, Vector2(0.0, size.y)]:
+			var corner := t * p
+			inside = inside and clip.grow(-1.0).has_point(corner)  # 1 px spare for the line's soft edge
+			past = past or not slot.grow(1.0).has_point(corner)
+		check(past, "%s: the leaning corners do leave the slot (the next check is not vacuous)" % at)
+		check(inside, "%s: all four leaning corners stay inside the clip" % at)
+		desk._stop_tilt()
+		frame.queue_free()
+		await process_frame
 
 
 ## Backlog "Tilted file outline and Glass words", part 1: the Glass button's words stay readable while it is disabled

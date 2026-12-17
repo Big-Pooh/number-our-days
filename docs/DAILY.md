@@ -2,6 +2,28 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-17 — merged dev → main (2964 tests passing; web smoke OK today)
+
+### For the owner (playtest #2)
+- Still READY for playtest #2 (no rule or number changes; golden unchanged). It is now the real next step: the panel has four small items left and then advises to stop inventing work until you have played.
+- Worth watching when you play: do shifts 2-4 feel repetitive, and does saying DENY to save someone feel like it mattered now?
+- Queued next, in order: readable words on the live Glass button; Mira's "(returning)" only from shift 2; no stranger's name twice in a whole run; a faster test suite.
+- The afternoon runs (12:16Z, 15:16Z) built nothing: everything open waited for this panel or for you. That is solved for about four runs.
+- Still yours: clerk stake, backlog reorganisation, Rubber Stamp "denied 0" rule, the held stamp-check ideas, the unreliable-interface shift.
+
+### Changelog (what a tester will notice, since the 12-16 merge)
+- Denying Mira again and again gets new words each time, and three lines that could be untrue are reworded.
+- From shift 5, a DENY that saved a stranger's last years says so under the stamp.
+- The Glass button is easy to read once used; the words in the Glass keep a margin.
+- Two strangers in one shift never share a name.
+- The file keeps its whole outline when it leans under the mouse.
+
+### Panel summary (2026-12-17; full notes docs/panel/2026-12-17.md)
+- All seven agents: ship. All open panel questions decided, none objected.
+- First-time player: the live Glass button looks switched off, and "(returning)" on day one confuses. Both queued.
+- Balance: each of the six simulated player types still reaches its ending (Rubber Stamp lowest, 119 of 200).
+- Streamliner: 3 proposals, all accepted; the web demo export waits for your verdict.
+
 ## 2026-12-16 — merged dev → main (2869 tests passing; web smoke OK at 09:16Z, not re-run since)
 
 ### For the owner (playtest #2)
