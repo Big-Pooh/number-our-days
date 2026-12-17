@@ -3049,6 +3049,12 @@ func _test_spared_lines() -> void:
 		var denied := String(levels[s.calibration_id()]["denied"])
 		check(s.consequence_line(s.decide(nell, "deny")) == denied.replace("{name}", "Nell Lark"), "spared: day %d, Nell keeps the everyday line" % day_n)
 		check(s.consequence_line(s.decide(alive, "deny")) == denied.replace("{name}", String(alive["name"])), "spared: day %d, half a year to spare keeps the everyday line" % day_n)
+		var mira := base.duplicate(true)
+		mira["named"] = true
+		mira["citizen"] = "mira"
+		s.named_years["mira"] = float(base["request"]["years_cost"])
+		var me := s.decide(mira, "deny")
+		check(s.approval_kills(mira) and not bool(me["spared"]) and s.consequence_line(me) == s.named_summary_line("mira"), "spared: day %d, Mira saved by a DENY keeps her own line" % day_n)
 		var dead := s.decide(base, "approve")
 		check(bool(dead["killed"]) and not bool(dead["spared"]), "spared: day %d, an approval is never a rescue" % day_n)
 
