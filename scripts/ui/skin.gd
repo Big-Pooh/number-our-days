@@ -95,8 +95,9 @@ const SHAKE_STEP := 0.035
 const SHAKE_DEAD := 1.6  ## a stamp that spends a citizen's last years lands harder
 const GHOST_TIME := 0.3
 const SLIDE_TIME := 0.25
-const TILT_DEG := 0.8  ## small: the slot clips, so the corners move only ~5 px; the file card leans this far while the mouse is over it (art pass slice 2a)
+const TILT_DEG := 0.8  ## small: the corners move ~5 px (6 on a 1680 wide window), inside FILE_CLIP_REACH; the file card leans this far while the mouse is over it (art pass slice 2a)
 const TILT_TIME := 0.12
+const FILE_CLIP_REACH := 8.0  ## px the file area shows past its slot: more than the tilt's corners, less than the desk's 16 px gap (enough up to ~2100 px wide)
 const LEGEND_FONT := 14  ## the one-line pip legend after the pips (what "o" means)
 const CONCLUDE_HOLD := 2.5  ## a pre-stamped file (her years already spent) rests on the desk this long, then moves on
 const RECAL_START := 0.5
@@ -252,6 +253,12 @@ static func set_rich_ink(r: RichTextLabel, ink: Color) -> void:
 ## A desk Button's default font size (desk._button calls this; a stamp button then sets STAMP_FONT).
 static func style_button(b: Button) -> void:
 	b.add_theme_font_size_override("font_size", BUTTON_FONT)
+
+
+## The Glass button: only its disabled words change (the look is spent, or the desk is locked). The engine's pale
+## disabled box stays; its pale grey words on it were about 1.4:1, ink is readable (tested >= 4.5:1).
+static func style_glass_button(b: Button) -> void:
+	b.add_theme_color_override("font_disabled_color", INK)
 
 
 ## The game's Theme, built in code and applied at the desk root (desk._build_ui). The desk's plain panels take

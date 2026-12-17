@@ -52,6 +52,7 @@ const SLIDE_TIME := GameSkin.SLIDE_TIME
 ## buttons sit outside the file area, so their click areas never move.
 const TILT_DEG := GameSkin.TILT_DEG
 const TILT_TIME := GameSkin.TILT_TIME
+const FILE_CLIP_REACH := GameSkin.FILE_CLIP_REACH
 const LEGEND_FONT := GameSkin.LEGEND_FONT
 const CONCLUDE_HOLD := GameSkin.CONCLUDE_HOLD  ## a pre-stamped file (her years already spent) rests on the desk this long, then moves on
 const TICK_TIME := SLAM_TIME + GHOST_HOLD + GHOST_TIME * 0.5  ## the years count down while the stamped file is still readable
@@ -125,7 +126,8 @@ var _window: DeskWindow  ## the wall window in the title line: the sky as smog l
 var _lamp: DeskLamp  ## right end of the title: flickers as the clerk's clock runs down (ShiftSim.lamp_flicker)
 var _clock: Label  ## left of the lamp: the clerk's clock as a number from calibration "truth" (ShiftSim.clock_label)
 var _file_box: VBoxContainer
-var _file_slot: Control
+var _file_slot: Control  ## the layout box; its clip is _file_clip
+var _file_clip: Control  ## cuts the sliding and leaning file, FILE_CLIP_REACH px outside the slot (test hook)
 var _file_card: PanelContainer
 var _file_text: RichTextLabel
 var _file_ghost: PanelContainer
@@ -508,6 +510,7 @@ func _build_ui() -> void:
 	_glass_portrait.offset_bottom = GLASS_PORTRAIT_SIZE.y / 2.0
 	_glass_view.add_child(_glass_portrait)
 	_glass_btn = _button("", _peek)  # words set at shift start (ShiftSim.glass_button_label)
+	GameSkin.style_glass_button(_glass_btn)
 	right.add_child(_glass_btn)
 
 	# The bottom row: first, right under the file column, what the last stamp did (ShiftSim.consequence_line)
@@ -699,12 +702,12 @@ func _close_title() -> void:
 func _build_file_slot() -> void:
 	_file_slot = Control.new()
 	_file_slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_file_slot.clip_contents = true
 	_file_box.add_child(_file_slot)
-	_shake = Control.new()
-	_shake.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_shake.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_file_slot.add_child(_shake)
+	# The clip reaches FILE_CLIP_REACH px past the slot, so a leaning card keeps its whole outline; the inset
+	# brings the content back to the slot's own size, so the file loses no room.
+	_file_clip = _grown(_file_slot, FILE_CLIP_REACH)
+	_file_clip.clip_contents = true
+	_shake = _grown(_grown(_file_clip, -FILE_CLIP_REACH), 0.0)
 	_file_text = _rich(GameSkin.FILE_FONT)
 	_file_text.visible_characters_behavior = TextServer.VC_CHARS_AFTER_SHAPING  # the swap types in without re-wrapping lines
 	_file_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -755,6 +758,19 @@ func _build_file_slot() -> void:
 	_file_mark.visible = false
 	_file_ghost.visible = false
 	_shake.add_child(_file_ghost)
+
+
+## A plain Control filling `parent`, `by` px larger on every side (smaller when negative). Ignores the mouse.
+func _grown(parent: Control, by: float) -> Control:
+	var c := Control.new()
+	c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	c.offset_left = -by
+	c.offset_top = -by
+	c.offset_right = by
+	c.offset_bottom = by
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(c)
+	return c
 
 
 func _mark_label(holder: Control) -> Label:
@@ -1535,9 +1551,9 @@ func _refresh_glass(text: String, portrait_wear := -1.0, denied := "", portrait_
 	_glass_portrait.dead = portrait_dead
 	if portrait_wear >= 0.0:
 		_glass_portrait.set_wear(portrait_wear)
-	# Keep the words clear of the portrait.
-	_glass_text.offset_left = (GLASS_PORTRAIT_SIZE.x + PAD * 2.0) if _glass_portrait.visible else 0.0
-	_glass_text.offset_right = -PAD if _glass_portrait.visible else 0.0
+	# Keep the words clear of the portrait and of the panel's edges.
+	_glass_text.offset_left = (GLASS_PORTRAIT_SIZE.x + PAD * 2.0) if _glass_portrait.visible else float(PAD)
+	_glass_text.offset_right = -PAD
 	_glass_denied.text = denied
 	_glass_denied.visible = denied != ""
 	_glass_text.offset_bottom = -GLASS_DENIED_H if _glass_denied.visible else 0.0

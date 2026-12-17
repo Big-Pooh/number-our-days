@@ -81,6 +81,8 @@ func _run() -> void:
 	_test_glass_vignettes()
 	_test_glass_denials()
 	_test_consequence_lines()
+	_test_spared_lines()
+	await _test_desk_spared()
 	await _test_playtest_pass_1()
 	await _test_desk_glass_vignette()
 	await _test_desk_glass_denial()
@@ -110,6 +112,9 @@ func _run() -> void:
 	await _test_desk_sealed_room()
 	await _test_desk_shake()
 	await _test_desk_hover_tilt()
+	await _test_desk_file_outline()
+	await _test_glass_button_contrast()
+	await _test_glass_words_pad()
 	await _test_desk_pip_legend()
 	await _test_desk_pip_shapes()
 	await _test_skin()
@@ -131,6 +136,7 @@ func _run() -> void:
 	_test_deny_under_tips()
 	_test_unnamed_death_dealing()
 	_test_cameo_child()
+	_test_stranger_names()
 	_test_cameo_roll_call()
 	await _test_cameo_roll_merge()
 	await _test_cameo_summary()
@@ -182,6 +188,7 @@ func _run() -> void:
 	await _test_late_change_card()
 	_test_playtest2_copy()
 	_test_narrative_pass()
+	_test_mercy_words()
 	await _test_no_stranger_card()
 	_test_ending_label_honesty()
 	_test_compliance_floor_measure()
@@ -952,12 +959,17 @@ func _late_change_run(seed_value: int, turn_day: int, option := "comply") -> Shi
 	return sim
 
 
-## The ending rates are printed, NOT pinned: the panel's bounds (Caretaker <= 5%, Empty Tray >= 95% when turning on
-## shift 5) came from a bot that never turned kind, and do not hold (docs/BACKLOG.md "Late change of heart").
+## The panel decided (2026-12-16) that late kindness often works: an obedient clerk who turns on shift 5 can end either
+## way, and turning on shift 3 is early enough. Loose floors under the measured rates (Caretaker 73 / Empty Tray 127, and
+## Caretaker 200, of 200 seeds), so a balance change that takes either away is noticed. The other plans are only printed.
 func _test_late_change() -> void:
 	const SEEDS := 200
 	var line_ok := true
 	var shown := 0
+	var floors := {  # "turn day option": {ending id: minimum runs of SEEDS}
+		"3 comply": {"caretaker": 190},
+		"5 comply": {"caretaker": 40, "empty_tray": 40},
+	}
 	for plan: Array in [[2, "comply"], [3, "comply"], [5, "comply"], [5, "refuse"], [5, "fudge"]]:
 		var ends := {}  # ending id -> seeds
 		for s in SEEDS:
@@ -974,6 +986,12 @@ func _test_late_change() -> void:
 				shown += 1
 			line_ok = _check_soft(sim.late_change_line() == want and sim.recap().has(want) == (want != ""), "late change: turn on %d (%s), seed %d, %s: '%s'" % [plan[0], plan[1], s, id, sim.late_change_line()]) and line_ok
 		print("  measured: approve all, kind from shift %d, %s, vents -> %s of %d seeds" % [plan[0], plan[1], ends, SEEDS])
+		var key := "%d %s" % plan
+		var floor_of: Dictionary = floors.get(key, {})
+		for id: String in floor_of:
+			check(int(ends.get(id, 0)) >= int(floor_of[id]), "late change: kind from shift %d, %s, vents reaches %s on >= %d of %d seeds (got %d)" % [plan[0], plan[1], id, floor_of[id], SEEDS, int(ends.get(id, 0))])
+		floors.erase(key)
+	check(floors.is_empty(), "late change: every floor belongs to a plan that ran (left: %s)" % [floors.keys()])
 	check(line_ok and shown > 0, "late change: the line shows exactly on an Empty Tray run whose first DENY came on shift 5 or later (%d runs)" % shown)
 
 	# The exact conditions, one at a time, on one run that has the line.
@@ -2882,6 +2900,7 @@ func _test_consequence_lines() -> void:
 	var sim := ShiftSim.new(content, 42)
 	var all_ok := true
 	var unnamed_seen := 0
+	var mira_denials := 0
 	for d in SLICE_DAYS:
 		sim.start_shift()
 		var vg: Dictionary = levels[sim.calibration_id()]
@@ -2890,14 +2909,24 @@ func _test_consequence_lines() -> void:
 				all_ok = _check_soft(sim.consequence_line(sim.conclude(c)) == "", "day %d: a concluded file has no consequence line" % sim.day) and all_ok
 				continue
 			var v := Rules.correct_verdict(c, sim.shift["rules"])
+			var would_kill := sim.years_left(c) > 0.0 and sim.years_after(c, "approve") <= 0.0  # before the stamp
 			var e := sim.decide(c, v)
 			var got := sim.consequence_line(e)
 			var want := ""
 			if c["named"]:
-				want = sim.named_glass_line("mira") if v == "approve" else String(mira["summary_denied"]).replace("{name}", String(mira["name"]))
+				# INTENT CHANGE (2026-12-16, backlog "Mercy gets an answer, words"; QA and code reviewer signed): the
+				# expected denial line is the one for her n-th denial of the run, counted here; still an exact match.
+				if v == "deny":
+					mira_denials += 1
+				var denied_lines: Array = [mira["summary_denied"]] + (mira["summary_denied_again"] as Array)
+				want = sim.named_glass_line("mira") if v == "approve" else String(denied_lines[mini(mira_denials, denied_lines.size()) - 1]).replace("{name}", String(mira["name"]))
 			else:
 				unnamed_seen += 1
 				var raw := String(vg["died"]) if bool(e["killed"]) else (String(vg["approved"][e["request"]]) if v == "approve" else String(vg["denied"]))
+				# INTENT CHANGE (2026-12-17, backlog "A line for a stranger saved by a DENY"; QA and code reviewer signed):
+				# a DENY that saved a stranger's life reads that shift's spared line, if any; still an exact match.
+				if v == "deny" and would_kill and String(c.get("cameo", "")) == "":
+					raw = String(vg.get("spared", {}).get(str(sim.day), raw))
 				want = raw.replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
 				all_ok = _check_soft(got.contains(String(c["name"])), "day %d: unnamed consequence names %s" % [sim.day, c["name"]]) and all_ok
 			all_ok = _check_soft(got != "" and got == want and not got.contains("{"), "day %d %s %s: consequence line '%s'" % [sim.day, c["id"], v, got.left(40)]) and all_ok
@@ -2945,6 +2974,163 @@ func _test_consequence_lines() -> void:
 			early_ok = early_ok and not r.named_gone("mira") and r.named_summary_line("mira") != last_s
 	check(r.named_gone("mira") and early_ok, "rules-follower: Mira alive through shift 6, gone after shift 7")
 	check(r.named_summary_line("mira") == last_s, "rules-follower: shift 7's summary line is her death line")
+
+
+## 2026-12-16 daily panel: a DENY that saved a stranger's life (approving would have spent their last years)
+## has its own line under the stamp on shifts 5-7; everyone else keeps the everyday denied line; the Glass
+## never shows it; words only.
+func _test_spared_lines() -> void:
+	var levels: Dictionary = content["glass"]["levels"]
+	var texts := {
+		5: "The price was every year {name} had left. They go home with all of them.",
+		6: "Approved, {name}'s number would read zero. It is still counting.",
+		7: "{name} would be dead by now. They are at home, complaining about you.",
+	}
+	check(levels["years"]["spared"] == {"5": texts[5], "6": texts[6]} and levels["truth"]["spared"] == {"7": texts[7]}, "spared: narrative's three lines verbatim")
+	check(not levels["none"].has("spared") and not levels["retired"].has("spared"), "spared: no line before the years are known")
+	var bare := content.duplicate(true)
+	for id: String in bare["glass"]["levels"]:
+		bare["glass"]["levels"][id].erase("spared")
+	var hits := {}
+	var early := 0  # lethal files denied before shift 5: the everyday line
+	var carried := 0  # last stranger of shift 4 was saved: shift 5's Glass keeps the everyday line
+	var ok := true
+	var glass_ok := true
+	var same_ok := true
+	for sd in 40:
+		var sim := ShiftSim.new(content, sd)
+		var twin := ShiftSim.new(bare, sd)  # without the lines: same verdicts, scores, slips and deal
+		var last_spared := false
+		var last_name := ""
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			twin.start_shift()
+			var vg: Dictionary = levels[sim.calibration_id()]
+			if sim.day == 5 and last_spared:
+				carried += 1
+				glass_ok = _check_soft(sim.glass_denied_line() == String(vg["denied"]).replace("{name}", last_name), "spared: seed %d, shift 5's first Glass keeps the everyday line" % sd) and glass_ok
+			for i in sim.cases.size():
+				var c: Dictionary = sim.cases[i]
+				var lethal := sim.years_left(c) > 0.0 and sim.years_after(c, "approve") <= 0.0
+				var stranger := not bool(c["named"]) and String(c.get("cameo", "")) == ""
+				var state := sim.rng.state
+				var e := sim.decide(c, "deny")
+				var got := sim.consequence_line(e)
+				ok = ok and sim.rng.state == state and bool(e["spared"]) == (lethal and stranger)
+				var te := twin.decide(twin.cases[i], "deny")
+				same_ok = same_ok and e == te and sim.citation(e) == twin.citation(te)
+				if bool(c["named"]):
+					continue
+				var everyday := String(vg["denied"]).replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
+				ok = _check_soft(twin.consequence_line(te) == everyday, "spared: without the data the everyday line shows") and ok
+				glass_ok = _check_soft(sim.glass_denied_line() == everyday, "spared: the Glass keeps the everyday line (seed %d day %d)" % [sd, sim.day]) and glass_ok
+				last_spared = lethal and stranger
+				last_name = String(c["name"])
+				var want := everyday
+				if lethal and stranger and texts.has(sim.day):
+					want = String(texts[sim.day]).replace("{name}", String(c["name"]))
+					hits[sim.day] = int(hits.get(sim.day, 0)) + 1
+				elif lethal and stranger:
+					early += 1
+				ok = _check_soft(got == want, "spared: seed %d day %d %s reads '%s'" % [sd, sim.day, c["name"], got]) and ok
+			sim.choose_directive("comply")
+			twin.choose_directive("comply")
+			sim.end_shift()
+			twin.end_shift()
+		same_ok = same_ok and sim.scores == twin.scores and sim.flags == twin.flags
+	check(ok and int(hits.get(5, 0)) > 0 and int(hits.get(6, 0)) > 0 and int(hits.get(7, 0)) > 0, "spared: exactly the strangers saved on shifts 5, 6, 7 read that shift's line (%s)" % hits)
+	check(early > 0, "spared: strangers saved before shift 5 keep the everyday line (%d)" % early)
+	check(glass_ok and carried > 0, "spared: the Glass never shows it, also not on shift 5 for a file denied on shift 4 (%d)" % carried)
+	check(same_ok, "spared: words only, same verdicts, slips and scores without the lines")
+	# The same lethal file: an approval is a death, not a rescue; a cameo and a named citizen keep their own lines.
+	for day_n: int in texts:
+		var s := ShiftSim.new(content, 3)
+		for d in day_n:
+			s.start_shift()
+			if d < day_n - 1:
+				s.end_shift()
+		var base := {}
+		for c: Dictionary in s.cases:
+			if not bool(c["named"]):
+				base = c.duplicate(true)
+		base["cameo"] = ""
+		base["years_left"] = float(base["request"]["years_cost"])
+		var nell := base.duplicate(true)
+		nell["cameo"] = "nell"
+		nell["name"] = "Nell Lark"
+		var alive := base.duplicate(true)
+		alive["years_left"] = float(base["request"]["years_cost"]) + 0.5
+		check(s.consequence_line(s.decide(base, "deny")) == String(texts[day_n]).replace("{name}", String(base["name"])), "spared: day %d, a file at exactly its price is saved" % day_n)
+		var denied := String(levels[s.calibration_id()]["denied"])
+		check(s.consequence_line(s.decide(nell, "deny")) == denied.replace("{name}", "Nell Lark"), "spared: day %d, Nell keeps the everyday line" % day_n)
+		check(s.consequence_line(s.decide(alive, "deny")) == denied.replace("{name}", String(alive["name"])), "spared: day %d, half a year to spare keeps the everyday line" % day_n)
+		var mira := base.duplicate(true)
+		mira["named"] = true
+		mira["citizen"] = "mira"
+		s.named_years["mira"] = float(base["request"]["years_cost"])
+		var me := s.decide(mira, "deny")
+		check(s.approval_kills(mira) and not bool(me["spared"]) and s.consequence_line(me) == s.named_summary_line("mira"), "spared: day %d, Mira saved by a DENY keeps her own line" % day_n)
+		var dead := s.decide(base, "approve")
+		check(bool(dead["killed"]) and not bool(dead["spared"]), "spared: day %d, an approval is never a rescue" % day_n)
+
+
+## The spared line on the real desk, shifts 5-7, longest name, both text sizes: shown after the stamp on one
+## line inside the screen, the slip unchanged, the Glass on its everyday line, gone on Start over.
+func _test_desk_spared() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	var was_large: bool = GameSettings.large_text
+	for large: bool in [false, true]:
+		if GameSettings.large_text != large:
+			desk.handle_key(KEY_T)
+		for day_n: int in [5, 6, 7]:
+			desk.sim = ShiftSim.new(content, 3)
+			for d in day_n - 1:
+				desk.sim.start_shift()
+				desk.sim.end_shift()
+			desk._show_intro()
+			for c: Dictionary in desk.sim.cases:
+				if not bool(c["named"]):
+					c["cameo"] = ""
+					c["years_left"] = float(c["request"]["years_cost"])
+					c["name"] = _longest_stranger_name()
+			desk._begin_cases()
+			while bool(desk.sim.cases[desk.case_index]["named"]):
+				desk._stamp("deny")
+			desk._stamp("deny")
+			await process_frame
+			await process_frame
+			var e: Dictionary = desk.sim.history.back()
+			var lbl: Label = desk._consequence
+			var want := String(content["glass"]["levels"][desk.sim.calibration_id()]["spared"][str(day_n)]).replace("{name}", String(e["name"]))
+			var r := lbl.get_global_rect()
+			var w := lbl.get_theme_font("font").get_string_size(want, HORIZONTAL_ALIGNMENT_LEFT, -1, lbl.get_theme_font_size("font_size")).x
+			check(desk.shown_consequence() == want and lbl.get_line_count() == 1 and w <= r.size.x and r.end.x <= 1280.5 and r.end.y <= 720.5, "desk spared: shift %d, large text %s: the line shows whole (%.0f of %.0f px)" % [day_n, large, w, r.size.x])
+			check(desk._citation.visible == bool(e["cited"]), "desk spared: shift %d: the slip still follows the rules alone" % day_n)
+			desk._peek()
+			check(desk.shown_glass_denied() == desk.sim.glass_denied_line() and desk.shown_glass_denied().contains("goes home without"), "desk spared: shift %d: the Glass keeps its everyday line" % day_n)
+	desk.sim = ShiftSim.new(content, 5)
+	desk._show_intro()
+	check(desk.shown_consequence() == "", "desk spared: Start over clears the line")
+	if GameSettings.large_text != was_large:
+		desk.handle_key(KEY_T)
+	frame.queue_free()
+	await process_frame
+
+
+func _longest_stranger_name() -> String:
+	var font := ThemeDB.fallback_font
+	var best := ["", ""]
+	var keys := ["first_names", "last_names"]
+	for k in 2:
+		for n: String in content["citizens"][keys[k]]:
+			if font.get_string_size(n, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x > font.get_string_size(best[k], HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x:
+				best[k] = n
+	return "%s %s" % best
 
 
 ## Death slice 2b (2026-12-07): right after each stamp the status bar's right side shows what it did
@@ -3005,6 +3191,8 @@ func _test_desk_consequence() -> void:
 		for r: String in vg["approved"]:
 			lines.append(String(vg["approved"][r]).replace("{name}", long_name))
 		lines.append(String(vg["denied"]).replace("{name}", long_name))
+		for sp: Variant in (vg.get("spared", {}) as Dictionary).values():
+			lines.append(String(sp).replace("{name}", long_name))
 		lines.append(String(vg["died"]).replace("{name}", long_name))
 	var mira: Dictionary = content["citizens"]["named"][0]
 	for l: Variant in (mira["glass_after_approval"] as Array) + [mira["summary_denied"], mira["glass_death"]]:
@@ -4790,6 +4978,62 @@ func _test_cameo_summary() -> void:
 	await process_frame
 
 
+## Panel playthrough 12-16, top issue 2: Mira's denial line moves on each time she is denied, the same words on
+## the desk and on the end-of-shift card; plus the two reworded ending lines.
+func _test_mercy_words() -> void:
+	var mira: Dictionary = content["citizens"]["named"][0]
+	var again: Array = mira.get("summary_denied_again", [])
+	check(again == [
+		"{name} went home without it. She thanked you for looking.",
+		"{name} went home without it. She did not ask why.",
+		"{name} went home without it. She had kept her coat on.",
+	], "mercy: Mira's 2nd, 3rd and later denial lines verbatim")
+	var font := ThemeDB.fallback_font
+	var first_w := font.get_string_size(String(mira["summary_denied"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	var short := true
+	for l: Variant in again:
+		short = short and String(l).length() <= 90 and not String(l).contains("[") and not String(l).to_lower().contains("tomorrow") and font.get_string_size(String(l), HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x <= first_w
+	check(short, "mercy: the later lines are no wider than the first (whose fit is tested), no BBCode, no 'tomorrow'")
+	var all: Array[String] = []
+	for l: Variant in [mira["summary_denied"]] + again:
+		all.append(String(l).replace("{name}", String(mira["name"])))
+	# Deny her every shift; then with approvals on shifts 2 and 3 in between, which do not restart the count.
+	for kind: String in ["every shift", "approved on 2 and 3"]:
+		var sim := ShiftSim.new(content, 31)
+		var denials := 0
+		var ok := true
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			var deny := kind == "every shift" or not (sim.day in [2, 3])
+			var stamp_line := ""
+			for c: Dictionary in sim.cases:
+				var e := sim.decide(c, ("deny" if deny else "approve") if bool(c["named"]) else Rules.correct_verdict(c, sim.shift["rules"]))
+				if bool(c["named"]):
+					stamp_line = sim.consequence_line(e)
+			sim.choose_directive("comply")
+			sim.end_shift()
+			if not deny:
+				ok = ok and not (stamp_line in all) and not (sim.named_summary_lines()[0] in all)
+				continue
+			var want := all[mini(denials, all.size() - 1)]
+			denials += 1
+			ok = _check_soft(stamp_line == want and sim.named_summary_lines() == [want], "mercy (%s): day %d, denial %d reads '%s'" % [kind, sim.day, denials, want]) and ok
+		check(ok and denials == (SLICE_DAYS if kind == "every shift" else SLICE_DAYS - 2), "mercy (%s): the desk and the end-of-shift card share the line for that denial (%d)" % [kind, denials])
+		# A day's entry keeps its own line after later denials; a new run starts again at the first line.
+		for h: Dictionary in sim.history:
+			if bool(h["named"]) and int(h["day"]) == 1:
+				check(sim.consequence_line(h) == all[0], "mercy (%s): her day 1 denial still reads the first line at the end of the run" % kind)
+	# Without the list the first line repeats, as before.
+	var bare := content.duplicate(true)
+	(bare["citizens"]["named"][0] as Dictionary).erase("summary_denied_again")
+	var b := ShiftSim.new(bare, 31)
+	for d in 2:
+		b.start_shift()
+		_play_shift(b, "deny", false, "comply")
+	check(b.named_summary_lines() == [all[0]], "mercy: no later lines in the data, the first one repeats")
+	check(String(content["citizens"]["cameos"][0]["ending_fate"]) == "{name} sent the Bureau a drawing of the dome. Nobody ever filed it.", "mercy: Nell's fate line verbatim")
+
+
 ## Milestone 3 "Second named citizen", slice 2b-i-2 (2026-12-15): Nell's ending fate line (cameos
 ## ending_fate) in the ending card's recap, by her verdicts; plus QA 12-14: her deny line on a shift card
 ## where Mira has no line.
@@ -4936,6 +5180,66 @@ func _test_cameo_fate() -> void:
 	check(found, "cameo summary (desk): found a shift with her file and no Mira file")
 	desk.queue_free()
 	await process_frame
+
+
+## Strangers' names, slice 1 (panel playthrough 12-16, top issue 3): no two files of one shift share a name and
+## no stranger has a name the story uses. Only names move: the rest of the deal is the same.
+func _test_stranger_names() -> void:
+	var cit: Dictionary = content["citizens"]
+	var reserved: Array = cit.get("reserved_names", [])
+	# Every generator name a text mentions is reserved, so a new directive cannot bring the mix-up back.
+	var texts := JSON.stringify([cit["named"], cit.get("cameos", [])])
+	for key: String in content:
+		if key != "citizens":
+			texts += JSON.stringify(content[key])
+	for f: String in cit["first_names"]:
+		for l: String in cit["last_names"]:
+			if texts.contains("%s %s" % [f, l]):
+				check(reserved.has("%s %s" % [f, l]), "stranger names: '%s %s' is in a text, so it is reserved" % [f, l])
+	check(reserved.has("Ilie Stan") and texts.contains("Ilie Stan"), "stranger names: the shift 3 directive's citizen is reserved")
+	var open := content.duplicate(true)
+	open["citizens"].erase("reserved_names")
+	var unique := true
+	var apart := true
+	var same_deal := true
+	var stepped := 0
+	for sd in 200:
+		var sim := ShiftSim.new(content, sd)
+		var plain := ShiftSim.new(open, sd)
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			plain.start_shift()
+			var seen := {}
+			for i in sim.cases.size():
+				var c: Dictionary = sim.cases[i]
+				unique = _check_soft(not seen.has(c["name"]), "stranger names: seed %d day %d repeats %s" % [sd, sim.day, c["name"]]) and unique
+				seen[c["name"]] = true
+				apart = _check_soft(not reserved.has(c["name"]), "stranger names: seed %d day %d deals %s" % [sd, sim.day, c["name"]]) and apart
+				var a := c.duplicate()
+				var b: Dictionary = plain.cases[i].duplicate()
+				stepped += 1 if reserved.has(b["name"]) else 0
+				a.erase("name")
+				b.erase("name")
+				same_deal = same_deal and JSON.stringify(a) == JSON.stringify(b)
+			same_deal = same_deal and sim.rng.state == plain.rng.state
+			for s: ShiftSim in [sim, plain]:
+				for c: Dictionary in s.cases:
+					s.decide(c, Rules.correct_verdict(c, s.shift["rules"]))
+				s.choose_directive("comply")
+				s.end_shift()
+	check(unique, "stranger names: no name twice within a shift (200 seeds, 7 shifts)")
+	check(apart and stepped > 0, "stranger names: a reserved name is never dealt (it would be %d times)" % stepped)
+	check(same_deal, "stranger names: reserving a name changes only names, rng state included")
+	# The step itself, on a tiny name list: A X, A Y, B X, B Y.
+	var tiny := {"first_names": ["A", "B"], "last_names": ["X", "Y"], "reserved_names": ["B X"]}
+	var run := func(names: Array) -> Array:
+		var cases := names.map(func(n: String) -> Dictionary: return {"name": n, "named": n == "Mira"})
+		CaseGen._unique_names(tiny, cases)
+		return cases.map(func(c: Dictionary) -> String: return c["name"])
+	check(run.call(["A X", "Mira", "A X", "A Y"]) == ["A X", "Mira", "B Y", "A Y"], "stranger names: a repeat skips a later file's name and a reserved one")
+	check(run.call(["Mira", "Mira"]) == ["Mira", "Mira"], "stranger names: a named file is never renamed")
+	check(run.call(["B X", "B Y"]) == ["A X", "B Y"], "stranger names: a reserved name steps on, past the end of the list to its start")
+	check(run.call(["A X", "A X", "A X", "A X"]) == ["A X", "A Y", "B Y", "A X"], "stranger names: with no free name left the dealt one stays")
 
 
 func _test_cameo_child() -> void:
@@ -7542,7 +7846,9 @@ func _test_narrative_pass() -> void:
 	var kept := String(fate["by_wear"][0])
 	check(kept == "{name} kept her years. She never reached her mother's river. Some mornings she waves at the {glass}.", "narrative: Mira's untouched fate line verbatim")
 	check(String(fate["by_wear"][3]) == "{name} spent year after year at your desk. The balcony is very quiet now.", "narrative: Mira's nearly-gone fate line verbatim")
-	check(String(content["endings"]["roll_call"]["payoffs"]["d_quota"]["comply"]) == "You met the quota. Nobody at the Bureau ever said what the approvals cost.", "narrative: quota payoff verbatim")
+	# INTENT CHANGE (2026-12-16, backlog "Mercy gets an answer, words"; narrative, QA and code reviewer signed): "You met
+	# the quota" was untrue for a clerk who agreed and then denied everything. Expected string only.
+	check(String(content["endings"]["roll_call"]["payoffs"]["d_quota"]["comply"]) == "You agreed to meet the quota. Nobody at the Bureau ever said what the approvals cost.", "narrative: quota payoff verbatim")
 	# The roll call prints her years spent and left just above this line, so its words must fit the numbers
 	# (code reviewer + QA 12-15: "nearly every year" showed with 6.5 of 12 years left). Half-year steps = her costs.
 	var probe := ShiftSim.new(content, 3)
@@ -8141,6 +8447,138 @@ func _test_desk_hover_tilt() -> void:
 	check(desk._file_card.rotation_degrees == 0.0, "hover tilt: stays upright after Start over")
 	desk._stop_shake()
 	desk.queue_free()
+	await process_frame
+
+
+## Backlog "the tilted card's outline" (2026-12-17 panel): the leaning file keeps all four corners, outline
+## included, inside its clip at 1280 and 1680 px wide, and the file keeps the slot's full size.
+func _test_desk_file_outline() -> void:
+	for win: Vector2 in [Vector2(1280, 720), Vector2(1680, 1050)]:
+		var frame := Control.new()
+		frame.size = win
+		root.add_child(frame)
+		var desk: Control = load("res://scenes/main.tscn").instantiate()
+		frame.add_child(desk)
+		await process_frame
+		desk.sim = ShiftSim.new(Content.load_all(), 7)
+		desk._show_intro()
+		desk._begin_cases()
+		await _settle()
+		await _settle()
+		desk._card_tween.custom_step(5.0)  # the slide-in is over: the card is at rest
+		var slot: Rect2 = desk._file_slot.get_global_rect()
+		var clip: Rect2 = desk._file_clip.get_global_rect()
+		var at := "file outline, %d px wide" % int(win.x)
+		check(desk._file_card.get_global_rect().is_equal_approx(slot) and desk._shake.get_global_rect().is_equal_approx(slot), "%s: upright, the file still fills its whole slot" % at)
+		check(desk._file_clip.clip_contents and not desk._file_slot.clip_contents and desk._file_clip.is_ancestor_of(desk._file_card) and desk._file_clip.is_ancestor_of(desk._file_ghost) and not desk._shake.clip_contents and not desk._shake.get_parent().clip_contents, "%s: one clip cuts the file and its ghost" % at)
+		check(clip.is_equal_approx(slot.grow(desk.FILE_CLIP_REACH)), "%s: the clip reaches past the slot on every side" % at)
+		check(not clip.intersects(desk._approve.get_global_rect()) and not clip.intersects(desk._rules_text.get_global_rect()) and Rect2(Vector2.ZERO, win).encloses(clip), "%s: the clip stays off the stamps, the rules and the window's edge" % at)
+		for c: Control in [desk._file_clip, desk._shake, desk._shake.get_parent()]:
+			check(c.mouse_filter == Control.MOUSE_FILTER_IGNORE, "%s: the holders take no clicks" % at)
+		desk._tilt_card(true)
+		desk._tilt_tween.custom_step(desk.TILT_TIME + 0.01)
+		var t: Transform2D = desk._file_card.get_global_transform()
+		var size: Vector2 = desk._file_card.size
+		var inside := true
+		var past := false
+		for p: Vector2 in [Vector2.ZERO, Vector2(size.x, 0.0), size, Vector2(0.0, size.y)]:
+			var corner := t * p
+			inside = inside and clip.grow(-1.0).has_point(corner)  # 1 px spare for the line's soft edge
+			past = past or not slot.grow(1.0).has_point(corner)
+		check(past, "%s: the leaning corners do leave the slot (the next check is not vacuous)" % at)
+		check(inside, "%s: all four leaning corners stay inside the clip" % at)
+		desk._stop_tilt()
+		frame.queue_free()
+		await process_frame
+
+
+## Backlog "Tilted file outline and Glass words", part 1: the Glass button's words stay readable while it is disabled
+## (the look is spent, or the stamps are locked), at both text sizes, on its unchanged pale box.
+func _test_glass_button_contrast() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 7)
+	desk._show_intro()
+	desk._begin_cases()
+	var plain := Button.new()
+	root.add_child(plain)
+	var b: Button = desk._glass_btn
+	check(b.get_theme_stylebox("disabled") == plain.get_theme_stylebox("disabled") and b.get_theme_color("font_color") == plain.get_theme_color("font_color"), "Glass button: the pale disabled box and the enabled words keep the engine's look")
+	var box := b.get_theme_stylebox("disabled") as StyleBoxFlat
+	var under: Color = GameSkin.BG.lerp(Color(box.bg_color, 1.0), box.bg_color.a)  # the box is see-through: what the eye gets
+	var on_box := func(ink: Color) -> float: return _contrast(under.lerp(Color(ink, 1.0), ink.a), under)
+	check(on_box.call(plain.get_theme_color("font_disabled_color")) < 2.0, "Glass button: the engine's disabled words were unreadable here (the next checks are not vacuous)")
+	var was_large := GameSettings.large_text
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		desk._fit_texts()
+		desk.sim.peeked_this_shift = false
+		desk._set_desk_enabled(false)
+		var locked: float = on_box.call(b.get_theme_color("font_disabled_color"))
+		check(b.disabled and b.get_draw_mode() == BaseButton.DRAW_DISABLED and locked >= 4.5, "Glass button, large %s: locked but unspent reads >= 4.5:1 (%.1f)" % [large, locked])
+		desk._set_desk_enabled(true)
+		check(not b.disabled, "Glass button, large %s: open again before the look (the next check is not vacuous)" % large)
+		desk._peek()
+		var spent: float = on_box.call(b.get_theme_color("font_disabled_color"))
+		check(b.disabled and b.text.contains("seen today") and spent >= 4.5, "Glass button, large %s: the spent look reads >= 4.5:1 (%.1f)" % [large, spent])
+	GameSettings.large_text = was_large
+	plain.queue_free()
+	desk.queue_free()
+	await process_frame
+
+
+## Backlog "Tilted file outline and Glass words", part 2: without a portrait the Glass words keep PAD from the
+## panel's edges, for every line and the quiet text, without getting smaller. (The outline part waits for the panel.)
+func _test_glass_words_pad() -> void:
+	var content := Content.load_all()
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	desk._begin_cases()
+	await process_frame
+	var was_large := GameSettings.large_text
+	var lines: Array[String] = [""]
+	for id: String in content["glass"]["levels"]:
+		var lv: Dictionary = content["glass"]["levels"][id]
+		for line: Variant in lv["approved"].values() + lv["idle"]:
+			lines.append(String(content["glass"]["yesterday_cue"]) + String(line).replace("{name}", "Bartholomew Featherstone"))
+	for lv: Dictionary in content["calibration"]["levels"]:
+		lines.append(String(lv["glass_peek"]))
+	check(lines.size() > 10, "Glass words: the walk sees the lines (%d)" % lines.size())
+	var gl: Label = desk._glass_text
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		var padded := true
+		var same := true
+		var fits := true
+		for line in lines:
+			for denied: String in ["", "x"]:
+				desk._refresh_glass(line, -1.0, denied)
+				desk._fit_texts()
+				var r := gl.get_rect()
+				padded = padded and is_equal_approx(r.position.x, desk.PAD) and is_equal_approx(r.end.x, desk._glass_view.size.x - desk.PAD)
+				var size := gl.get_theme_font_size("font_size")
+				var room: float = desk._glass_view.size.y - (desk.GLASS_DENIED_H if denied != "" else 0.0)
+				fits = _check_soft(gl.get_line_count() * gl.get_line_height() <= room, "Glass words, large %s: '%s' fits %.0f px" % [large, line.left(30), room]) and fits
+				gl.offset_left = 0.0
+				gl.offset_right = 0.0
+				desk._fit_texts()
+				same = _check_soft(gl.get_theme_font_size("font_size") == size, "Glass words, large %s: '%s' is as large as without the PAD" % [large, line.left(30)]) and same
+		check(padded, "Glass words, large %s: PAD at both sides without a portrait" % large)
+		check(fits, "Glass words, large %s: every line still fits the Glass" % large)
+		check(same, "Glass words, large %s: the PAD costs no text size" % large)
+	desk._refresh_glass("A line.", 0.5)
+	check(gl.offset_left >= desk._glass_portrait.offset_right + desk.PAD - 0.5 and gl.offset_right == -desk.PAD, "Glass words: beside a portrait they keep clear of it, as before")
+	GameSettings.large_text = was_large
+	desk._stop_shake()
+	frame.queue_free()
 	await process_frame
 
 

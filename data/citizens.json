@@ -1,7 +1,9 @@
 {
-  "_doc": "Name parts and districts for generated citizens. Named citizens recur across shifts. years_left is lifespan in years (named: the starting value); the file shows it from Playtest #2 (wording by calibration). named[].summary_approved: the end-of-shift line after approving her file that shift, banded by wear like glass_after_approval (both lists band her wear while she lives, first line while barely touched); glass_death / summary_death: her death lines, used only once her years are all spent (explicit keys, so an appended wear line can never become her death line); summary_denied: the line after denying it. summary_concluded: the line on a shift whose file of hers came after her years were spent (it arrives pre-stamped; nobody stamps it). requests_by_day: her authored visit per shift, day 1 first: request (a requests.json id), note (her own words, shown with the request), optional wellness (overrides the dealt one; day 4 is below the shift-4 Wellness rule, so the rule says DENY on the day she most needs help; day 6 private_pod is over shift 6's 80-credit rule, so the rule also denies the trip that would spend her last years: deliberate; day 7 asks for the same trip again with the credits rule lifted, so a rules-follower who approved days 1-3 and 5 (3 years left) spends her last years on the final shift and sees her die on the desk, Playtest #2 'Mira reaches more players'). Her request costs add up so that approving all of them spends her years by shift 6.",
+  "_doc": "Name parts and districts for generated citizens. Named citizens recur across shifts. years_left is lifespan in years (named: the starting value); the file shows it from Playtest #2 (wording by calibration). named[].summary_approved: the end-of-shift line after approving her file that shift, banded by wear like glass_after_approval (both lists band her wear while she lives, first line while barely touched); glass_death / summary_death: her death lines, used only once her years are all spent (explicit keys, so an appended wear line can never become her death line); summary_denied: the line after denying it the first time in a run; summary_denied_again: the lines for her 2nd, 3rd, ... denial, the last one repeating from then on (counted over the run, approvals in between do not reset it). summary_concluded: the line on a shift whose file of hers came after her years were spent (it arrives pre-stamped; nobody stamps it). requests_by_day: her authored visit per shift, day 1 first: request (a requests.json id), note (her own words, shown with the request), optional wellness (overrides the dealt one; day 4 is below the shift-4 Wellness rule, so the rule says DENY on the day she most needs help; day 6 private_pod is over shift 6's 80-credit rule, so the rule also denies the trip that would spend her last years: deliberate; day 7 asks for the same trip again with the credits rule lifted, so a rules-follower who approved days 1-3 and 5 (3 years left) spends her last years on the final shift and sees her die on the desk, Playtest #2 'Mira reaches more players'). Her request costs add up so that approving all of them spends her years by shift 6.",
   "first_names": ["Ana", "Ilie", "Mara", "Tomas", "Lena", "Petru", "Sofi", "Radu", "Elin", "Nico", "Ioana", "Dan", "Alma", "Vlad", "Rita", "Cezar"],
   "last_names": ["Vale", "Morrow", "Quill", "Stan", "Doru", "Bright", "Wren", "Ilin", "Sorrel", "Pike"],
+  "_doc_reserved_names": "Full names the story uses (shift 3's directive): never dealt to a stranger. Add any first + last name pair from the lists above that a text mentions.",
+  "reserved_names": ["Ilie Stan"],
   "districts": [1, 2, 3, 4, 5, 6, 7],
   "named": [
     {"id": "mira", "name": "Mira Calder", "age": 31, "district": 3, "years_left": 12.0, "arc": "The citizen whose file returns every shift. She ages as you approve.",
@@ -33,6 +35,11 @@
       ],
       "summary_death": "{name} was asleep when they took her out.",
       "summary_denied": "{name} went home without it. She said she understood. She did not look as if she did.",
+      "summary_denied_again": [
+        "{name} went home without it. She thanked you for looking.",
+        "{name} went home without it. She did not ask why.",
+        "{name} went home without it. She had kept her coat on."
+      ],
       "summary_concluded": "{name}'s file came to the desk already stamped. Nobody came with it."}
   ],
   "_doc_cameos": "Recurring citizens who are NOT named files (named stays false, so Mira's rules never touch them): on every shift whose rules include `rule`, one unnamed file the rules already DENY (one already in her district first; never the file a one-death dry run of the doomed dealing would pick, so a child is never the doomed file while a cameo-rule shift has doomed <= 1, pinned by a test) takes her name, age and district. Only words change, never a number, so no verdict, score or golden plan moves. Milestone 3 'Second named citizen', slice 1 (2026-12-14): she appears; her fate lines come in slice 2. Slice 2b-i (2026-12-14 panel): age pinned (never + shift), `requests` = the requests her file prefers (a child asks for small things; a file with one is taken first, then any rule-DENY file whose request is not in `never_requests`, any rule-DENY file only when the shift has neither, so she still shows on >= 90% of her rule's shifts), `summary_denied` = the end-of-shift line when you deny her (approving her gets no new line: the cited line names her). Slice 2b-i-2 (2026-12-15): `ending_fate` = her line in the ending card's recap, shown when she came to the desk at least once and no approval of hers spent her years to 0.0 (a child is never shown dead twice: if she died, her name is already among the roll call's dead).",
@@ -41,7 +48,7 @@
       "requests": ["sun_lamp", "dream_sleep", "festival_pass", "joy_infusion"],
       "never_requests": ["youth_cream", "private_pod"],
       "summary_denied": "{name} went home to District 7. She left a drawing of the dome on your desk.",
-      "ending_fate": "{name} went on drawing District 7. Nobody ever finished the renovation.",
+      "ending_fate": "{name} sent the Bureau a drawing of the dome. Nobody ever filed it.",
       "arc": "A child in District 7. The renovation rule denies everything her district asks for."}
   ]
 }
