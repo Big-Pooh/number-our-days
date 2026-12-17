@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The button under the Glass is now easy to read when it cannot be pressed ("seen today", or while a card is up); its words were pale grey on grey. The words inside the Glass keep a small margin from the panel's edges.
 - From shift 5 on, saying DENY to a stranger whose request would have taken their last years now says so under the stamp, in a different line on each of the last three shifts (shift 6: "Approved, {name}'s number would read zero. It is still counting."). Words only: scores, slips and the Glass are unchanged.
 - Saying DENY to Mira again no longer repeats one sentence: the second, third and later times have their own lines, on the desk and on the end-of-shift card ("Mira Calder went home without it. She thanked you for looking."). Two ending lines reworded so they are always true: Nell Lark "sent the Bureau a drawing of the dome. Nobody ever filed it.", and agreeing to the quota reads "You agreed to meet the quota."
 - Once Mira is gone, her small tag ("Concluded: Mira Calder", later "Dead: Mira Calder") has its own place in the top line, between the window and your clock; before, it covered the lamp and, on the last shift, "Your own years: n".

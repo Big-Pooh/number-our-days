@@ -254,6 +254,12 @@ static func style_button(b: Button) -> void:
 	b.add_theme_font_size_override("font_size", BUTTON_FONT)
 
 
+## The Glass button: only its disabled words change (the look is spent, or the desk is locked). The engine's pale
+## disabled box stays; its pale grey words on it were about 1.4:1, ink is readable (tested >= 4.5:1).
+static func style_glass_button(b: Button) -> void:
+	b.add_theme_color_override("font_disabled_color", INK)
+
+
 ## The game's Theme, built in code and applied at the desk root (desk._build_ui). The desk's plain panels take
 ## their box from it. style_label/style_rich/style_button still set ink and size per node, so a widget built
 ## before it joins the tree (and anything outside the desk) looks the same. The desk panels SHARE the Theme's

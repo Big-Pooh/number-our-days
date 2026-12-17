@@ -508,6 +508,7 @@ func _build_ui() -> void:
 	_glass_portrait.offset_bottom = GLASS_PORTRAIT_SIZE.y / 2.0
 	_glass_view.add_child(_glass_portrait)
 	_glass_btn = _button("", _peek)  # words set at shift start (ShiftSim.glass_button_label)
+	GameSkin.style_glass_button(_glass_btn)
 	right.add_child(_glass_btn)
 
 	# The bottom row: first, right under the file column, what the last stamp did (ShiftSim.consequence_line)
@@ -1535,9 +1536,9 @@ func _refresh_glass(text: String, portrait_wear := -1.0, denied := "", portrait_
 	_glass_portrait.dead = portrait_dead
 	if portrait_wear >= 0.0:
 		_glass_portrait.set_wear(portrait_wear)
-	# Keep the words clear of the portrait.
-	_glass_text.offset_left = (GLASS_PORTRAIT_SIZE.x + PAD * 2.0) if _glass_portrait.visible else 0.0
-	_glass_text.offset_right = -PAD if _glass_portrait.visible else 0.0
+	# Keep the words clear of the portrait and of the panel's edges.
+	_glass_text.offset_left = (GLASS_PORTRAIT_SIZE.x + PAD * 2.0) if _glass_portrait.visible else float(PAD)
+	_glass_text.offset_right = -PAD
 	_glass_denied.text = denied
 	_glass_denied.visible = denied != ""
 	_glass_text.offset_bottom = -GLASS_DENIED_H if _glass_denied.visible else 0.0
