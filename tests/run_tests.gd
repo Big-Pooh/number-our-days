@@ -5176,7 +5176,7 @@ func _test_stranger_names() -> void:
 	var cit: Dictionary = content["citizens"]
 	var reserved: Array = cit.get("reserved_names", [])
 	# Every generator name a text mentions is reserved, so a new directive cannot bring the mix-up back.
-	var texts := ""
+	var texts := JSON.stringify([cit["named"], cit.get("cameos", [])])
 	for key: String in content:
 		if key != "citizens":
 			texts += JSON.stringify(content[key])
@@ -5217,7 +5217,7 @@ func _test_stranger_names() -> void:
 				s.end_shift()
 	check(unique, "stranger names: no name twice within a shift (200 seeds, 7 shifts)")
 	check(apart and stepped > 0, "stranger names: a reserved name is never dealt (it would be %d times)" % stepped)
-	check(same_deal, "stranger names: only the name changes, with no rng draw")
+	check(same_deal, "stranger names: reserving a name changes only names, rng state included")
 	# The step itself, on a tiny name list: A X, A Y, B X, B Y.
 	var tiny := {"first_names": ["A", "B"], "last_names": ["X", "Y"], "reserved_names": ["B X"]}
 	var run := func(names: Array) -> Array:
@@ -5225,6 +5225,7 @@ func _test_stranger_names() -> void:
 		CaseGen._unique_names(tiny, cases)
 		return cases.map(func(c: Dictionary) -> String: return c["name"])
 	check(run.call(["A X", "Mira", "A X", "A Y"]) == ["A X", "Mira", "B Y", "A Y"], "stranger names: a repeat skips a later file's name and a reserved one")
+	check(run.call(["Mira", "Mira"]) == ["Mira", "Mira"], "stranger names: a named file is never renamed")
 	check(run.call(["B X", "B Y"]) == ["A X", "B Y"], "stranger names: a reserved name steps on, past the end of the list to its start")
 	check(run.call(["A X", "A X", "A X", "A X"]) == ["A X", "A Y", "B Y", "A X"], "stranger names: with no free name left the dealt one stays")
 
