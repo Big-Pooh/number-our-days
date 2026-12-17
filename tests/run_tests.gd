@@ -8433,7 +8433,9 @@ func _test_glass_words_pad() -> void:
 	for id: String in content["glass"]["levels"]:
 		var lv: Dictionary = content["glass"]["levels"][id]
 		for line: Variant in lv["approved"].values() + lv["idle"]:
-			lines.append(String(line).replace("{name}", "Bartholomew Featherstone"))
+			lines.append(String(content["glass"]["yesterday_cue"]) + String(line).replace("{name}", "Bartholomew Featherstone"))
+	for lv: Dictionary in content["calibration"]["levels"]:
+		lines.append(String(lv["glass_peek"]))
 	check(lines.size() > 10, "Glass words: the walk sees the lines (%d)" % lines.size())
 	var gl: Label = desk._glass_text
 	for large: bool in [false, true]:
