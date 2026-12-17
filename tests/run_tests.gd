@@ -8470,7 +8470,7 @@ func _test_desk_file_outline() -> void:
 		var clip: Rect2 = desk._file_clip.get_global_rect()
 		var at := "file outline, %d px wide" % int(win.x)
 		check(desk._file_card.get_global_rect().is_equal_approx(slot) and desk._shake.get_global_rect().is_equal_approx(slot), "%s: upright, the file still fills its whole slot" % at)
-		check(desk._file_clip.clip_contents and not desk._file_slot.clip_contents and desk._file_clip.is_ancestor_of(desk._file_card) and desk._file_clip.is_ancestor_of(desk._file_ghost), "%s: one clip cuts the file and its ghost" % at)
+		check(desk._file_clip.clip_contents and not desk._file_slot.clip_contents and desk._file_clip.is_ancestor_of(desk._file_card) and desk._file_clip.is_ancestor_of(desk._file_ghost) and not desk._shake.clip_contents and not desk._shake.get_parent().clip_contents, "%s: one clip cuts the file and its ghost" % at)
 		check(clip.is_equal_approx(slot.grow(desk.FILE_CLIP_REACH)), "%s: the clip reaches past the slot on every side" % at)
 		check(not clip.intersects(desk._approve.get_global_rect()) and not clip.intersects(desk._rules_text.get_global_rect()) and Rect2(Vector2.ZERO, win).encloses(clip), "%s: the clip stays off the stamps, the rules and the window's edge" % at)
 		for c: Control in [desk._file_clip, desk._shake, desk._shake.get_parent()]:
