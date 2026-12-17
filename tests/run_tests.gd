@@ -113,6 +113,7 @@ func _run() -> void:
 	await _test_desk_shake()
 	await _test_desk_hover_tilt()
 	await _test_glass_button_contrast()
+	await _test_glass_words_pad()
 	await _test_desk_pip_legend()
 	await _test_desk_pip_shapes()
 	await _test_skin()
@@ -8410,6 +8411,57 @@ func _test_glass_button_contrast() -> void:
 	GameSettings.large_text = was_large
 	plain.queue_free()
 	desk.queue_free()
+	await process_frame
+
+
+## Backlog "Tilted file outline and Glass words", part 2: without a portrait the Glass words keep PAD from the
+## panel's edges, for every line and the quiet text, without getting smaller. (The outline part waits for the panel.)
+func _test_glass_words_pad() -> void:
+	var content := Content.load_all()
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	desk._begin_cases()
+	await process_frame
+	var was_large := GameSettings.large_text
+	var lines: Array[String] = [""]
+	for id: String in content["glass"]["levels"]:
+		var lv: Dictionary = content["glass"]["levels"][id]
+		for line: Variant in lv["approved"].values() + lv["idle"]:
+			lines.append(String(line).replace("{name}", "Bartholomew Featherstone"))
+	check(lines.size() > 10, "Glass words: the walk sees the lines (%d)" % lines.size())
+	var gl: Label = desk._glass_text
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		var padded := true
+		var same := true
+		var fits := true
+		for line in lines:
+			for denied: String in ["", "x"]:
+				desk._refresh_glass(line, -1.0, denied)
+				desk._fit_texts()
+				var r := gl.get_rect()
+				padded = padded and is_equal_approx(r.position.x, desk.PAD) and is_equal_approx(r.end.x, desk._glass_view.size.x - desk.PAD)
+				var size := gl.get_theme_font_size("font_size")
+				var room: float = desk._glass_view.size.y - (desk.GLASS_DENIED_H if denied != "" else 0.0)
+				fits = _check_soft(gl.get_line_count() * gl.get_line_height() <= room, "Glass words, large %s: '%s' fits %.0f px" % [large, line.left(30), room]) and fits
+				gl.offset_left = 0.0
+				gl.offset_right = 0.0
+				desk._fit_texts()
+				same = _check_soft(gl.get_theme_font_size("font_size") == size, "Glass words, large %s: '%s' is as large as without the PAD" % [large, line.left(30)]) and same
+		check(padded, "Glass words, large %s: PAD at both sides without a portrait" % large)
+		check(fits, "Glass words, large %s: every line still fits the Glass" % large)
+		check(same, "Glass words, large %s: the PAD costs no text size" % large)
+	desk._refresh_glass("A line.", 0.5)
+	check(gl.offset_left >= desk._glass_portrait.offset_right + desk.PAD - 0.5 and gl.offset_right == -desk.PAD, "Glass words: beside a portrait they keep clear of it, as before")
+	GameSettings.large_text = was_large
+	desk._stop_shake()
+	frame.queue_free()
 	await process_frame
 
 
