@@ -40,6 +40,9 @@ const SLIP_FONT_LARGE := 19
 const BUTTON_FONT_LARGE := 22
 const LEGEND_FONT_LARGE := 18
 
+## The live Glass button: how much INK its box carries in each state (style_glass_button).
+const GLASS_BUTTON_INK: Dictionary[String, float] = {"normal": 0.75, "hover": 0.88, "pressed": 1.0, "hover_pressed": 1.0}
+
 ## Title screen (title_screen.gd keeps its names as aliases): the pastel dome and its buttons.
 const TITLE_SKY_TOP := Color("#f6d6df")
 const TITLE_SKY_BOTTOM := BG  ## on purpose: the title sky fades into the desk paper
@@ -255,10 +258,16 @@ static func style_button(b: Button) -> void:
 	b.add_theme_font_size_override("font_size", BUTTON_FONT)
 
 
-## The Glass button: only its disabled words change (the look is spent, or the desk is locked). The engine's pale
-## disabled box stays; its pale grey words on it were about 1.4:1, ink is readable (tested >= 4.5:1).
+## The Glass button. Spent or locked: the engine's pale box stays, its words turn ink (the engine's were about
+## 1.4:1). Live: the engine's words stay, its see-through boxes get more ink, darker when hovered and darkest when
+## pressed, so every state reads >= 4.5:1 (tested; before: 3.8 live, 3.4 hovered) and looks switched on.
 static func style_glass_button(b: Button) -> void:
 	b.add_theme_color_override("font_disabled_color", INK)
+	for state: String in GLASS_BUTTON_INK:
+		# hover_pressed has no engine box (the engine draws pressed instead), so it starts from pressed.
+		var look := b.get_theme_stylebox("pressed" if state == "hover_pressed" else state).duplicate() as StyleBoxFlat
+		look.bg_color = Color(INK, GLASS_BUTTON_INK[state])
+		b.add_theme_stylebox_override(state, look)
 
 
 ## The game's Theme, built in code and applied at the desk root (desk._build_ui). The desk's plain panels take
