@@ -112,6 +112,7 @@ func _run() -> void:
 	await _test_desk_sealed_room()
 	await _test_desk_shake()
 	await _test_desk_hover_tilt()
+	await _test_glass_button_contrast()
 	await _test_desk_pip_legend()
 	await _test_desk_pip_shapes()
 	await _test_skin()
@@ -8371,6 +8372,43 @@ func _test_desk_hover_tilt() -> void:
 	await process_frame
 	check(desk._file_card.rotation_degrees == 0.0, "hover tilt: stays upright after Start over")
 	desk._stop_shake()
+	desk.queue_free()
+	await process_frame
+
+
+## Backlog "Tilted file outline and Glass words", part 1: the Glass button's words stay readable while it is disabled
+## (the look is spent, or the stamps are locked), at both text sizes, on its unchanged pale box.
+func _test_glass_button_contrast() -> void:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var desk := packed.instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 7)
+	desk._show_intro()
+	desk._begin_cases()
+	var plain := Button.new()
+	root.add_child(plain)
+	var b: Button = desk._glass_btn
+	check(b.get_theme_stylebox("disabled") == plain.get_theme_stylebox("disabled") and b.get_theme_color("font_color") == plain.get_theme_color("font_color"), "Glass button: the pale disabled box and the enabled words keep the engine's look")
+	var box := b.get_theme_stylebox("disabled") as StyleBoxFlat
+	var under: Color = GameSkin.BG.lerp(Color(box.bg_color, 1.0), box.bg_color.a)  # the box is see-through: what the eye gets
+	var on_box := func(ink: Color) -> float: return _contrast(under.lerp(Color(ink, 1.0), ink.a), under)
+	check(on_box.call(plain.get_theme_color("font_disabled_color")) < 2.0, "Glass button: the engine's disabled words were unreadable here (the next checks are not vacuous)")
+	var was_large := GameSettings.large_text
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		desk._fit_texts()
+		desk.sim.peeked_this_shift = false
+		desk._set_desk_enabled(false)
+		var locked: float = on_box.call(b.get_theme_color("font_disabled_color"))
+		check(b.disabled and b.get_draw_mode() == BaseButton.DRAW_DISABLED and locked >= 4.5, "Glass button, large %s: locked but unspent reads >= 4.5:1 (%.1f)" % [large, locked])
+		desk._set_desk_enabled(true)
+		check(not b.disabled, "Glass button, large %s: open again before the look (the next check is not vacuous)" % large)
+		desk._peek()
+		var spent: float = on_box.call(b.get_theme_color("font_disabled_color"))
+		check(b.disabled and b.text.contains("seen today") and spent >= 4.5, "Glass button, large %s: the spent look reads >= 4.5:1 (%.1f)" % [large, spent])
+	GameSettings.large_text = was_large
+	plain.queue_free()
 	desk.queue_free()
 	await process_frame
 
