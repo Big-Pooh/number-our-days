@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The button under the Glass no longer looks switched off while you can still use it: its box is darker, so the words read clearly, and it darkens again under the mouse.
 - The file on your desk keeps its whole outline when it leans under the mouse; before, parts of the border were cut off on all four sides.
 - Internal: the tests now hold that turning kind late can still work (from shift 3 nearly always, from shift 5 sometimes, if you obey the Board). No change on screen.
 - Two strangers in one shift no longer have the same name, and nobody at your desk is called Ilie Stan, the citizen in shift 3's directive. A name can still come back on a later shift.
