@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Internal: the tests now hold that turning kind late can still work (from shift 3 nearly always, from shift 5 sometimes, if you obey the Board). No change on screen.
 - Two strangers in one shift no longer have the same name, and nobody at your desk is called Ilie Stan, the citizen in shift 3's directive. A name can still come back on a later shift.
 - The button under the Glass is now easy to read when it cannot be pressed ("seen today", or while a card is up); its words were pale grey on grey. The words inside the Glass keep a small margin from the panel's edges.
 - From shift 5 on, saying DENY to a stranger whose request would have taken their last years now says so under the stamp, in a different line on each of the last three shifts (shift 6: "Approved, {name}'s number would read zero. It is still counting."). Words only: scores, slips and the Glass are unchanged.
