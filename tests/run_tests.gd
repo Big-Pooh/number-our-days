@@ -46,6 +46,7 @@ func _run() -> void:
 	_test_sim()
 	_test_citations()
 	_test_endings_reachable()
+	_test_endings_known_pure()
 	_test_golden_replay()
 	_test_balance_pass()
 	_test_endings_honesty()
@@ -114,6 +115,7 @@ func _run() -> void:
 	await _test_desk_hover_tilt()
 	await _test_desk_file_outline()
 	await _test_glass_button_contrast()
+	await _test_glass_button_live()
 	await _test_glass_words_pad()
 	await _test_desk_pip_legend()
 	await _test_desk_pip_shapes()
@@ -181,6 +183,7 @@ func _run() -> void:
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
+	_test_names_run_wide()
 	await _test_desk_roll_words()
 	await _test_sky_alone_enter()
 	_test_ending_polish_texts()
@@ -610,15 +613,25 @@ func play(seed_value: int, stamp_policy: String, directive_choices: Array, peek:
 
 func _test_endings_reachable() -> void:
 	var reached := {}
+	var wanted := {}
+	for e in content["endings"]["endings"]:
+		if bool(e.get("in_slice", false)):
+			wanted[e["id"]] = true
 	var opts := ["comply", "refuse", "fudge"]
 	var combos := 1
 	for i in SLICE_DAYS:
 		combos *= opts.size()
+	# MIGRATED (Faster test suite 2026-12-18, allowed by the item, QA + code reviewer signed on the 12-17 panel,
+	# logged): the LAST shift's directive varies fastest and the search stops once every in_slice ending was seen
+	# (77 runs instead of 13,122, QA 2026-12-18). Same seed, policies, search space and assertion: if an ending is missing,
+	# all 13,122 runs are still searched before the check fails. Compensating coverage: _test_endings_known_pure.
+	var done := false
 	for n in combos:
 		var choices := []
+		choices.resize(SLICE_DAYS)
 		var x := n
 		for i in SLICE_DAYS:
-			choices.append(opts[x % opts.size()])
+			choices[SLICE_DAYS - 1 - i] = opts[x % opts.size()]
 			x = x / opts.size()
 		# MIGRATED (Honest fallbacks 2026-12-09, logged): + "approve_all" (the golden's own play style), because
 		# Rubber Stamp (compliance < 0) is only reached by a clerk who stamps against the rules. Same rule: every
@@ -627,9 +640,45 @@ func _test_endings_reachable() -> void:
 			for peek in [false, true]:
 				var e := play(11, policy, choices, peek).ending()
 				reached[e["id"]] = true
+				done = _all_seen(reached, wanted)
+				if done:
+					break
+			if done:
+				break
+		if done:
+			break
+	for id in wanted:
+		check(reached.has(id), "slice ending reachable: %s" % id)
+
+
+func _all_seen(reached: Dictionary, wanted: Dictionary) -> bool:
+	for id in wanted:
+		if not reached.has(id):
+			return false
+	return true
+
+
+# QA's compensating coverage for the early stop above (Faster test suite 2026-12-18): the 18 "pure" runs (one
+# directive for the whole run x 3 stamp policies x peek on/off) end in a known ending, and in the exact one
+# measured on seed 11: comply -> model_employee, refuse -> whistleblower, fudge -> caretaker (kind) / empty_tray.
+func _test_endings_known_pure() -> void:
+	var known := {}
 	for e in content["endings"]["endings"]:
-		if bool(e.get("in_slice", false)):
-			check(reached.has(e["id"]), "slice ending reachable: %s" % e["id"])
+		known[e["id"]] = true
+	var runs := 0
+	for opt in ["comply", "refuse", "fudge"]:
+		var choices := []
+		for i in SLICE_DAYS:
+			choices.append(opt)
+		for policy in ["rules", "kind", "approve_all"]:
+			for peek in [false, true]:
+				var e := play(11, policy, choices, peek).ending()
+				runs += 1
+				check(known.has(str(e.get("id", ""))), "pure run ends in a known ending: %s / %s / peek %s -> %s" % [opt, policy, peek, e.get("id", "")])
+				# QA 2026-12-18: model_employee catches everything, so also pin the exact ending (measured on seed 11).
+				var expect: String = "model_employee" if opt == "comply" else ("whistleblower" if opt == "refuse" else ("caretaker" if policy == "kind" else "empty_tray"))
+				check(str(e.get("id", "")) == expect, "pure run ends in %s: %s / %s / peek %s (got %s)" % [expect, opt, policy, peek, e.get("id", "")])
+	check(runs == 18, "pure-run coverage plays 18 runs (got %d)" % runs)
 
 
 # ---------- golden replay ----------
@@ -3513,6 +3562,8 @@ func _test_friction_slice4_text() -> void:
 	check(String(truth.get("glass_peek", "")) == "Beyond the dome: grey sky, grey rivers. Something small is still moving.", "truth glass_peek rewritten")
 	check(String(content["endings"]["recap"]["named_fate"]["gone"]) == "{name} spent every year she had at your desk. The {glass} still shows her bench.", "named_fate.gone rewritten")
 	check(String(content["glass"]["levels"]["retired"]["approved"]["youth_cream"]) == "{name} looks younger. {name}'s hands do not.", "retired youth_cream rewritten")
+	check(String(content["glass"]["levels"]["truth"]["approved"].get("youth_cream", "")) == "{name}'s face is brand new. The Garden has already sent for them.", "truth youth_cream rewritten (2026-12-17 panel): 'looks twenty' could be said of a 19-year-old")
+	check(not FileAccess.get_file_as_string("res://data/glass.json").contains("looks twenty"), "the old 'looks twenty' line is gone from data/glass.json")
 	var names: Array = content["citizens"]["first_names"]
 	check(not names.has("Eva") and names.find("Elin") == 8, "first name 'Eva' renamed 'Elin' at the same index")
 
@@ -5242,6 +5293,95 @@ func _test_stranger_names() -> void:
 	check(run.call(["A X", "A X", "A X", "A X"]) == ["A X", "A Y", "B Y", "A X"], "stranger names: with no free name left the dealt one stays")
 
 
+## Strangers' names slice 2 (2026-12-18, 12-17 daily panel): no stranger's name repeats anywhere in a run,
+## denied strangers included; names only change (rng, deals and scores as with per-shift names); a new run
+## (Start over) begins with no used names.
+func _test_names_run_wide() -> void:
+	var repeats := 0
+	var same_deal := true
+	var recorded := true
+	for sd in 200:
+		var sim := ShiftSim.new(content, sd)
+		var old := ShiftSim.new(content, sd)  # the slice-1 twin: forgets the run's names before every deal
+		var seen := {}
+		for d in SLICE_DAYS:
+			old.used_names.clear()
+			var before := sim.used_names.duplicate()
+			sim.start_shift()
+			old.start_shift()
+			for i in sim.cases.size():
+				var c: Dictionary = sim.cases[i]
+				if not bool(c["named"]) and String(c.get("cameo", "")) == "":
+					repeats += 1 if seen.has(c["name"]) else 0
+					seen[c["name"]] = true
+					recorded = recorded and sim.used_names.has(c["name"]) and not before.has(c["name"])
+				var a := c.duplicate()
+				var b: Dictionary = old.cases[i].duplicate()
+				a.erase("name")
+				b.erase("name")
+				same_deal = same_deal and JSON.stringify(a) == JSON.stringify(b)
+			same_deal = same_deal and sim.rng.state == old.rng.state
+			for s: ShiftSim in [sim, old]:
+				for c: Dictionary in s.cases:
+					s.decide(c, "approve" if (sd + int(c["wellness"])) % 2 == 0 else "deny")
+				s.choose_directive("comply")
+				s.end_shift()
+		same_deal = same_deal and JSON.stringify(sim.scores) == JSON.stringify(old.scores)
+	check(repeats == 0, "names run-wide: no stranger's name twice in a run, denied ones included (200 seeds, %d repeats)" % repeats)
+	check(recorded, "names run-wide: every stranger dealt is new to the run and recorded in used_names")
+	check(same_deal, "names run-wide: only names change; deals, rng state and scores match the per-shift twin")
+	# The name a cameo covers is used up too (recorded before the cameo overlay); her own name never is.
+	var cam_ok := true
+	var cams := 0
+	for sd in 60:
+		var sim := ShiftSim.new(content, sd)
+		for d in SLICE_DAYS:
+			var n_before := sim.used_names.size()
+			sim.start_shift()
+			var strangers := 0
+			for c: Dictionary in sim.cases:
+				strangers += 0 if bool(c["named"]) else 1
+				cams += 1 if String(c.get("cameo", "")) != "" else 0
+			cam_ok = cam_ok and sim.used_names.size() == n_before + strangers
+			for c: Dictionary in sim.cases:
+				sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
+			sim.choose_directive("comply")
+			sim.end_shift()
+		cam_ok = cam_ok and not sim.used_names.has(String(content["citizens"]["cameos"][0]["name"]))
+	check(cam_ok and cams > 0, "names run-wide: each shift adds one used name per stranger, a cameo's covered file included, never the cameo's own name (%d cameo files)" % cams)
+	# make_cases without the argument keeps nothing between calls (a default {} is not shared).
+	var r1 := RandomNumberGenerator.new()
+	r1.seed = 5
+	var first := CaseGen.make_cases(content, 2, 7, r1, {})
+	var r2 := RandomNumberGenerator.new()
+	r2.seed = 5
+	var again := CaseGen.make_cases(content, 2, 7, r2, {})
+	check(JSON.stringify(first) == JSON.stringify(again), "names run-wide: make_cases with no used_names starts from nothing every call")
+	# The step on a tiny list: a name used on an earlier shift steps on like a reserved one.
+	var tiny := {"first_names": ["A", "B"], "last_names": ["X", "Y"], "reserved_names": []}
+	var cases: Array = [{"name": "A X", "named": false}, {"name": "A Y", "named": false}]
+	CaseGen._unique_names(tiny, cases, {"A X": true})
+	check(cases.map(func(c: Dictionary) -> String: return c["name"]) == ["B X", "A Y"], "names run-wide: a name from an earlier shift steps to the next free one")
+	# Start over: a new run starts with no used names and deals shift 1 as a fresh sim of that seed would.
+	var game: Node = root.get_node_or_null("Game")
+	if game == null:
+		check(false, "names run-wide: the Game autoload is loaded")
+		return
+	var g: ShiftSim = game.new_run(41)
+	for d in 3:
+		g.start_shift()
+		for c: Dictionary in g.cases:
+			g.decide(c, "approve")
+		g.choose_directive("comply")
+		g.end_shift()
+	var again_run: ShiftSim = game.new_run(41)
+	var fresh := ShiftSim.new(content, 41)
+	check(again_run.used_names.is_empty(), "names run-wide: Start over begins with no used names")
+	again_run.start_shift()
+	fresh.start_shift()
+	check(JSON.stringify(again_run.cases) == JSON.stringify(fresh.cases), "names run-wide: after Start over shift 1 deals as a fresh run")
+
+
 func _test_cameo_child() -> void:
 	const SEEDS := 200
 	var cams: Array = content["citizens"].get("cameos", [])
@@ -5537,7 +5677,7 @@ func _test_citation_reserved_space() -> void:
 
 
 ## A file built to be as long as data allows: the longest generated name written in wide W's, the
-## returning tag and portrait (which narrow the text), the longest request label and the dearest price.
+## returning tag (drawn on shifts 2-7 only) and portrait (which narrow the text), the longest request label and the dearest price.
 func _worst_case_file(cit_id: String, font: Font, font_size: int) -> Dictionary:
 	var cit: Dictionary = content["citizens"]
 	var first := 0
@@ -5587,6 +5727,8 @@ func _test_worst_case_file_fit() -> void:
 	var tallest := 0.0
 	var currencies := {}
 	var portrait_ok := true
+	var tag_days := {}  # shift -> "(returning)" drawn on every worst-case file of that shift
+	var real_tag := {}  # shift -> "(returning)" in the real named file's text, when the shift dealt her
 	var want_files := 0
 	var want_currencies := {}
 	for d in range(1, SLICE_DAYS + 1):
@@ -5609,6 +5751,9 @@ func _test_worst_case_file_fit() -> void:
 			var h: float = desk._file_text.get_content_height()
 			tallest = maxf(tallest, h)
 			portrait_ok = portrait_ok and desk._file_portrait.visible
+			tag_days[desk.sim.day] = bool(tag_days.get(desk.sim.day, true)) and desk._file_text.get_parsed_text().contains("(returning)")
+			if bool(real["named"]):
+				real_tag[desk.sim.day] = desk._file_bb(real).contains("(returning)")
 			all_fit = all_fit and _check_soft(h <= desk._file_text.size.y, "1280x720 day %d worst-case file %d (%s px) fits its card (%s px)" % [desk.sim.day, i + 1, h, desk._file_text.size.y])
 			checked += 1
 			currencies[String(desk.sim.labels().get("currency", ""))] = true
@@ -5621,7 +5766,25 @@ func _test_worst_case_file_fit() -> void:
 	check(checked == want_files and want_files > 0, "worst-case file shown on every file of every shift (%d of %d files)" % [checked, want_files])
 	check(currencies.size() == want_currencies.size() and want_currencies.size() >= 3, "worst-case file drawn with every calibration's price label (%d of %d)" % [currencies.size(), want_currencies.size()])
 	check(portrait_ok, "worst-case file always drawn with the returning portrait (narrowest text)")
+	var tag_ok := tag_days.size() == SLICE_DAYS
+	for day: int in tag_days:
+		tag_ok = tag_ok and bool(tag_days[day]) == (day >= 2)
+	var real_ok := real_tag.has(1) and real_tag.size() >= 2
+	for day: int in real_tag:
+		real_ok = real_ok and bool(real_tag[day]) == (day >= 2)
+	check(real_ok, "the real named file (seed 7) has no '(returning)' on shift 1 and has it later (%s)" % [real_tag])
+	check(tag_ok, "worst-case file: the '(returning)' tag is drawn on every file of shifts 2-%d and never on shift 1 (%s)" % [SLICE_DAYS, tag_days])
 	check(all_fit, "the worst-case file fits its card at a true 1280x720 desk on every shift and tip slot (tallest %s px of %s px)" % [tallest, desk._file_text.size.y])
+	# Start over begins on shift 1 again: nobody has met her, so no "(returning)".
+	desk._start_over()
+	desk._begin_cases()
+	var first_real: Dictionary = desk.sim.cases[0]
+	desk.sim.cases[0] = worst
+	desk._show_case()
+	await process_frame
+	check(desk.sim.day == 1 and not desk._file_text.get_parsed_text().contains("(returning)") and desk._file_text.get_parsed_text().contains(String(worst["name"])), "after Start over, shift 1's named file has no '(returning)' tag")
+	desk.sim.cases[0] = first_real
+	desk._show_case()
 	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
@@ -7590,10 +7753,33 @@ func _test_roll_words_sim() -> void:
 		ok = ok and _check_soft(not sim.recap().has(fate) and sim.roll_call()["fates"] == [fate] and fate != "", "%s: fate in the roll call, not the recap" % strat)
 	check(ok, "the recap never repeats Mira: her fate is roll_call().fates only")
 	# Repeated names carry their district on every line; names used once stay bare.
+	# INTENT CHANGE (Strangers' names slice 2, 2026-12-18, allowed by the 2026-12-17 daily panel; QA + code
+	# reviewer signed): names are now unique in the whole run, so natural seeds have NO repeat (dup_seen == 0,
+	# was > 0). The repeat is planted instead: on each seed two approved unnamed non-cameo entries from
+	# different shifts and districts get one name; both lines must start with '<name> of District <n>', all
+	# others stay bare, exactly 20 district lines over the 10 seeds. Same rows, same comparison on every row.
 	var dup_seen := 0
 	var names_ok := true
 	for sd in 10:
 		var s2 := play(sd, "approve_all", _all("refuse"), true)
+		for row: Dictionary in _roll_rows(s2):
+			if _roll_name(s2, row["first"]) != String(row["first"]["name"]):
+				dup_seen += 1
+	check(dup_seen == 0, "natural runs: no stranger's name repeats, so every roll-call name is bare (%d district lines over 10 seeds)" % dup_seen)
+	var planted := 0
+	for sd in 10:
+		var s2 := play(sd, "approve_all", _all("refuse"), true)
+		var pair: Array[Dictionary] = []
+		for h: Dictionary in s2.history:
+			if h["verdict"] != "approve" or bool(h["named"]) or String(h["cameo"]) != "":
+				continue
+			if pair.is_empty() or (int(h["day"]) != int(pair[0]["day"]) and int(h["district"]) != int(pair[0]["district"])):
+				pair.append(h)
+			if pair.size() == 2:
+				break
+		names_ok = names_ok and _check_soft(pair.size() == 2, "seed %d: a pair to plant" % sd)
+		if pair.size() == 2:
+			pair[1]["name"] = pair[0]["name"]
 		var lines: Array = s2.roll_call()["lines"]
 		var k := 0
 		# INTENT CHANGE (Second named citizen 2b-ii, 2026-12-15, allowed by the 12-14 panel): rows from _roll_rows (one
@@ -7602,11 +7788,12 @@ func _test_roll_words_sim() -> void:
 			var h: Dictionary = row["first"]
 			var shown := _roll_name(s2, h)
 			if shown != String(h["name"]):
-				dup_seen += 1
+				planted += 1
+				names_ok = names_ok and _check_soft(pair.size() == 2 and String(h["name"]) == String(pair[0]["name"]) and shown == "%s of District %d" % [h["name"], int(h["district"])], "seed %d: only the planted pair reads its district: %s" % [sd, shown])
 			names_ok = names_ok and _check_soft(k < lines.size() and String(lines[k]).begins_with(shown + "  -  "), "seed %d: %s" % [sd, shown])
 			k += 1
 		names_ok = names_ok and _check_soft(k == lines.size(), "seed %d: %d rows for %d lines" % [sd, k, lines.size()])
-	check(names_ok and dup_seen > 0, "a repeated name reads '<name> of District <n>' on each of its lines, a unique one stays bare (%d repeated lines over 10 seeds)" % dup_seen)
+	check(names_ok and planted == 20, "a repeated name reads '<name> of District <n>' on each of its lines, a unique one stays bare (%d repeated lines over 10 seeds, 20 planted)" % planted)
 	var bare := content.duplicate(true)
 	bare["endings"]["roll_call"].erase("same_name")
 	var b := play(9, "approve_all", _all("refuse"), true)
@@ -8524,6 +8711,54 @@ func _test_glass_button_contrast() -> void:
 		var spent: float = on_box.call(b.get_theme_color("font_disabled_color"))
 		check(b.disabled and b.text.contains("seen today") and spent >= 4.5, "Glass button, large %s: the spent look reads >= 4.5:1 (%.1f)" % [large, spent])
 	GameSettings.large_text = was_large
+	plain.queue_free()
+	desk.queue_free()
+	await process_frame
+
+
+## Backlog "Enabled Glass button words": the live button reads >= 4.5:1 in every state, each against that state's own
+## box, at both text sizes; its states look different from each other and its box keeps the engine's size.
+func _test_glass_button_live() -> void:
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 7)
+	desk._show_intro()
+	desk._begin_cases()
+	var plain := Button.new()
+	root.add_child(plain)
+	var b: Button = desk._glass_btn
+	var under := func(from: Control, state: String) -> Color:  # the boxes are see-through: what the eye gets
+		var bg := (from.get_theme_stylebox(state) as StyleBoxFlat).bg_color
+		return GameSkin.BG.lerp(Color(bg, 1.0), bg.a)
+	var reads := func(from: Control, state: String, word: String) -> float:
+		var back: Color = under.call(from, state)
+		var ink := from.get_theme_color(word)
+		return _contrast(back.lerp(Color(ink, 1.0), ink.a), back)
+	# [box, words]: focus has no fill of its own (a ring over the normal or the hover box).
+	var looks := [["normal", "font_color"], ["hover", "font_hover_color"], ["pressed", "font_pressed_color"], ["hover_pressed", "font_hover_pressed_color"], ["normal", "font_focus_color"], ["hover", "font_focus_color"]]
+	check(reads.call(plain, "normal", "font_color") < 4.5 and reads.call(plain, "hover", "font_hover_color") < 4.5, "live Glass button: the engine's own look fails here (the next checks are not vacuous)")
+	check(not (b.get_theme_stylebox("focus") as StyleBoxFlat).draw_center, "live Glass button: focus is only a ring, so its words sit on the normal or hover box")
+	var was_large := GameSettings.large_text
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		desk._fit_texts()
+		desk._set_desk_enabled(true)
+		check(not b.disabled and b.text.contains("1 look today") and b.modulate == Color.WHITE and b.self_modulate == Color.WHITE, "live Glass button, large %s: open and drawn untinted" % large)
+		for look: Array in looks:
+			var r: float = reads.call(b, look[0], look[1])
+			check(r >= 4.5, "live Glass button, large %s: %s on the %s box reads >= 4.5:1 (%.1f)" % [large, look[1], look[0], r])
+	GameSettings.large_text = was_large
+	var shades: Array[float] = []
+	for state: String in ["disabled", "normal", "hover", "pressed"]:
+		shades.append((under.call(b, state) as Color).get_luminance())
+	check(shades[0] - shades[1] > 0.2 and shades[1] - shades[2] > 0.08 and shades[2] - shades[3] > 0.05, "live Glass button: clearly darker than the spent one, darker again on hover, darkest pressed (%s)" % [shades])
+	var same_size := true
+	for state: String in ["normal", "hover", "pressed", "hover_pressed"]:
+		var engine_box := plain.get_theme_stylebox("pressed" if state == "hover_pressed" else state)
+		same_size = same_size and b.get_theme_stylebox(state).get_minimum_size() == engine_box.get_minimum_size() and b.get_theme_stylebox(state) != engine_box
+	check(same_size, "live Glass button: its own boxes, as large as the engine's (no shift on hover or press)")
+	check((plain.get_theme_stylebox("normal") as StyleBoxFlat).bg_color != (b.get_theme_stylebox("normal") as StyleBoxFlat).bg_color, "live Glass button: the engine's shared box is not changed")
 	plain.queue_free()
 	desk.queue_free()
 	await process_frame
