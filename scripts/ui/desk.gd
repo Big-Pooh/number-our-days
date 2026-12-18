@@ -1389,7 +1389,8 @@ func _file_bb(c: Dictionary, level := "") -> String:
 	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
 	var note := sim.request_note(c)
 	# A file with the citizen's own words drops the spacer line above the request, so the note costs no height.
-	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _years_bb(c, level), "" if note != "" else "\n"]
+	# "(returning)" only from shift 2: on shift 1 nobody at the desk has met her yet.
+	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] and sim.day >= 2 else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _years_bb(c, level), "" if note != "" else "\n"]
 	txt += "Requests: [b]%s[/b]\nPrice: %s%s" % [_bb_escape(String(req["label"])), price, _pip_legend(c, level)]
 	if note != "":
 		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)
