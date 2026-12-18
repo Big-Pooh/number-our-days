@@ -25,6 +25,7 @@ var named_years := {}
 var named_pips := {}
 var _named_pips_left := {}  ## kept pips after today's approval; becomes named_pips at the next deal
 var cases: Array = []
+var used_names := {}  ## strangers' names dealt so far this run (CaseGen.make_cases adds each shift's); a new run starts empty
 var shift: Dictionary = {}
 var peeked_this_shift := false
 var directive_done := false
@@ -50,7 +51,7 @@ func start_shift() -> Dictionary:
 	named_pips.merge(_named_pips_left, true)
 	_named_pips_left.clear()
 	shift = Content.shift_for_day(content, day)
-	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)), bool(shift.get("deny_under_tips", false)), int(shift.get("doomed", 0)))
+	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)), bool(shift.get("deny_under_tips", false)), int(shift.get("doomed", 0)), used_names)
 	peeked_this_shift = false
 	directive_done = false
 	shift_start_compliance = int(scores["compliance"])
