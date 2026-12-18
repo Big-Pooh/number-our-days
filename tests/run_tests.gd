@@ -182,6 +182,7 @@ func _run() -> void:
 	_test_roll_dead_sim()
 	await _test_desk_roll_reveal()
 	_test_roll_words_sim()
+	_test_names_run_wide()
 	await _test_desk_roll_words()
 	await _test_sky_alone_enter()
 	_test_ending_polish_texts()
@@ -5245,6 +5246,95 @@ func _test_stranger_names() -> void:
 	check(run.call(["A X", "A X", "A X", "A X"]) == ["A X", "A Y", "B Y", "A X"], "stranger names: with no free name left the dealt one stays")
 
 
+## Strangers' names slice 2 (2026-12-18, 12-17 daily panel): no stranger's name repeats anywhere in a run,
+## denied strangers included; names only change (rng, deals and scores as with per-shift names); a new run
+## (Start over) begins with no used names.
+func _test_names_run_wide() -> void:
+	var repeats := 0
+	var same_deal := true
+	var recorded := true
+	for sd in 200:
+		var sim := ShiftSim.new(content, sd)
+		var old := ShiftSim.new(content, sd)  # the slice-1 twin: forgets the run's names before every deal
+		var seen := {}
+		for d in SLICE_DAYS:
+			old.used_names.clear()
+			var before := sim.used_names.duplicate()
+			sim.start_shift()
+			old.start_shift()
+			for i in sim.cases.size():
+				var c: Dictionary = sim.cases[i]
+				if not bool(c["named"]) and String(c.get("cameo", "")) == "":
+					repeats += 1 if seen.has(c["name"]) else 0
+					seen[c["name"]] = true
+					recorded = recorded and sim.used_names.has(c["name"]) and not before.has(c["name"])
+				var a := c.duplicate()
+				var b: Dictionary = old.cases[i].duplicate()
+				a.erase("name")
+				b.erase("name")
+				same_deal = same_deal and JSON.stringify(a) == JSON.stringify(b)
+			same_deal = same_deal and sim.rng.state == old.rng.state
+			for s: ShiftSim in [sim, old]:
+				for c: Dictionary in s.cases:
+					s.decide(c, "approve" if (sd + int(c["wellness"])) % 2 == 0 else "deny")
+				s.choose_directive("comply")
+				s.end_shift()
+		same_deal = same_deal and JSON.stringify(sim.scores) == JSON.stringify(old.scores)
+	check(repeats == 0, "names run-wide: no stranger's name twice in a run, denied ones included (200 seeds, %d repeats)" % repeats)
+	check(recorded, "names run-wide: every stranger dealt is new to the run and recorded in used_names")
+	check(same_deal, "names run-wide: only names change; deals, rng state and scores match the per-shift twin")
+	# The name a cameo covers is used up too (recorded before the cameo overlay); her own name never is.
+	var cam_ok := true
+	var cams := 0
+	for sd in 60:
+		var sim := ShiftSim.new(content, sd)
+		for d in SLICE_DAYS:
+			var n_before := sim.used_names.size()
+			sim.start_shift()
+			var strangers := 0
+			for c: Dictionary in sim.cases:
+				strangers += 0 if bool(c["named"]) else 1
+				cams += 1 if String(c.get("cameo", "")) != "" else 0
+			cam_ok = cam_ok and sim.used_names.size() == n_before + strangers
+			for c: Dictionary in sim.cases:
+				sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
+			sim.choose_directive("comply")
+			sim.end_shift()
+		cam_ok = cam_ok and not sim.used_names.has(String(content["citizens"]["cameos"][0]["name"]))
+	check(cam_ok and cams > 0, "names run-wide: each shift adds one used name per stranger, a cameo's covered file included, never the cameo's own name (%d cameo files)" % cams)
+	# make_cases without the argument keeps nothing between calls (a default {} is not shared).
+	var r1 := RandomNumberGenerator.new()
+	r1.seed = 5
+	var first := CaseGen.make_cases(content, 2, 7, r1, {})
+	var r2 := RandomNumberGenerator.new()
+	r2.seed = 5
+	var again := CaseGen.make_cases(content, 2, 7, r2, {})
+	check(JSON.stringify(first) == JSON.stringify(again), "names run-wide: make_cases with no used_names starts from nothing every call")
+	# The step on a tiny list: a name used on an earlier shift steps on like a reserved one.
+	var tiny := {"first_names": ["A", "B"], "last_names": ["X", "Y"], "reserved_names": []}
+	var cases: Array = [{"name": "A X", "named": false}, {"name": "A Y", "named": false}]
+	CaseGen._unique_names(tiny, cases, {"A X": true})
+	check(cases.map(func(c: Dictionary) -> String: return c["name"]) == ["B X", "A Y"], "names run-wide: a name from an earlier shift steps to the next free one")
+	# Start over: a new run starts with no used names and deals shift 1 as a fresh sim of that seed would.
+	var game: Node = root.get_node_or_null("Game")
+	if game == null:
+		check(false, "names run-wide: the Game autoload is loaded")
+		return
+	var g: ShiftSim = game.new_run(41)
+	for d in 3:
+		g.start_shift()
+		for c: Dictionary in g.cases:
+			g.decide(c, "approve")
+		g.choose_directive("comply")
+		g.end_shift()
+	var again_run: ShiftSim = game.new_run(41)
+	var fresh := ShiftSim.new(content, 41)
+	check(again_run.used_names.is_empty(), "names run-wide: Start over begins with no used names")
+	again_run.start_shift()
+	fresh.start_shift()
+	check(JSON.stringify(again_run.cases) == JSON.stringify(fresh.cases), "names run-wide: after Start over shift 1 deals as a fresh run")
+
+
 func _test_cameo_child() -> void:
 	const SEEDS := 200
 	var cams: Array = content["citizens"].get("cameos", [])
@@ -7616,10 +7706,34 @@ func _test_roll_words_sim() -> void:
 		ok = ok and _check_soft(not sim.recap().has(fate) and sim.roll_call()["fates"] == [fate] and fate != "", "%s: fate in the roll call, not the recap" % strat)
 	check(ok, "the recap never repeats Mira: her fate is roll_call().fates only")
 	# Repeated names carry their district on every line; names used once stay bare.
+	# INTENT CHANGE (Strangers' names slice 2, 2026-12-18, allowed by the 2026-12-17 daily panel; QA + code
+	# reviewer signed): names are now unique in the whole run, so natural seeds have NO repeat (dup_seen == 0,
+	# was > 0). The repeat is planted instead: on each seed two approved unnamed non-cameo entries from
+	# different shifts and districts get one name; both lines must start with '<name> of District <n>', all
+	# others stay bare, exactly 20 district lines over the 10 seeds. Same rows, same comparison on every row.
 	var dup_seen := 0
 	var names_ok := true
 	for sd in 10:
 		var s2 := play(sd, "approve_all", _all("refuse"), true)
+		var lines: Array = s2.roll_call()["lines"]
+		for row: Dictionary in _roll_rows(s2):
+			if _roll_name(s2, row["first"]) != String(row["first"]["name"]):
+				dup_seen += 1
+	check(dup_seen == 0, "natural runs: no stranger's name repeats, so every roll-call name is bare (%d district lines over 10 seeds)" % dup_seen)
+	var planted := 0
+	for sd in 10:
+		var s2 := play(sd, "approve_all", _all("refuse"), true)
+		var pair: Array[Dictionary] = []
+		for h: Dictionary in s2.history:
+			if h["verdict"] != "approve" or bool(h["named"]) or String(h["cameo"]) != "":
+				continue
+			if pair.is_empty() or (int(h["day"]) != int(pair[0]["day"]) and int(h["district"]) != int(pair[0]["district"])):
+				pair.append(h)
+			if pair.size() == 2:
+				break
+		names_ok = names_ok and _check_soft(pair.size() == 2, "seed %d: a pair to plant" % sd)
+		if pair.size() == 2:
+			pair[1]["name"] = pair[0]["name"]
 		var lines: Array = s2.roll_call()["lines"]
 		var k := 0
 		# INTENT CHANGE (Second named citizen 2b-ii, 2026-12-15, allowed by the 12-14 panel): rows from _roll_rows (one
@@ -7628,11 +7742,12 @@ func _test_roll_words_sim() -> void:
 			var h: Dictionary = row["first"]
 			var shown := _roll_name(s2, h)
 			if shown != String(h["name"]):
-				dup_seen += 1
+				planted += 1
+				names_ok = names_ok and _check_soft(pair.size() == 2 and String(h["name"]) == String(pair[0]["name"]) and shown == "%s of District %d" % [h["name"], int(h["district"])], "seed %d: only the planted pair reads its district: %s" % [sd, shown])
 			names_ok = names_ok and _check_soft(k < lines.size() and String(lines[k]).begins_with(shown + "  -  "), "seed %d: %s" % [sd, shown])
 			k += 1
 		names_ok = names_ok and _check_soft(k == lines.size(), "seed %d: %d rows for %d lines" % [sd, k, lines.size()])
-	check(names_ok and dup_seen > 0, "a repeated name reads '<name> of District <n>' on each of its lines, a unique one stays bare (%d repeated lines over 10 seeds)" % dup_seen)
+	check(names_ok and planted == 20, "a repeated name reads '<name> of District <n>' on each of its lines, a unique one stays bare (%d repeated lines over 10 seeds, 20 planted)" % planted)
 	var bare := content.duplicate(true)
 	bare["endings"]["roll_call"].erase("same_name")
 	var b := play(9, "approve_all", _all("refuse"), true)

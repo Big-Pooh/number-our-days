@@ -16,7 +16,10 @@ const PROTECT_YEARS := 10.0  ## = ShiftSim.PROTECT_THRESHOLD_YEARS (pinned by _t
 ## a DENY among files 1-2 on every seed: see _deny_under_tips (a swap, no rng draws).
 ## `doomed` (data: shifts[].doomed) is how many unnamed files are dealt with years in (cost-1, cost]
 ## (approving one kills a stranger): see _deal_doomed. Every other unnamed file is kept alive by it.
-static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNumberGenerator, named_years: Dictionary, rules: Array = [], min_deny: int = 0, deny_under_tips: bool = false, doomed: int = 0) -> Array:
+## `used_names` (ShiftSim.used_names, the run so far): names dealt to strangers on earlier shifts. No stranger
+## takes one, and this shift's strangers are added to it (before the cameos, so the name a cameo covers is
+## counted too). Strangers' names stay unique in the whole run (Strangers' names slice 2, 12-17 panel).
+static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNumberGenerator, named_years: Dictionary, rules: Array = [], min_deny: int = 0, deny_under_tips: bool = false, doomed: int = 0, used_names: Dictionary = {}) -> Array:
 	var cit: Dictionary = content["citizens"]
 	var out := []
 	var named_slot := rng.randi_range(0, max(0, count - 1))
@@ -41,7 +44,10 @@ static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNum
 		out.append(c)
 	_pin_named_early(out, named_slot, day)
 	_ensure_denials(content, day, out, rng, rules, min_deny)
-	_unique_names(cit, out)
+	_unique_names(cit, out, used_names)
+	for c: Dictionary in out:
+		if not bool(c["named"]):
+			used_names[String(c["name"])] = true
 	if deny_under_tips and not rules.is_empty():
 		_deny_under_tips(out, rules, day)
 	_apply_cameos(content, out, rules)
@@ -53,14 +59,17 @@ static func make_cases(content: Dictionary, day: int, count: int, rng: RandomNum
 ## reserved_names, e.g. the citizen in shift 3's directive). The first file with a name keeps it; a repeat or
 ## a reserved name steps to the next name (first_names x last_names order) that nobody on the shift has.
 ## Only names change, with no rng draws. Runs after the re-deals (they draw names) and before the cameos, so
-## a cameo-free twin deals the same names. Names can still repeat BETWEEN shifts (roll_call.same_name).
-static func _unique_names(cit: Dictionary, cases: Array) -> void:
+## a cameo-free twin deals the same names. `used` (names from earlier shifts of the run) counts like a
+## reserved name, so names do not repeat BETWEEN shifts either; roll_call.same_name stays as a safety net.
+static func _unique_names(cit: Dictionary, cases: Array, used: Dictionary = {}) -> void:
 	var all: Array[String] = []
 	for f: String in cit["first_names"]:
 		for l: String in cit["last_names"]:
 			all.append("%s %s" % [f, l])
 	var seen := {}  # reserved, or on an earlier file
 	for n: String in cit.get("reserved_names", []):
+		seen[n] = true
+	for n: String in used:
 		seen[n] = true
 	var taken := seen.duplicate()  # + every dealt name, so a step never takes a later file's name
 	for c: Dictionary in cases:
