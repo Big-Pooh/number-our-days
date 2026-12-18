@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- On shift 1 Mira's file no longer says "(returning)": you have not met her yet. From shift 2 it does. In the true view, the Glass line for an approved Youth Cream now reads "{name}'s face is brand new. The Garden has already sent for them."
 - The button under the Glass no longer looks switched off while you can still use it: its box is darker, so the words read clearly, and it darkens again under the mouse.
 - The file on your desk keeps its whole outline when it leans under the mouse; before, parts of the border were cut off on all four sides.
 - Internal: the tests now hold that turning kind late can still work (from shift 3 nearly always, from shift 5 sometimes, if you obey the Board). No change on screen.

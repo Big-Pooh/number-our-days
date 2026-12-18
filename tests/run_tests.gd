@@ -3514,6 +3514,8 @@ func _test_friction_slice4_text() -> void:
 	check(String(truth.get("glass_peek", "")) == "Beyond the dome: grey sky, grey rivers. Something small is still moving.", "truth glass_peek rewritten")
 	check(String(content["endings"]["recap"]["named_fate"]["gone"]) == "{name} spent every year she had at your desk. The {glass} still shows her bench.", "named_fate.gone rewritten")
 	check(String(content["glass"]["levels"]["retired"]["approved"]["youth_cream"]) == "{name} looks younger. {name}'s hands do not.", "retired youth_cream rewritten")
+	check(String(content["glass"]["levels"]["truth"]["approved"].get("youth_cream", "")) == "{name}'s face is brand new. The Garden has already sent for them.", "truth youth_cream rewritten (2026-12-17 panel): 'looks twenty' could be said of a 19-year-old")
+	check(not FileAccess.get_file_as_string("res://data/glass.json").contains("looks twenty"), "the old 'looks twenty' line is gone from data/glass.json")
 	var names: Array = content["citizens"]["first_names"]
 	check(not names.has("Eva") and names.find("Elin") == 8, "first name 'Eva' renamed 'Elin' at the same index")
 
@@ -5538,7 +5540,7 @@ func _test_citation_reserved_space() -> void:
 
 
 ## A file built to be as long as data allows: the longest generated name written in wide W's, the
-## returning tag and portrait (which narrow the text), the longest request label and the dearest price.
+## returning tag (drawn on shifts 2-7 only) and portrait (which narrow the text), the longest request label and the dearest price.
 func _worst_case_file(cit_id: String, font: Font, font_size: int) -> Dictionary:
 	var cit: Dictionary = content["citizens"]
 	var first := 0
@@ -5588,6 +5590,8 @@ func _test_worst_case_file_fit() -> void:
 	var tallest := 0.0
 	var currencies := {}
 	var portrait_ok := true
+	var tag_days := {}  # shift -> "(returning)" drawn on every worst-case file of that shift
+	var real_tag := {}  # shift -> "(returning)" in the real named file's text, when the shift dealt her
 	var want_files := 0
 	var want_currencies := {}
 	for d in range(1, SLICE_DAYS + 1):
@@ -5610,6 +5614,9 @@ func _test_worst_case_file_fit() -> void:
 			var h: float = desk._file_text.get_content_height()
 			tallest = maxf(tallest, h)
 			portrait_ok = portrait_ok and desk._file_portrait.visible
+			tag_days[desk.sim.day] = bool(tag_days.get(desk.sim.day, true)) and desk._file_text.get_parsed_text().contains("(returning)")
+			if bool(real["named"]):
+				real_tag[desk.sim.day] = desk._file_bb(real).contains("(returning)")
 			all_fit = all_fit and _check_soft(h <= desk._file_text.size.y, "1280x720 day %d worst-case file %d (%s px) fits its card (%s px)" % [desk.sim.day, i + 1, h, desk._file_text.size.y])
 			checked += 1
 			currencies[String(desk.sim.labels().get("currency", ""))] = true
@@ -5622,7 +5629,25 @@ func _test_worst_case_file_fit() -> void:
 	check(checked == want_files and want_files > 0, "worst-case file shown on every file of every shift (%d of %d files)" % [checked, want_files])
 	check(currencies.size() == want_currencies.size() and want_currencies.size() >= 3, "worst-case file drawn with every calibration's price label (%d of %d)" % [currencies.size(), want_currencies.size()])
 	check(portrait_ok, "worst-case file always drawn with the returning portrait (narrowest text)")
+	var tag_ok := tag_days.size() == SLICE_DAYS
+	for day: int in tag_days:
+		tag_ok = tag_ok and bool(tag_days[day]) == (day >= 2)
+	var real_ok := real_tag.has(1) and real_tag.size() >= 2
+	for day: int in real_tag:
+		real_ok = real_ok and bool(real_tag[day]) == (day >= 2)
+	check(real_ok, "the real named file (seed 7) has no '(returning)' on shift 1 and has it later (%s)" % [real_tag])
+	check(tag_ok, "worst-case file: the '(returning)' tag is drawn on every file of shifts 2-%d and never on shift 1 (%s)" % [SLICE_DAYS, tag_days])
 	check(all_fit, "the worst-case file fits its card at a true 1280x720 desk on every shift and tip slot (tallest %s px of %s px)" % [tallest, desk._file_text.size.y])
+	# Start over begins on shift 1 again: nobody has met her, so no "(returning)".
+	desk._start_over()
+	desk._begin_cases()
+	var first_real: Dictionary = desk.sim.cases[0]
+	desk.sim.cases[0] = worst
+	desk._show_case()
+	await process_frame
+	check(desk.sim.day == 1 and not desk._file_text.get_parsed_text().contains("(returning)") and desk._file_text.get_parsed_text().contains(String(worst["name"])), "after Start over, shift 1's named file has no '(returning)' tag")
+	desk.sim.cases[0] = first_real
+	desk._show_case()
 	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
