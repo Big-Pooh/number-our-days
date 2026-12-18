@@ -7715,7 +7715,6 @@ func _test_roll_words_sim() -> void:
 	var names_ok := true
 	for sd in 10:
 		var s2 := play(sd, "approve_all", _all("refuse"), true)
-		var lines: Array = s2.roll_call()["lines"]
 		for row: Dictionary in _roll_rows(s2):
 			if _roll_name(s2, row["first"]) != String(row["first"]["name"]):
 				dup_seen += 1
