@@ -2,6 +2,26 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-18 — merged dev → main (3034 tests passing; web smoke not re-run today: last OK 12-17)
+
+### For the owner (playtest #2)
+- READY for playtest #2, and the panel's advice is the same as yesterday: play it now. Nothing more will be built until you do; every open item is waiting for your verdict.
+- Worth watching when you play: do shifts 2-4 feel repetitive? The panel's first guess at a fix (once you confirm it) is a louder entrance for each shift's new rule, and maybe fewer files on shifts 2-3.
+- Today's runs: one built the faster test suite and one made names unique in the whole run; the four runs between 09:16Z and 15:16Z built nothing (queue held on you).
+- Still yours: clerk stake (and with it the "Empty Desk" ending), backlog reorganisation, Rubber Stamp "denied 0" rule, the held stamp-check ideas, the unreliable-interface shift, the Web Demo preset.
+
+### Changelog (what a tester will notice, since the 12-17 merge)
+- The button under the Glass no longer looks switched off while you can still use it.
+- On shift 1 Mira's file no longer says "(returning)"; from shift 2 it does. One true-view Glass line no longer gives a wrong age.
+- No stranger's name comes back in the same run.
+- Not visible: the test suite is faster (123 s, was 150 s); a data note and the backlog were tidied.
+
+### Panel summary (2026-12-18; full notes docs/panel/2026-12-18.md)
+- All agents: ship. No number, ending or golden change.
+- First-time player: yesterday's two confusions are gone (judged from code). Biggest remaining risk: boredom in shifts 2-4 (a guess until you play).
+- Balance: endings as yesterday (lowest Rubber Stamp, 119 of 200 simulated runs).
+- Streamliner: 3 proposals, all accepted: the clock-0 ending stub folded into "The Empty Desk ending" (later, not built); two doc fixes (done today); shifts 2-4 boredom first in line for the reorganisation after your verdict.
+
 ## 2026-12-17 — merged dev → main (2964 tests passing; web smoke OK today)
 
 ### For the owner (playtest #2)
