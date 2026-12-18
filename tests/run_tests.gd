@@ -46,6 +46,7 @@ func _run() -> void:
 	_test_sim()
 	_test_citations()
 	_test_endings_reachable()
+	_test_endings_known_pure()
 	_test_golden_replay()
 	_test_balance_pass()
 	_test_endings_honesty()
@@ -612,15 +613,25 @@ func play(seed_value: int, stamp_policy: String, directive_choices: Array, peek:
 
 func _test_endings_reachable() -> void:
 	var reached := {}
+	var wanted := {}
+	for e in content["endings"]["endings"]:
+		if bool(e.get("in_slice", false)):
+			wanted[e["id"]] = true
 	var opts := ["comply", "refuse", "fudge"]
 	var combos := 1
 	for i in SLICE_DAYS:
 		combos *= opts.size()
+	# MIGRATED (Faster test suite 2026-12-18, allowed by the item, QA + code reviewer signed on the 12-17 panel,
+	# logged): the LAST shift's directive varies fastest and the search stops once every in_slice ending was seen
+	# (77 runs instead of 13,122, QA 2026-12-18). Same seed, policies, search space and assertion: if an ending is missing,
+	# all 13,122 runs are still searched before the check fails. Compensating coverage: _test_endings_known_pure.
+	var done := false
 	for n in combos:
 		var choices := []
+		choices.resize(SLICE_DAYS)
 		var x := n
 		for i in SLICE_DAYS:
-			choices.append(opts[x % opts.size()])
+			choices[SLICE_DAYS - 1 - i] = opts[x % opts.size()]
 			x = x / opts.size()
 		# MIGRATED (Honest fallbacks 2026-12-09, logged): + "approve_all" (the golden's own play style), because
 		# Rubber Stamp (compliance < 0) is only reached by a clerk who stamps against the rules. Same rule: every
@@ -629,9 +640,45 @@ func _test_endings_reachable() -> void:
 			for peek in [false, true]:
 				var e := play(11, policy, choices, peek).ending()
 				reached[e["id"]] = true
+				done = _all_seen(reached, wanted)
+				if done:
+					break
+			if done:
+				break
+		if done:
+			break
+	for id in wanted:
+		check(reached.has(id), "slice ending reachable: %s" % id)
+
+
+func _all_seen(reached: Dictionary, wanted: Dictionary) -> bool:
+	for id in wanted:
+		if not reached.has(id):
+			return false
+	return true
+
+
+# QA's compensating coverage for the early stop above (Faster test suite 2026-12-18): the 18 "pure" runs (one
+# directive for the whole run x 3 stamp policies x peek on/off) end in a known ending, and in the exact one
+# measured on seed 11: comply -> model_employee, refuse -> whistleblower, fudge -> caretaker (kind) / empty_tray.
+func _test_endings_known_pure() -> void:
+	var known := {}
 	for e in content["endings"]["endings"]:
-		if bool(e.get("in_slice", false)):
-			check(reached.has(e["id"]), "slice ending reachable: %s" % e["id"])
+		known[e["id"]] = true
+	var runs := 0
+	for opt in ["comply", "refuse", "fudge"]:
+		var choices := []
+		for i in SLICE_DAYS:
+			choices.append(opt)
+		for policy in ["rules", "kind", "approve_all"]:
+			for peek in [false, true]:
+				var e := play(11, policy, choices, peek).ending()
+				runs += 1
+				check(known.has(str(e.get("id", ""))), "pure run ends in a known ending: %s / %s / peek %s -> %s" % [opt, policy, peek, e.get("id", "")])
+				# QA 2026-12-18: model_employee catches everything, so also pin the exact ending (measured on seed 11).
+				var expect: String = "model_employee" if opt == "comply" else ("whistleblower" if opt == "refuse" else ("caretaker" if policy == "kind" else "empty_tray"))
+				check(str(e.get("id", "")) == expect, "pure run ends in %s: %s / %s / peek %s (got %s)" % [expect, opt, policy, peek, e.get("id", "")])
+	check(runs == 18, "pure-run coverage plays 18 runs (got %d)" % runs)
 
 
 # ---------- golden replay ----------
