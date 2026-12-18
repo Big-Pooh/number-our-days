@@ -623,7 +623,7 @@ func _test_endings_reachable() -> void:
 		combos *= opts.size()
 	# MIGRATED (Faster test suite 2026-12-18, allowed by the item, QA + code reviewer signed on the 12-17 panel,
 	# logged): the LAST shift's directive varies fastest and the search stops once every in_slice ending was seen
-	# (~78 runs instead of 13,122). Same seed, policies, search space and assertion: if an ending is missing,
+	# (77 runs instead of 13,122, QA 2026-12-18). Same seed, policies, search space and assertion: if an ending is missing,
 	# all 13,122 runs are still searched before the check fails. Compensating coverage: _test_endings_known_pure.
 	var done := false
 	for n in combos:
@@ -640,12 +640,7 @@ func _test_endings_reachable() -> void:
 			for peek in [false, true]:
 				var e := play(11, policy, choices, peek).ending()
 				reached[e["id"]] = true
-				if not done:
-					done = true
-					for id in wanted:
-						if not reached.has(id):
-							done = false
-							break
+				done = _all_seen(reached, wanted)
 				if done:
 					break
 			if done:
@@ -656,8 +651,16 @@ func _test_endings_reachable() -> void:
 		check(reached.has(id), "slice ending reachable: %s" % id)
 
 
+func _all_seen(reached: Dictionary, wanted: Dictionary) -> bool:
+	for id in wanted:
+		if not reached.has(id):
+			return false
+	return true
+
+
 # QA's compensating coverage for the early stop above (Faster test suite 2026-12-18): the 18 "pure" runs (one
-# directive for the whole run x 3 stamp policies x peek on/off) always end in an ending that exists in the data.
+# directive for the whole run x 3 stamp policies x peek on/off) end in a known ending, and in the exact one
+# measured on seed 11: comply -> model_employee, refuse -> whistleblower, fudge -> caretaker (kind) / empty_tray.
 func _test_endings_known_pure() -> void:
 	var known := {}
 	for e in content["endings"]["endings"]:
@@ -672,6 +675,9 @@ func _test_endings_known_pure() -> void:
 				var e := play(11, policy, choices, peek).ending()
 				runs += 1
 				check(known.has(str(e.get("id", ""))), "pure run ends in a known ending: %s / %s / peek %s -> %s" % [opt, policy, peek, e.get("id", "")])
+				# QA 2026-12-18: model_employee catches everything, so also pin the exact ending (measured on seed 11).
+				var expect: String = "model_employee" if opt == "comply" else ("whistleblower" if opt == "refuse" else ("caretaker" if policy == "kind" else "empty_tray"))
+				check(str(e.get("id", "")) == expect, "pure run ends in %s: %s / %s / peek %s (got %s)" % [expect, opt, policy, peek, e.get("id", "")])
 	check(runs == 18, "pure-run coverage plays 18 runs (got %d)" % runs)
 
 
