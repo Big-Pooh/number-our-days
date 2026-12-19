@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Docs only (daily panel 12-19): panel notes and the day's entry; nothing built while every item waits for playtest #2. Nothing in the game changed.
 - Docs only (daily panel 12-18): the endings data note says the same-name line is now only a safety net; the backlog folds the clock-0 ending stub into "The Empty Desk ending" (later) and names shifts 2-4 boredom as the first thing to look at after playtest #2. Nothing in the game changed.
 - Tests only: the endings-reachable search stops as soon as every ending of the slice has been seen (77 runs, not 13,122), and 18 single-choice runs now pin their exact ending. Suite about 150 s -> 123 s.
 - No stranger's name comes back in the same run: everyone you stamp in a week is a different person, denied files included. The roll call's "of District n" now only appears as a safety net.
