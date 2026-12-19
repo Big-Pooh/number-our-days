@@ -2,6 +2,22 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-19 — merged dev → main (3034 tests passing; web smoke not re-run: no code change since 12-17)
+
+### For the owner (playtest #2)
+- Nothing was built today, on purpose: every open item waits for your playtest #2 verdict. The game is the same as yesterday's merge.
+- When you play, the panel most wants to know one thing: did shifts 2-4 feel long or repetitive?
+- Suggestion for you (the runs cannot change their own schedule): while the hold lasts, the build loop could run once a day instead of about 7 times; the idle runs only re-check that the tests still pass.
+- Still yours: clerk stake (and the "Empty Desk" ending), backlog reorganisation, Rubber Stamp "denied 0" rule, the held stamp-check ideas, the unreliable-interface shift, the Web Demo preset.
+
+### Changelog (since the 12-18 merge)
+- Nothing a tester will notice. Docs only: 7 health-check log lines and today's panel notes.
+
+### Panel summary (2026-12-19; full notes docs/panel/2026-12-19.md)
+- First-time player, balance, narrative, GTM: ship. Designer: keep the hold; the merge is not needed (it carries docs only).
+- Balance: endings as on 12-17 (lowest Rubber Stamp, 119 of 200 simulated runs).
+- Streamliner: P1 (fewer idle runs: a note to you, above) accepted; P2 (skip today's merge) not applied, because your standing rule says merge a green dev once a day.
+
 ## 2026-12-18 — merged dev → main (3034 tests passing; web smoke not re-run today: last OK 12-17)
 
 ### For the owner (playtest #2)
