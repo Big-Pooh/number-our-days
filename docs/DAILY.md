@@ -2,6 +2,22 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-20 — merged dev → main (3034 tests passing; web smoke not re-run: no code change since 12-17)
+
+### For the owner (playtest #2)
+- Nothing was built today, on purpose: every open item still waits for your playtest #2 verdict. The game is the same as at the 12-18 merge.
+- The panel's question for you is unchanged: did shifts 2-4 feel long or repetitive?
+- Still standing from yesterday: while the hold lasts, the loop could run once a day instead of about 7 times (only you can change the schedule).
+- New: idle runs will now write a short log line (about 200 characters, was about 1.5 KB) so your daily brief is easier to scan; any failure, red flag or merge still gets a full line.
+
+### Changelog (since the 12-19 merge)
+- Nothing a tester will notice. Docs only: 7 health-check log lines, today's panel notes, the short idle-line rule in the backlog.
+
+### Panel summary (2026-12-20; full notes docs/panel/2026-12-20.md)
+- First-time player, balance, narrative: ship. Designer: keep the hold; merge not needed (docs only). GTM: nothing to flag.
+- Balance: endings as on 12-17 (lowest Rubber Stamp, 119 of 200 simulated runs).
+- Streamliner: P1 (short idle log lines) accepted by the code reviewer and QA with two additions (owner check kept in the line; full line on any failure, red flag or merge).
+
 ## 2026-12-19 — merged dev → main (3034 tests passing; web smoke not re-run: no code change since 12-17)
 
 ### For the owner (playtest #2)
