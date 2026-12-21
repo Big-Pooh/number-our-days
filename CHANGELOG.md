@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Docs only (daily panel 12-21): panel notes and the day's entry; nothing built while every item waits for playtest #2. Nothing in the game changed.
 - Docs only (daily panel 12-20): panel notes, the day's entry, and a short log-line format for idle runs while playtest #2 is awaited. Nothing in the game changed.
 - Docs only (daily panel 12-19): panel notes and the day's entry; nothing built while every item waits for playtest #2. Nothing in the game changed.
 - Docs only (daily panel 12-18): the endings data note says the same-name line is now only a safety net; the backlog folds the clock-0 ending stub into "The Empty Desk ending" (later) and names shifts 2-4 boredom as the first thing to look at after playtest #2. Nothing in the game changed.

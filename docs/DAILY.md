@@ -2,6 +2,23 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-21 — merged dev → main (3034 tests passing; web smoke OK today)
+
+### For the owner (playtest #2)
+- Nothing was built today, on purpose: every open item still waits for your playtest #2 verdict. The game is the same as at the 12-18 merge.
+- The web version was exported and played automatically from title to ending today, without errors. The last such check (12-17) was before the final 12-17/18 changes; the 12-19 and 12-20 entries said "no code change since 12-17", which was wrong. Sound still needs your ears.
+- One question for when you play (it replaces the earlier one about shifts 2-4): which shift first felt like a chore?
+- Still standing: while the hold lasts, the loop could run once a day instead of about 8 times (only you can change the schedule).
+
+### Changelog (since the 12-20 merge)
+- Nothing a tester will notice. Docs only: 7 health-check log lines and today's panel notes.
+
+### Panel summary (2026-12-21; full notes docs/panel/2026-12-21.md)
+- All agents: ship, keep the hold. The designer checked whether save/continue or accessibility could be built meanwhile: no, both would change the build you are about to test.
+- Balance: endings as on 12-17, not re-run (lowest Rubber Stamp, 119 of 200 simulated runs).
+- Narrative: read all the game's text again; nothing to fix.
+- Streamliner: focus is good, no proposals.
+
 ## 2026-12-20 — merged dev → main (3034 tests passing; web smoke not re-run: no code change since 12-17)
 
 ### For the owner (playtest #2)
