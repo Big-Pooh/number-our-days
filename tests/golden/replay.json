@@ -2,7 +2,7 @@
     "approve_all": {
         "ending": "rubber_stamp",
         "scores": {
-            "clock": 1,
+            "clock": 24.2,
             "compliance": -4,
             "conscience": -14,
             "planet": 102,
@@ -12,7 +12,7 @@
     "kind_rebel": {
         "ending": "whistleblower",
         "scores": {
-            "clock": 0,
+            "clock": 5.2,
             "compliance": 23,
             "conscience": 11,
             "planet": 35,
@@ -22,7 +22,7 @@
     "obedient": {
         "ending": "model_employee",
         "scores": {
-            "clock": 1,
+            "clock": 14.0,
             "compliance": 57,
             "conscience": -9,
             "planet": 57,

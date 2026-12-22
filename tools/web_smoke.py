@@ -7,7 +7,7 @@ on to the ending card (Playtest #2 build check): the sky alone, the roll-call re
 ("ending revealed"), T on the card (large text), and Enter starts a new run at shift 1.
 It also checks the settings (the three switches by mouse, kept after a reload, M / R / T back) and the
 drawn art under the CRT shader: a tower of the Glass city must stand out from the dome beside it on shift 1
-and on the heartbeat shift, tower and wall window must change between the two, and the lamp must flicker.
+and on the heartbeat shift, tower and wall window must change between the two; the lamp must flicker after the first look into the Glass.
 That catches art that is missing or frozen, not art that is ugly: look at the screenshots for that.
 The canvas has no DOM, so the game's debug web build prints "[smoke] ..." lines (scripts/ui/smoke_trace.gd)
 and this script reads them from the console.
@@ -76,7 +76,7 @@ MEAN_JS = """async b64 => {
   for (let i = 0; i < d.length; i++) if (i % 4 < 3) sum[i % 4] += d[i];
   return sum.map(v => v / (d.length / 4));
 }"""
-LAMP_SHOTS = 25  # about 3 s of flicker slots (0.11 s each)
+LAMP_SHOTS = 250  # at most: one look wears the clock by a tenth, so dips are rare; stops at the first one
 MAX_END_KEYS = 300  # shifts 5-7 after the heartbeat check: ~25 files x 3 keys + cards; room to spare
 END_KEY_MS = 120  # same pace as the first leg: a stray Enter on the opening ending card skips the reveal, never starts over (12-09)
 MAX_KEYS = 200  # shift 5 is reached after ~100 keys (26 files x 3 keys + cards); room to spare
@@ -131,6 +131,7 @@ def main() -> int:
             places = _places(logs)
             art_before = _art_shots(page, places)
             desk = _look_into_glass(page, places, problems, out_dir, "first")  # what the stamp must change
+            lamp = _lamp_check(page, places, problems)  # before any APPROVE: a commission steadies the lamp (B1.1a)
             stamp_at = len(logs)
             page.keyboard.press("a")  # stamp the first file
             # Wait for THIS stamp's sound to play out before any other key: the next stamp would cut it.
@@ -148,7 +149,7 @@ def main() -> int:
             browser.close()
     finally:
         server.shutdown()
-    return _report(logs, problems, ctx + "; " + settings + "; " + heart + "; " + stamp + "; " + art + "; " + ending, out_dir)
+    return _report(logs, problems, ctx + "; " + settings + "; " + heart + "; " + stamp + "; " + lamp + "; " + art + "; " + ending, out_dir)
 
 
 def _boot(page, problems: list) -> bool:
@@ -255,13 +256,28 @@ def _look_into_glass(page, places: dict, problems: list, out_dir: str, name: str
     return page.screenshot(path=os.path.join(out_dir, "web_smoke_glass_%s.png" % name))
 
 
+def _lamp_check(page, places: dict, problems: list) -> str:
+    """Right after the first look into the Glass on shift 1 (it costs the clerk's clock) the lamp must show
+    more than one light."""
+    if "lamp" not in places:
+        problems.append("lamp: no place line")
+        return "lamp: not checked"
+    lights = set()
+    for shot in range(LAMP_SHOTS):
+        lights.add(page.screenshot(clip=_on_page(page, places["lamp"])))
+        if len(lights) > 1:
+            return "lamp flickers (shot %d)" % (shot + 1)
+        page.wait_for_timeout(60)
+    problems.append("lamp: never flickered in %d shots after a look into the Glass" % LAMP_SHOTS)
+    return "lamp: FAILED"
+
+
 def _art_check(page, places: dict, before: dict, problems: list, out_dir: str) -> str:
     """On the heartbeat shift: the city is drawn (tower against dome) as it was on shift 1, tower and window
-    have changed with the Planet score, and the lamp (the clerk's clock has run down by now) shows more than
-    one light. Then opens the Glass for a screenshot of the greyed city behind its words."""
+    have changed with the Planet score. Then opens the Glass for a screenshot of the greyed city behind its words."""
     after = _art_shots(page, places)
-    if not before or not after or "lamp" not in places:
-        problems.append("art: no place line for the city, the window or the lamp")
+    if not before or not after:
+        problems.append("art: no place line for the city or the window")
         return "art: not checked"
     bad = []
     drawn = [_apart(shot["tower"], shot["dome"]) for shot in (before, after)]
@@ -271,18 +287,11 @@ def _art_check(page, places: dict, before: dict, problems: list, out_dir: str) -
         bad.append("the Glass city's tower did not change since shift 1")
     if before["window"] == after["window"]:
         bad.append("the window looks the same as on shift 1")
-    lights = set()
-    for _ in range(LAMP_SHOTS):
-        lights.add(page.screenshot(clip=_on_page(page, places["lamp"])))
-        page.wait_for_timeout(60)
-    if len(lights) < 2:
-        bad.append("the lamp never flickered in %d shots" % LAMP_SHOTS)
     problems.extend("art: " + b for b in bad)
     _look_into_glass(page, places, problems, out_dir, "later")
     if bad:
         return "art: FAILED"
-    return "art: city drawn (%.0f, then %.0f apart) and changed, window changed, lamp flickers (%d lights)" % (
-        drawn[0], drawn[1], len(lights))
+    return "art: city drawn (%.0f, then %.0f apart) and changed, window changed" % (drawn[0], drawn[1])
 
 
 def _stamp_check(logs: list, problems: list) -> str:

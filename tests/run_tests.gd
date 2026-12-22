@@ -169,6 +169,8 @@ func _run() -> void:
 	_test_glass_city_pure()
 	await _test_desk_glass_city()
 	_test_your_clock_sim()
+	_test_commission_sim()
+	await _test_desk_commission_reset()
 	_test_desk_lamp_pure()
 	await _test_desk_your_clock()
 	_test_desk_window_pure()
@@ -715,6 +717,8 @@ func _test_golden_replay() -> void:
 		check(gold[k]["ending"] == now[k]["ending"], "golden ending stable for %s" % k)
 		for s in ShiftSim.SCORE_KEYS:
 			check(int(gold[k]["scores"][s]) == int(now[k]["scores"][s]), "golden score %s stable for %s" % [s, k])
+		# The clock is fractional since the commission (B1.1a): int() above would hide a drift under a year.
+		check(is_equal_approx(float(gold[k]["scores"]["clock"]), float(now[k]["scores"]["clock"])), "golden clock exact for %s (%s, golden %s)" % [k, now[k]["scores"]["clock"], gold[k]["scores"]["clock"]])
 	if failed > 0:
 		print("GOLDEN CANDIDATE: " + JSON.stringify(now))
 
@@ -9322,7 +9326,8 @@ func _test_tempo_bpm() -> void:
 	check(rising, "tempo: 20 seeds x 3 policies: the tempo never falls during a run and stays under bpm_max")
 	check(same, "tempo: the same seed and play give the same tempo, shift by shift")
 	check(ordered, "tempo: 20 seeds: deny-all <= rules <= approve-all at the end, deny-all < approve-all")
-	# "Never falls" rests on the data: nothing ever gives the clerk's clock back (QA 12-13).
+	# "Never falls": the commission is counted out (ShiftSim.clock_drained), so any OTHER gain, e.g. a directive
+	# (or a later "home" night), must stay away or be counted out too (QA 12-13; B1.1a).
 	var no_gain := true
 	for d: Dictionary in content["directives"]["directives"]:
 		for o: Dictionary in d.get("options", []):
@@ -9847,6 +9852,155 @@ func _test_your_clock_sim() -> void:
 	bare.scores["clock"] = 3
 	check(bare.clock_label() == "" and is_zero_approx(bare.lamp_flicker()), "your clock: no clock block in data: no number, steady lamp")
 	check(not bare.calibration_at_least("no_such_level"), "your clock: an unknown level is never reached")
+
+
+## Commission and drain (Direction B1.1a): every APPROVE pays the clerk a cut of its price in years onto their
+## clock, a DENY pays nothing, and each shift drains it; both amounts come from data/shifts.json scoring.
+func _test_commission_sim() -> void:
+	var sc: Dictionary = content["shifts"]["scoring"]
+	var share := float(sc.get("commission", 0.0))
+	var drain := float(sc.get("clock_drain", 0.0))
+	check(share > 0.0 and share < 1.0, "commission: data has a cut above 0 and below 1 (%.2f)" % share)
+	check(drain > 0.0, "commission: data has a drain per shift (%.2f)" % drain)
+	var sim := ShiftSim.new(content, 42)
+	check(is_equal_approx(float(sim.scores["clock"]), float(ShiftSim.START_CLOCK)) and is_zero_approx(sim.commission_earned), "commission: a run starts on START_CLOCK with nothing earned")
+	# A whole approve/deny run, file by file: the clock is exactly start + cuts - drains (whatever the rule said).
+	var expected := float(ShiftSim.START_CLOCK)
+	var earned := 0.0
+	var pays := true
+	var wrong_paid := false
+	var denies_free := true
+	var pure := true
+	var drains := true
+	var i := 0
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		for c: Dictionary in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)
+				continue
+			var before := float(sim.scores["clock"])
+			var rng_state := sim.rng.state
+			var quoted := sim.commission_for(c)
+			var price := float(c["request"]["years_cost"])
+			pure = pure and sim.rng.state == rng_state and float(sim.scores["clock"]) == before
+			var e := sim.decide(c, "deny" if i % 3 == 2 else "approve")
+			if e["verdict"] == "approve":
+				pays = pays and quoted > 0.0 and absf(quoted - share * price) < 0.0051 and is_equal_approx(float(sim.scores["clock"]), before + quoted) and is_equal_approx(float(e["delta"]["clock"]), quoted)
+				wrong_paid = wrong_paid or bool(e["cited"])
+				expected += quoted
+				earned += quoted
+			else:
+				denies_free = denies_free and float(sim.scores["clock"]) == before and not (e["delta"] as Dictionary).has("clock")
+			i += 1
+		var pre := float(sim.scores["clock"])
+		sim.end_shift()
+		drains = drains and is_equal_approx(float(sim.scores["clock"]), maxf(pre - drain, 0.0))
+		expected -= drain
+	check(pays, "commission: every APPROVE pays exactly commission x the price in years onto the clock")
+	check(wrong_paid, "commission: an APPROVE the rules forbid pays too (the run had one)")
+	check(denies_free, "commission: a DENY leaves the clock alone")
+	check(pure, "commission: commission_for() changes nothing and draws no rng")
+	check(drains, "commission: each end of shift drains clock_drain years")
+	# Mira approved until she is gone: her later file is only concluded, and the clock does not move.
+	var gone := ShiftSim.new(content, 42)
+	var concluded := 0
+	for d in SLICE_DAYS:
+		gone.start_shift()
+		for c: Dictionary in gone.cases:
+			if gone.is_concluded(c):
+				var held := float(gone.scores["clock"])
+				check(is_zero_approx(gone.commission_for(c)), "commission: a gone citizen's file is worth nothing")
+				gone.conclude(c)
+				check(float(gone.scores["clock"]) == held, "commission: a concluded file leaves the clock alone")
+				concluded += 1
+			else:
+				gone.decide(c, "approve")
+		gone.end_shift()
+	check(concluded > 0, "commission: approve-all on seed 42 does reach a concluded file")
+	check(is_equal_approx(float(sim.scores["clock"]), expected) and is_equal_approx(sim.commission_earned, earned), "commission: no drift over a run (%.2f, expected %.2f)" % [float(sim.scores["clock"]), expected])
+	check(is_equal_approx(sim.clock_drained(), drain * SLICE_DAYS), "commission: clock_drained() counts the drains only")
+	# The same price pays the same, also when it takes a citizen's last years; a gone citizen pays nothing.
+	var short_c := {"id": 1, "name": "x", "wellness": 50, "district": 1, "years_left": 0.5, "request": {"id": "x", "years_cost": 4.0, "pollution": 0, "credits": 1}}
+	check(is_equal_approx(sim.commission_for(short_c), share * 4.0), "commission: a dying citizen's file pays on its price like any other")
+	short_c["years_left"] = 0.0
+	check(is_zero_approx(sim.commission_for(short_c)), "commission: a citizen with nothing left pays nothing")
+	# The amounts are data: other numbers in, other clock out; none in = the old clock.
+	var c2 := content.duplicate(true)
+	c2["shifts"]["scoring"]["commission"] = 0.5
+	c2["shifts"]["scoring"]["clock_drain"] = 2.5
+	var tuned := ShiftSim.new(c2, 42)
+	tuned.start_shift()
+	var first: Dictionary = tuned.cases[0]
+	var cut := 0.5 * float(first["request"]["years_cost"])
+	tuned.decide(first, "approve")
+	tuned.end_shift()
+	check(is_equal_approx(float(tuned.scores["clock"]), ShiftSim.START_CLOCK + cut - 2.5), "commission: cut and drain follow the data")
+	# Clamped at 0 (exactly, so an ending may test it), and only the clock is fractional.
+	tuned.scores["clock"] = 0.3
+	tuned.end_shift()
+	check(float(tuned.scores["clock"]) == 0.0, "commission: the clock stops at exactly 0")
+	var whole := true
+	for k: String in ShiftSim.SCORE_KEYS:
+		whole = whole and (k == "clock" or sim.scores[k] is int)
+	check(whole, "commission: every other score stays a whole number")
+	# Determinism, and the point of it all: the more a clerk approves, the longer they live.
+	var same := true
+	var ordered := true
+	for seed_n in range(1, 21):
+		var clocks := {}
+		for policy: String in ["approve_all", "rules", "deny_all"]:
+			var a := _clock_run(seed_n, policy)
+			same = same and a == _clock_run(seed_n, policy)
+			clocks[policy] = a[-1]
+		ordered = ordered and clocks["deny_all"] < clocks["rules"] and clocks["rules"] < clocks["approve_all"]
+	check(same, "commission: same seed and play = same clock after every shift")
+	check(ordered, "commission: 20 seeds: deny-all < rules < approve-all on the clerk's own clock")
+	# The lamp is the clock's meter before it is a number: a commission steadies it.
+	var lamp := ShiftSim.new(content, 42)
+	lamp.start_shift()
+	lamp.peek_glass()
+	var worn := lamp.lamp_flicker()
+	lamp.decide(lamp.cases[0], "approve")
+	check(worn > 0.0 and lamp.lamp_flicker() < worn, "commission: an APPROVE steadies the lamp a little")
+
+
+## The clerk's clock after each shift for one policy ("approve_all", "deny_all" or "rules"), no peeks, no directives.
+func _clock_run(seed_n: int, policy: String) -> Array[float]:
+	var sim := ShiftSim.new(content, seed_n)
+	var out: Array[float] = []
+	for d in SLICE_DAYS:
+		sim.start_shift()
+		for c: Dictionary in sim.cases:
+			if sim.is_concluded(c):
+				sim.conclude(c)
+				continue
+			var v := "approve" if policy == "approve_all" else "deny"
+			if policy == "rules":
+				v = Rules.correct_verdict(c, sim.shift["rules"])
+			sim.decide(c, v)
+		sim.end_shift()
+		out.append(float(sim.scores["clock"]))
+	return out
+
+
+## Start over on the real desk puts the clerk's clock back to its start, commission included.
+func _test_desk_commission_reset() -> void:
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	await process_frame
+	desk._begin_cases()
+	await process_frame
+	desk._stamp("approve")
+	await process_frame
+	check(float(desk.sim.scores["clock"]) > float(ShiftSim.START_CLOCK) and desk.sim.commission_earned > 0.0, "commission desk: an APPROVE at the desk pays the clerk (%s)" % desk.sim.scores["clock"])
+	desk._start_over()
+	await process_frame
+	check(float(desk.sim.scores["clock"]) == float(ShiftSim.START_CLOCK) and is_zero_approx(desk.sim.commission_earned), "commission desk: Start over resets the clock and the commission")
+	desk.queue_free()
+	await process_frame
 
 
 func _test_desk_lamp_pure() -> void:

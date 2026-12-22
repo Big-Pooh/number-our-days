@@ -11,7 +11,7 @@ Templates live OUTSIDE the repo, in Godot's own folder (`~/.local/share/godot/ex
      the price: each must start a heartbeat that plays to the end. The canvas has no DOM, so debug WEB builds print
      `[smoke] ...` console lines (scripts/ui/smoke_trace.gd; silent in release builds and in tools/test.sh) that the script reads.
      Before that it clicks the three settings switches, reloads the page (they must be kept) and turns them off with M / R / T;
-     it compares the drawn city, wall window and lamp on shift 1 and shift 5, and presses T on the ending card.
+     it compares the drawn city, and wall window on shift 1 and shift 5, checks that the lamp flickers after the first Glass look, and presses T on the ending card.
      Any console error fails it (debug builds print GDScript runtime errors; release builds do not). Screenshots: `build/web_smoke_*.png`.
      The OK line reports frames pushed into the generator; fewer than all is a WARNING (headless audio may lag), not a failure.
 3. Exit codes: `0` OK, `1` FAILED (a red flag for the log line), `77` SKIPPED (templates, Playwright or Chromium missing — log "web: SKIPPED (reason)"; does not block the daily merge).
