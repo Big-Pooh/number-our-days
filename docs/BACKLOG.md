@@ -2,6 +2,9 @@
 
 Rules: one item per run; split big items; never invent beyond the top 3; the daily panel's Streamliner may reorder, merge or remove items with team sign-off (see .claude/agents/streamliner.md). Mark done as `- [x]` and add one line under it: `  - <date>: <what was done>`.
 
+## Direction B — owner-chosen 2026-12-22 (docs/DIRECTION_B.md); NOT STARTED
+The owner chose Direction B ("tension plus morality plus thrill; make the player feel alive"). Do NOT start Milestone B1 until the owner gives the go-ahead (it lifts the stamp-check freeze and the playtest #2 hold). Until then the Playtest #2 rules below stand.
+
 ## Playtest #2 — TOP PRIORITY (owner-approved 2026-12-05 after playtest #1)
 Owner playtest #1 verdict: understood quickly; stamps OK but too little explanation, consequence and engagement; didn't care about Mira; label changes noticed but no visible trade-off, nobody seen dying; ending appropriate but anticlimactic. Panel + Streamliner plan approved by the owner. Do NOT change the stamp rule-check itself (owner: explore, don't change yet). Additive changes only; never rename existing desk fields until the contract item below.
 - [x] Visible years + Mira as a dilemma, slice 1 (sim/data): every case exposes years_left; Mira starts at ~12 years with an authored request per day (data/citizens.json requests_by_day, e.g. "For my mother's balcony. She likes the sun."); on day 4 her Wellness is below 40 so the rule says DENY when she needs help. Golden update allowed; log why.
