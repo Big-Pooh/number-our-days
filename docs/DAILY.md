@@ -10,7 +10,7 @@ Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a
 - Nothing in the game changed. Docs only: 7 health-check log lines, today's panel notes, a shorter daily entry while we wait for your playtest.
 
 ### Panel summary
-- Panel: all ship, game text unchanged, nothing to fix (full notes: docs/panel/2026-12-22.md).
+- Panel: all ship, game text unchanged, nothing to fix (full notes: docs/panel/2026-12-22.md) (short day 1/3).
 
 ## 2026-12-21 — merged dev → main (3034 tests passing; web smoke OK today)
 
