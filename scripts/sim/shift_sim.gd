@@ -5,6 +5,7 @@ extends RefCounted
 
 const SCORE_KEYS := ["compliance", "conscience", "planet", "clock", "truth"]
 const START_CLOCK := 10
+const CLOCK_STEP := 0.01  ## the clerk's clock is a float in years, kept on this grid (no drift: 0 is exactly 0)
 const PROTECT_THRESHOLD_YEARS := 10.0
 const PIPS := 10  ## Vitality pips on a file before the years are a number (Playtest #2)
 const PIP_KEPT := "•"  ## built-in font glyphs only (the default font has no geometric shapes)
@@ -31,6 +32,7 @@ var peeked_this_shift := false
 var directive_done := false
 var history: Array = []  ## one entry per decision, for summaries and tests
 var directive_log: Array[Dictionary] = []  ## one {"day", "directive", "option"} per answered directive, for the ending recap
+var commission_earned := 0.0  ## years the Board has paid onto the clerk's clock this run (every APPROVE's cut)
 var shift_start_compliance := 0  ## compliance when the current shift began, so the summary can judge this shift alone
 
 
@@ -40,7 +42,7 @@ func _init(p_content: Dictionary = {}, p_seed: int = 1) -> void:
 	rng.seed = p_seed
 	for k in SCORE_KEYS:
 		scores[k] = 0
-	scores["clock"] = START_CLOCK
+	scores["clock"] = float(START_CLOCK)
 	for n in content["citizens"]["named"]:
 		named_years[n["id"]] = float(n["years_left"])
 		named_pips[n["id"]] = PIPS
@@ -668,7 +670,7 @@ func heartbeat_bpm(years_cost: float) -> float:
 
 
 ## The lounge music's tempo (data/calibration.json tempo): bpm_base on a fresh run, rising by bpm_per_clock_lost
-## for every point of the clerk's own clock already gone (START_CLOCK - clock) and by bpm_per_year_spent for
+## for every year that has drained from the clerk's own clock (clock_drained) and by bpm_per_year_spent for
 ## every year the clerk's approvals have taken from citizens (years_spent), capped at bpm_max. Never below
 ## bpm_base, never falls during a run (neither input ever goes back). 0 when the data has no tempo. Pure, no rng.
 func tempo_bpm() -> float:
@@ -676,9 +678,15 @@ func tempo_bpm() -> float:
 	if t.is_empty():
 		return 0.0
 	var base := float(t.get("bpm_base", 70))
-	var lost := maxf(float(START_CLOCK - int(scores["clock"])), 0.0)
+	var lost := clock_drained()
 	var bpm := base + float(t.get("bpm_per_clock_lost", 0)) * lost + float(t.get("bpm_per_year_spent", 0)) * years_spent()
 	return clampf(bpm, base, maxf(float(t.get("bpm_max", base)), base))
+
+
+## Years gone from the clerk's clock this run, the Board's commission not counted (START_CLOCK + commission
+## earned - clock): an approval's cut never lowers it, so the music never slows down. Pure.
+func clock_drained() -> float:
+	return maxf(float(START_CLOCK) + commission_earned - float(scores["clock"]), 0.0)
 
 
 ## Whether today's calibration level is at or past level_id in data/calibration.json levels order. False
@@ -698,7 +706,7 @@ func calibration_at_least(level_id: String) -> bool:
 
 ## The clerk's own clock as the desk shows it (data/calibration.json clock; backlog Milestone 2 "Your
 ## clock"): "" before level clock.from_level (until then the lounge tempo and the desk lamp's flicker are
-## the only meters), then clock.label with {n} = the clock. "" when the block is missing. Pure, no rng.
+## the only meters), then clock.label with {n} = the clock in whole years (rounded down). "" when the block is missing. Pure, no rng.
 func clock_label() -> String:
 	var c: Dictionary = content.get("calibration", {}).get("clock", {})
 	if c.is_empty() or not calibration_at_least(String(c.get("from_level", ""))):
@@ -708,12 +716,12 @@ func clock_label() -> String:
 
 ## How hard the desk lamp flickers: 0 (steady) .. 1, the share of START_CLOCK already gone, before level
 ## clock.from_level; 0 once the number shows (it has replaced the lamp as the meter) and when the block is
-## missing. Never falls during a shift (the clock only goes down). Pure, no rng.
+## missing. A Glass peek or a drain makes it worse; an APPROVE's commission eases it. Pure, no rng.
 func lamp_flicker() -> float:
 	var c: Dictionary = content.get("calibration", {}).get("clock", {})
 	if c.is_empty() or calibration_at_least(String(c.get("from_level", ""))):
 		return 0.0
-	return clampf(float(START_CLOCK - int(scores["clock"])) / float(START_CLOCK), 0.0, 1.0)
+	return clampf((float(START_CLOCK) - float(scores["clock"])) / float(START_CLOCK), 0.0, 1.0)
 
 
 ## Years the clerk's approvals have taken from citizens this run (sum of years_before - years_after over
@@ -744,6 +752,16 @@ func compliance_delta(verdict: String, correct: String) -> int:
 	return int(sc.get("compliance_wrong_denial", -1))
 
 
+## The clerk's cut of an APPROVE, in years onto their own clock (Direction B "Commission"): data/shifts.json
+## scoring.commission x the request's price in years, so the same price always pays the same, whether or not
+## the rules allowed it or the citizen had that much left (an already-gone citizen pays nothing). Pure.
+func commission_for(case: Dictionary) -> float:
+	var share := float(content["shifts"].get("scoring", {}).get("commission", 0.0))
+	if years_left(case) <= 0.0:
+		return 0.0
+	return snappedf(maxf(share * float(case.get("request", {}).get("years_cost", 0.0)), 0.0), CLOCK_STEP)
+
+
 ## How grey the sky and the Glass are, 0..1: planet / scoring.planet_full_smog (data/shifts.json).
 func smog() -> float:
 	var full := float(content["shifts"].get("scoring", {}).get("planet_full_smog", 100))
@@ -764,6 +782,8 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	var spared := verdict == "deny" and kills and not bool(case.get("named", false)) and String(case.get("cameo", "")) == ""
 	if verdict == "approve":
 		delta["planet"] = int(req["pollution"])
+		delta["clock"] = commission_for(case)  # read before named_years drops
+		commission_earned = snappedf(commission_earned + float(delta["clock"]), CLOCK_STEP)
 		if after < PROTECT_THRESHOLD_YEARS:
 			delta["conscience"] = -1
 		if case.get("named", false):
@@ -870,8 +890,9 @@ func choose_directive(option_id: String) -> Dictionary:
 	return {}
 
 
+## Ends the shift: the clerk's clock drains by data/shifts.json scoring.clock_drain years.
 func end_shift() -> void:
-	_apply({"clock": -1})
+	_apply({"clock": -float(content["shifts"].get("scoring", {}).get("clock_drain", 1.0))})
 
 
 func is_finished() -> bool:
@@ -1080,5 +1101,7 @@ func _apply(delta: Dictionary) -> void:
 		if not scores.has(k):
 			push_error("ShiftSim: unknown score %s" % k)
 			continue
-		scores[k] = int(scores[k]) + int(delta[k])
-	scores["clock"] = max(0, int(scores["clock"]))
+		if k == "clock":  # years, fractional since the commission; every other score is a whole number
+			scores[k] = maxf(snappedf(float(scores[k]) + float(delta[k]), CLOCK_STEP), 0.0)
+		else:
+			scores[k] = int(scores[k]) + int(delta[k])
