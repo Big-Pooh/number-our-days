@@ -111,3 +111,13 @@ Style reference only: a Balatro-like FEEL (never its font, frames, layouts, asse
 - The stamp rule-check and the score per verdict (owner freeze).
 - Shift count and length, so the golden replay and the reachability numbers change (golden updates logged per item).
 - Protected tests that pin today's loop must be migrated, never weakened in intent (as the Test contract item allowed).
+
+## Finished means (the loop's end point, written 2026-12-22)
+Direction B is finished when all of these hold:
+1. B1-B7 are ticked in docs/BACKLOG.md.
+2. One clerk's week (5 shifts) plays start to end in the exported web build (web smoke OK), with the clock, heartbeat, conveyor timer, consent files, the night choice, perks, powers, audits and interference all reachable.
+3. Every ending (the six of the old slice, the Empty Desk, Board Seat, The Uprising, Double Agent, Disappeared, and the B7 endings) is reachable by a plausible persona in the 200-seed sweep, and no single strategy wins more than 60% of the personas' runs.
+4. Cross-run memory works over 3 consecutive runs in tests (memorial wall, drawer notes, scratches, faction memory, truth track), and a fresh save starts clean.
+5. The last simulated playtest (labelled simulated) reports no shift as "boring" or "a chore", and names at least one tense decision on every shift.
+6. tools/test.sh is green, and no IP-rule breach (names, characters, designs, lines, Balatro's font or frames).
+Then write a line starting "LOOP DONE" and recommend stopping the loop.
