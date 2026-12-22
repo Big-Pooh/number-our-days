@@ -2,10 +2,35 @@
 
 Rules: one item per run; split big items; never invent beyond the top 3; the daily panel's Streamliner may reorder, merge or remove items with team sign-off (see .claude/agents/streamliner.md). Mark done as `- [x]` and add one line under it: `  - <date>: <what was done>`.
 
-## Direction B — owner-chosen 2026-12-22 (docs/DIRECTION_B.md); NOT STARTED
-The owner chose Direction B ("tension plus morality plus thrill; make the player feel alive"). Do NOT start Milestone B1 until the owner gives the go-ahead (it lifts the stamp-check freeze and the playtest #2 hold). Until then the Playtest #2 rules below stand.
+## Direction B — the agent-judged milestone (owner GO 2026-12-22; design: docs/DIRECTION_B.md)
+Owner, 2026-12-22: "Remove all blockage, full permission to go ahead." Tension + morality + thrill; the player must feel alive deciding. The stamp-check freeze and every playtest #2 hold are LIFTED. Take items top-down, one per run, split if too big. Every item: a pillar check against docs/DIRECTION_B.md "The test for every feature"; logic in scripts/sim (seeded rng only), content in data/*.json, UI in scripts/ui. Golden update allowed where an item says so (log why). Protected checks that pin the old loop may be migrated (log each one in docs/TEST_CONTRACT.md; never weaken intent). Every in-slice ending must stay reachable; new endings get a reachability check when they land.
 
-## Playtest #2 — TOP PRIORITY (owner-approved 2026-12-05 after playtest #1)
+### B1 Feel alive
+- [ ] B1.1 Commission (sim + data; golden update allowed): every APPROVE pays the clerk a cut of the years moved onto their clock (data/shifts.json scoring.commission, e.g. 20% of the cost); the clock also drains each shift (data). Clock at 0 ends the run with the Empty Desk ending (move it into the slice; reachability test). Re-tune START_CLOCK so the obedient, kind and curious personas can all finish (balance: run the 200-seed sweep; record in docs/DAILY.md).
+- [ ] B1.2 Your clock on the desk (UI): always visible beside the lamp, labelled in credits until calibration "years" (then your own receipts relabel: you were living on their years); a "+N CC" tick on every APPROVE; a constant heartbeat whose tempo follows your clock (reuse heartbeat.gd); edges dim below 3. Settings: the existing sound/motion switches cover it.
+- [ ] B1.3 The conveyor timer (sim + UI): each file has a time (data per shift); when it runs out the file stamps itself APPROVED ("Paradise takes care of the rest", data), with its full consequence. Paused under every card and in settings. Accessibility: a "relaxed timer" setting (x2, or off) in the settings screen. Tests: no soft-lock, auto-approve counts as an approval, timer never runs on cards.
+- [ ] B1.4 Consent and fewer tips (data + sim): from shift 2, 1-2 files a shift are citizens who know the price and ask anyway (an authored line: "It's my life. Let me spend it on the sea."); the rules don't cover them, so neither stamp is right (conscience effect differs from a normal file; narrative writes 8+ lines). Tips only on files 1-2 of shift 1.
+- [ ] B1.5 The stamp lands (UI feel): a bigger portrait that ages on screen over ~1 s on APPROVE; a short hit-pause and shake scaled to the years moved (motion switch respected); numbers tick, never jump.
+- [ ] B1.6 Simulated playtest gate: export web, first-time-player plays shifts 1-3 from screenshots; panel judges "does the stamp have stakes now?" (labelled simulated). If no: rethink B1 before B2, log why.
+
+### B2 Two masters (the Board and the Unstamped)
+- [ ] B2.1 Three tracks in the sim (Board Favor, Unstamped Trust, Suspicion; 0-10, data-driven deltas on directives and verdicts) + tests; no UI yet beyond a debug line in tests.
+- [ ] B2.2 "Where do you go tonight?" card after each shift summary: Board evening review / Unstamped meet / home (effects per docs/DIRECTION_B.md; meet location hidden in one file a day: miss the clue, no meet). One card, 15 s or less, keyboard 1/2/3.
+- [ ] B2.3 First perk and first power: Fast-track (Board Favor >= 3) and the forged stamp (Unstamped Trust >= 3; a third button/key F; moves no years; raises Suspicion).
+- [ ] B2.4 Audits: odds from Suspicion; an audit re-opens one earlier file on screen; a caught forgery or a wrong stamp costs clock, live. Tests: seeded, deterministic.
+- [ ] B2.5 Simulated playtest: does choosing a side feel like a real choice? Balance: no side dominates (persona sweep incl. Board loyalist, Unstamped, double agent).
+
+### B3-B7 (split into run-sized items when B2 is done)
+- [ ] B3 Interference and grey missions (Unstamped notes, sabotaged files, blackout, stolen commission, hijacked Glass, the agent across the desk; Board plant, inspector shift, commission cut; grey missions; more perks/powers; close calls; the Glass as a gamble).
+- [ ] B4 The run: a 5-shift week, clerk death ends it, Start over = next clerk; the four faction endings.
+- [ ] B5 The desk remembers: save between runs in user:// (memorial wall, drawer notes, scratches, faction memory, cross-run truth).
+- [ ] B6 Breadth: trait-based citizens, 25+ requests, directive pool, Mira's family.
+- [ ] B7 The deeper layers and the real ending.
+
+### Old items
+The first run after this edit does the "Backlog reorganisation" item below AGAINST DIRECTION B: for every open item outside this milestone, one line: fold into a B item, keep in Later, or drop (pillars and the IP rule are never dropped). Then tick it.
+
+## Playtest #2 — SUPERSEDED by Direction B on 2026-12-22 (open items are re-ranked by the reorganisation; nothing here outranks Direction B)
 Owner playtest #1 verdict: understood quickly; stamps OK but too little explanation, consequence and engagement; didn't care about Mira; label changes noticed but no visible trade-off, nobody seen dying; ending appropriate but anticlimactic. Panel + Streamliner plan approved by the owner. Do NOT change the stamp rule-check itself (owner: explore, don't change yet). Additive changes only; never rename existing desk fields until the contract item below.
 - [x] Visible years + Mira as a dilemma, slice 1 (sim/data): every case exposes years_left; Mira starts at ~12 years with an authored request per day (data/citizens.json requests_by_day, e.g. "For my mother's balcony. She likes the sun."); on day 4 her Wellness is below 40 so the rule says DENY when she needs help. Golden update allowed; log why.
   - 2026-12-06: Mira starts at 12.0 (was 22); citizens.json requests_by_day = 7 authored request + note (day 4 Joy Infusion, Wellness 34 -> rule DENY; day 6 Private Pod 90 credits -> credits rule also DENY, deliberate: the rules deny the trip that would spend her last years). Applied after the rng draws (no extra rng; tested). ShiftSim.years_left(case) / request_note(case). Golden update (allowed): Mira's requests are now fixed instead of drawn, endings unchanged; approve_all compliance 0->-3, conscience -12->-14, planet 108->103; kind_rebel compliance 27->23, conscience 9->11, planet 44->35; obedient conscience -8->-9, planet 60->54. Sweep (200 seeds): kind-from-5 Caretaker 200->200, approve-all Caretaker 0->0, approve-all spends Mira 23->200/200; rules-follower leaves her 2.5 years (avg was 6.6). Rules-follower now loses 1 conscience on Mira day 3 (7 years left after, under the 10-year threshold).
