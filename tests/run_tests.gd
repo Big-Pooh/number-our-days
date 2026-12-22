@@ -9326,7 +9326,8 @@ func _test_tempo_bpm() -> void:
 	check(rising, "tempo: 20 seeds x 3 policies: the tempo never falls during a run and stays under bpm_max")
 	check(same, "tempo: the same seed and play give the same tempo, shift by shift")
 	check(ordered, "tempo: 20 seeds: deny-all <= rules <= approve-all at the end, deny-all < approve-all")
-	# "Never falls" rests on the data: nothing ever gives the clerk's clock back (QA 12-13).
+	# "Never falls": the commission is counted out (ShiftSim.clock_drained), so any OTHER gain, e.g. a directive
+	# (or a later "home" night), must stay away or be counted out too (QA 12-13; B1.1a).
 	var no_gain := true
 	for d: Dictionary in content["directives"]["directives"]:
 		for o: Dictionary in d.get("options", []):
@@ -9876,10 +9877,7 @@ func _test_commission_sim() -> void:
 		sim.start_shift()
 		for c: Dictionary in sim.cases:
 			if sim.is_concluded(c):
-				var held := float(sim.scores["clock"])
-				check(is_zero_approx(sim.commission_for(c)), "commission: a citizen with no years left would pay nothing")
 				sim.conclude(c)
-				denies_free = denies_free and float(sim.scores["clock"]) == held
 				continue
 			var before := float(sim.scores["clock"])
 			var rng_state := sim.rng.state
@@ -9901,9 +9899,25 @@ func _test_commission_sim() -> void:
 		expected -= drain
 	check(pays, "commission: every APPROVE pays exactly commission x the price in years onto the clock")
 	check(wrong_paid, "commission: an APPROVE the rules forbid pays too (the run had one)")
-	check(denies_free, "commission: a DENY and a concluded file leave the clock alone")
+	check(denies_free, "commission: a DENY leaves the clock alone")
 	check(pure, "commission: commission_for() changes nothing and draws no rng")
 	check(drains, "commission: each end of shift drains clock_drain years")
+	# Mira approved until she is gone: her later file is only concluded, and the clock does not move.
+	var gone := ShiftSim.new(content, 42)
+	var concluded := 0
+	for d in SLICE_DAYS:
+		gone.start_shift()
+		for c: Dictionary in gone.cases:
+			if gone.is_concluded(c):
+				var held := float(gone.scores["clock"])
+				check(is_zero_approx(gone.commission_for(c)), "commission: a gone citizen's file is worth nothing")
+				gone.conclude(c)
+				check(float(gone.scores["clock"]) == held, "commission: a concluded file leaves the clock alone")
+				concluded += 1
+			else:
+				gone.decide(c, "approve")
+		gone.end_shift()
+	check(concluded > 0, "commission: approve-all on seed 42 does reach a concluded file")
 	check(is_equal_approx(float(sim.scores["clock"]), expected) and is_equal_approx(sim.commission_earned, earned), "commission: no drift over a run (%.2f, expected %.2f)" % [float(sim.scores["clock"]), expected])
 	check(is_equal_approx(sim.clock_drained(), drain * SLICE_DAYS), "commission: clock_drained() counts the drains only")
 	# The same price pays the same, also when it takes a citizen's last years; a gone citizen pays nothing.
