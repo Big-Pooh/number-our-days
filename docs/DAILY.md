@@ -2,6 +2,21 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-23 (in progress; the evening run completes this entry)
+
+### B1.1b: The Empty Desk, 200 seeds per row (clock start 10, drain 1.75 a shift, cut 0.3; simulated bots, not people)
+| Clerk | Ends as (of 200) | Final clock min / median / max |
+|---|---|---|
+| Obedient (rules) | Model Employee 200 | 9.8 / 17.8 / 26.4 |
+| Curious (looks every shift, broadcasts) | Whistleblower 200 | 2.9 / 10.8 / 19.4 |
+| Quiet dissenter | Whistleblower 200 | 7.9 / 15.8 / 24.4 |
+| Kind from shift 5, vents | Caretaker 186, Empty Tray 14 | 5.2 / 13.5 / 22.9 |
+| Denies half, looks every shift | Empty Desk 146, Model Employee 54 | 0 / 0 / 4.7 |
+| Denies everyone | Empty Desk 200 (by shift 6) | 0 / 0 / 0 |
+| Approves everyone | Model Employee 134, Rubber Stamp 66 | 23.2 / 30.6 / 38.5 |
+
+Personas that play like people, reaching their own ending: whistleblower 183, caretaker 193, dead_air 200, empty_tray 148, rubber_stamp 123, model_employee 200, empty_desk 179.
+
 ## 2026-12-22 — same game as the 12-18 build (all 3034 checks pass)
 
 - Still asking: which shift first felt like a chore?

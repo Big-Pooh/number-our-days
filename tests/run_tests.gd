@@ -2061,15 +2061,15 @@ func _test_reveal_swap() -> void:
 	check(not s3.years_as_number() and s3.years_as_number("years") and s3.years_line(c1, -1.0, "years").begins_with("Years left "), "reveal: on day 1 an explicit 'years' level shows the number")
 
 
-## Reveal swap in place, desk half (2026-12-12): on the reveal days file 1 shows yesterday's words until the
-## clerk touches it (card hover, price hover, or a stamp), then swaps in place; a stamp never lands under
-## yesterday's words; later files and other days show today's; the touched flag resets every shift start.
 ## Winds the clerk's clock back to its start. For layout and wording tests that deny (or mis-stamp) their way
 ## through the week: since Direction B1.1b such a clerk dies before shift 7 and the desk stops stamping.
 func _keep_clerk_alive(sim: ShiftSim) -> void:
 	sim.scores["clock"] = float(ShiftSim.START_CLOCK)
 
 
+## Reveal swap in place, desk half (2026-12-12): on the reveal days file 1 shows yesterday's words until the
+## clerk touches it (card hover, price hover, or a stamp), then swaps in place; a stamp never lands under
+## yesterday's words; later files and other days show today's; the touched flag resets every shift start.
 func _desk_to_day(desk: Control, seed: int, target: int) -> void:
 	desk.sim = ShiftSim.new(content, seed)
 	desk._show_intro()
@@ -10094,8 +10094,10 @@ func _test_desk_empty_desk() -> void:
 	root.add_child(desk)
 	await process_frame
 	# Mid-shift, before and after the heartbeat exists: the look that takes the last year.
-	for target: int in [2, 5]:
+	for target: int in [2, 5, 7]:
 		var at := "shift %d" % target
+		var still_before: bool = desk._lamp.still
+		check(desk._lamp.light() > 0.0, "desk empty: %s: the lamp is lit before" % at)
 		_desk_to_day(desk, 7, target)
 		desk._begin_cases()
 		desk._stamp("deny")
@@ -10105,6 +10107,11 @@ func _test_desk_empty_desk() -> void:
 		check(desk._heartbeat.flatlines == flat + (1 if desk.sim.heartbeat_active() else 0), "desk empty: %s: the clerk's own flatline, only once heartbeats exist" % at)
 		check(desk._approve.disabled and desk._deny.disabled and desk._glass_btn.disabled and not desk._overlay.visible, "desk empty: %s: the desk goes dead at once, before the card" % at)
 		check(not desk._lounge.looping, "desk empty: %s: the music stops" % at)
+		desk._lamp.still = true
+		var still_dark: bool = desk._lamp.light() == 0.0
+		desk._lamp.still = still_before
+		check(still_dark and desk._lamp.light() == 0.0 and not desk._lamp.is_processing(), "desk empty: %s: the lamp goes out, reduced motion or not" % at)
+		check(not desk._inspect_price("price"), "desk empty: %s: no price beats on a dead desk" % at)
 		var n: int = desk.sim.history.size()
 		var idx: int = desk.case_index
 		var dead_keys: bool = not desk.handle_key(KEY_A) and not desk.handle_key(KEY_D) and not desk.handle_key(KEY_G) and not desk.handle_key(KEY_ENTER)
@@ -10120,6 +10127,7 @@ func _test_desk_empty_desk() -> void:
 		desk._stamp("approve")
 		check(dead_keys and desk.sim.history.size() == n, "desk empty: %s: nothing can be stamped behind the card" % at)
 		check(desk.handle_key(KEY_ENTER) and desk.sim.day == 1 and float(desk.sim.scores["clock"]) == float(ShiftSim.START_CLOCK), "desk empty: %s: Enter starts a new run on a full clock" % at)
+		check(is_equal_approx(desk._lamp.light(), 1.0), "desk empty: %s: a new clerk, a lit lamp" % at)
 		desk._begin_cases()
 		check(not desk._approve.disabled and desk.handle_key(KEY_A) and desk.sim.history.size() == 1, "desk empty: %s: the new clerk can stamp" % at)
 	# A new run during the hold: the old death never lands on it.
@@ -10959,6 +10967,17 @@ func _test_demo_mode() -> void:
 		await create_timer(desk.SKIP_ARM + 0.3).timeout  # the card counts real time, this timer frames: a margin
 		desk.handle_key(KEY_ENTER)
 		check(desk.sim.day == 1 and desk.sim.history.is_empty() and desk.shown_card().contains(desk.sim.shift_title()), "%s: Start over opens a fresh shift 1" % what)
+	# A clerk whose clock runs out on the demo's last shift gets the demo card, not an ending (B1.1b): the ending's
+	# roll call speaks in the last shift's words.
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	for day in [1, 2, 3]:
+		if day == 3:
+			desk.sim.scores["clock"] = 1.0
+		_play_shift_by_keys(desk, KEY_D)
+		desk.handle_key(KEY_ENTER)
+	check(desk.sim.day == 3 and desk.sim.clock_empty() and desk.shown_card().contains(String(demo["title"])) and not desk._roll_text.visible, "demo on: dying on shift 3 still ends on the demo card")
+	desk._start_over()
 	DemoMode.forced = false
 	for day in range(1, SLICE_DAYS + 1):
 		check(desk.sim.day == day, "demo off: shift %d is reached" % day)

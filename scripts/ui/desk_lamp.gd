@@ -18,7 +18,9 @@ var flicker := 0.0:
 	set(v):
 		flicker = clampf(v, 0.0, 1.0)
 		_update_process()
-		if still:
+		if out:
+			_set_light(0.0)
+		elif still:
 			_set_light(1.0 - flicker * DIP_DEPTH)
 		else:
 			_set_light(brightness_at(_t, flicker))
@@ -26,6 +28,11 @@ var flicker := 0.0:
 var still := false:
 	set(v):
 		still = v
+		flicker = flicker  # re-runs the setter: light and processing
+## The clerk's clock is empty (ShiftSim.clock_empty): no light at all, on any shift, whatever the flicker.
+var out := false:
+	set(v):
+		out = v
 		flicker = flicker  # re-runs the setter: light and processing
 var _t := 0.0
 var _light := 1.0
@@ -44,7 +51,7 @@ func _notification(what: int) -> void:
 
 
 func _update_process() -> void:
-	set_process(flicker > 0.0 and not still and is_visible_in_tree())
+	set_process(flicker > 0.0 and not still and not out and is_visible_in_tree())
 
 
 ## The light's brightness (0..1) t seconds in at this flicker: 1 at flicker 0; otherwise a slot dips when

@@ -90,6 +90,15 @@ KEEP RAW on purpose: "Start over: no roll call on the intro card" and "a summary
 7 contract pins in `_test_desk_contract` (no ending card, whole list mid-reveal, named line, planted named line with an escape, planted text with an escape, hidden widgets with text, a later card in the same frame).
 With this slice the movable private-field reads are done; the Test contract item closes.
 
+## Direction B1.1b: migrated checks (2026-12-23)
+Allowed by "Direction B: protected checks that pin the old loop may be migrated"; intent kept, none looser:
+- Your clock: the lamp-flicker formula, `had_clock` and the shown number read the float clock (was `int(clock)`; the number is now rounded up, exact equality kept).
+- Tempo: "one point of the clock gone" is now `clock_drain` years from data (was a literal 1).
+- Honest fallbacks: the pinned ending order gains `empty_desk` after `dead_air`. Endings reachable: + the "deny_all" policy, same rule.
+- Bots (`play`, `_play_from`, `_sweep_run`, `_late_change_run`, plausible_player) stop when the clerk dies, like the desk; every floor unchanged.
+- `_keep_clerk_alive` winds the clock back in layout/wording tests that deny or skip through the week (desk travel helper, spared, worst-case fit, Mira's note, pip legend, large text, demo off): those tests need shift 7, not a living budget.
+- Golden: clock values only (approve_all 30.55, kind_rebel 4.55, obedient 15.25).
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.

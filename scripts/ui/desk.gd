@@ -1437,7 +1437,7 @@ func _touch_file() -> void:
 
 ## Hover or click on the file's price (a [url=price] link from calibration "years" on).
 func _inspect_price(meta: Variant, how := "hover") -> bool:
-	if String(meta) != "price" or case_index >= sim.cases.size() or not sim.heartbeat_active():
+	if String(meta) != "price" or case_index >= sim.cases.size() or not sim.heartbeat_active() or sim.clock_empty():
 		return false
 	_touch_file()
 	var req: Dictionary = sim.cases[case_index]["request"]
@@ -1535,8 +1535,8 @@ func _peek() -> void:
 			_clock_ran_out()
 
 
-## That look took the clerk's last years (Direction B1.1b): the stamps go dead at once, the lamp's light and the
-## music stop, the flatline sounds (from the heartbeat level on), and after EMPTY_HOLD the Empty Desk ending shows.
+## That look took the clerk's last years (Direction B1.1b): the stamps go dead at once, the music stops (the lamp
+## is already out, _update_status), the flatline sounds (from the heartbeat level on), and after EMPTY_HOLD the Empty Desk ending shows.
 ## The other ways to run out (a directive, the end-of-shift drain) go through the summary's Clock out button.
 func _clock_ran_out() -> void:
 	_set_desk_enabled(false)
@@ -1696,10 +1696,10 @@ func _show_summary() -> void:
 	_interlude.open(sim.smog())  # between shifts, the robot sweeps outside behind the card
 	_lounge.duck(_interlude.is_open)  # outside the dome: (nearly) silence while the robot sweeps
 	_clear_overlay_buttons()
-	if sim.is_finished():
-		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_ending))
-	elif DemoMode.ends_after(sim.content["shifts"], sim.day):
+	if DemoMode.ends_after(sim.content["shifts"], sim.day):  # first: a clerk who dies on the demo's last shift gets its card too
 		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_demo_end))
+	elif sim.is_finished():
+		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_ending))
 	else:
 		_overlay_buttons.add_child(_button("Next shift  (Enter)", _show_intro))
 	_update_status()
@@ -2022,6 +2022,7 @@ func _update_status() -> void:
 	# Every score change passes here (stamp, Glass, directive, new shift): the loop's next phrase plays at it.
 	_lounge.bpm = sim.tempo_bpm()
 	_lamp.flicker = sim.lamp_flicker()
+	_lamp.out = sim.clock_empty()  # the clerk is dead: the lamp goes out (a new run lights it again)
 	_clock.text = sim.clock_label()
 	_clock.visible = _clock.text != ""
 
