@@ -8,7 +8,7 @@ extends Control
 ## Test hooks: kind, KINDS, emblem_shapes(), emblem_rect().
 
 ## Every drawing the data may name. Order is irrelevant; each must differ from the others.
-const KINDS: Array[String] = ["seedling", "screen_sun", "screen_static", "empty_tray", "stamp", "chair"]
+const KINDS: Array[String] = ["seedling", "screen_sun", "screen_static", "empty_tray", "stamp", "chair", "empty_desk"]
 const MAX_SIDE := 40.0  ## never taller than this, even if the blank line is
 const INK := GameSkin.INK
 const LEAF := GameSkin.EMBLEM_LEAF
@@ -100,6 +100,12 @@ static func unit_shapes(k: String) -> Array[Dictionary]:
 			out.append({"name": "seat", "points": _rect(0.26, 0.5, 0.74, 0.6), "color": INK})
 			out.append({"name": "leg_back", "points": _rect(0.26, 0.6, 0.36, 0.9), "color": INK})
 			out.append({"name": "leg_front", "points": _rect(0.64, 0.6, 0.74, 0.9), "color": INK})
+		"empty_desk":  # The Empty Desk: a desk, its lamp dark, nobody behind it
+			out.append({"name": "top", "points": _rect(0.06, 0.52, 0.94, 0.62), "color": INK})
+			out.append({"name": "leg_left", "points": _rect(0.12, 0.62, 0.22, 0.92), "color": INK})
+			out.append({"name": "leg_right", "points": _rect(0.78, 0.62, 0.88, 0.92), "color": INK})
+			out.append({"name": "lamp_arm", "points": _rect(0.66, 0.24, 0.76, 0.52), "color": INK})
+			out.append({"name": "lamp_shade", "points": PackedVector2Array([Vector2(0.62, 0.1), Vector2(0.8, 0.1), Vector2(0.92, 0.28), Vector2(0.5, 0.28)]), "color": STATIC})
 	return out
 
 

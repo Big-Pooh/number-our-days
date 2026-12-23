@@ -55,6 +55,7 @@ const TILT_TIME := GameSkin.TILT_TIME
 const FILE_CLIP_REACH := GameSkin.FILE_CLIP_REACH
 const LEGEND_FONT := GameSkin.LEGEND_FONT
 const CONCLUDE_HOLD := GameSkin.CONCLUDE_HOLD  ## a pre-stamped file (her years already spent) rests on the desk this long, then moves on
+const EMPTY_HOLD := 1.8  ## the desk stays, dead, this long after a Glass look took the clerk's last years
 const TICK_TIME := SLAM_TIME + GHOST_HOLD + GHOST_TIME * 0.5  ## the years count down while the stamped file is still readable
 const YEARS_SEP := "   -   "  ## between Wellness and the years line on a file
 ## Recalibration on a shift's intro card: per changed label, a line strikes through the old word,
@@ -136,6 +137,7 @@ var _stamp_mark: Label
 var _file_mark: Label  ## the dead mark already inked on a file that arrives after its citizen died
 var _stamps_row: HBoxContainer
 var _conclude_tween: Tween  ## holds a pre-stamped file, then lets it go (_conclude_current)
+var _empty_tween: Tween  ## the clerk's clock ran out mid-shift: the hold before the ending
 var _concluded_slot: PanelContainer  ## title line, between window and clock: "Concluded: <name>" once a named citizen is gone
 var _concluded_text: Label
 var _file_portrait: CitizenPortrait
@@ -1297,6 +1299,7 @@ func _show_intro() -> void:
 	_stop_shake()
 	_stop_tilt()
 	_stop_swap_type()
+	_stop_empty()
 	var shift := sim.start_shift()
 	case_index = 0
 	_file_touched = false
@@ -1475,6 +1478,8 @@ func _stop_conclude() -> void:
 func _stamp(verdict: String) -> void:
 	if case_index >= sim.cases.size():
 		return
+	if sim.clock_empty():  # the clerk is dead: nothing on this desk can be stamped again
+		return
 	var c: Dictionary = sim.cases[case_index]
 	# Her years are already spent: the file came pre-stamped and nobody can stamp it again (slice 1b).
 	if sim.is_concluded(c):
@@ -1526,6 +1531,30 @@ func _peek() -> void:
 		_glass_btn.disabled = true
 		_update_glass_button()
 		_update_status()
+		if sim.clock_empty():
+			_clock_ran_out()
+
+
+## That look took the clerk's last years (Direction B1.1b): the stamps go dead at once, the lamp's light and the
+## music stop, the flatline sounds (from the heartbeat level on), and after EMPTY_HOLD the Empty Desk ending shows.
+## The other ways to run out (a directive, the end-of-shift drain) go through the summary's Clock out button.
+func _clock_ran_out() -> void:
+	_set_desk_enabled(false)
+	_stop_conclude()
+	_heartbeat.stop()
+	_lounge.stop()
+	if sim.heartbeat_active():
+		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
+	_stop_empty()
+	_empty_tween = create_tween()
+	_empty_tween.tween_interval(EMPTY_HOLD)
+	_empty_tween.tween_callback(_show_ending)
+
+
+func _stop_empty() -> void:
+	if _empty_tween:
+		_empty_tween.kill()
+		_empty_tween = null
 
 
 ## The Glass button's words from data/glass.json via ShiftSim.glass_button_label:
@@ -1710,6 +1739,12 @@ static func _bb_escape(t: String) -> String:
 
 
 func _show_ending() -> void:
+	_stop_empty()
+	# Mid-shift (the clerk's clock ran out) no card is up yet; after a summary these are already so.
+	_set_desk_enabled(false)
+	_citation.visible = false
+	_overlay.visible = true
+	_dim.visible = true
 	_lounge.stop()  # the ending's sky, names and heartbeats play in silence
 	_set_overlay_full(true)
 	_show_roll_call(sim.roll_call())
