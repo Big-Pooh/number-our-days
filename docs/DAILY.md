@@ -2,7 +2,19 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
-## 2026-12-23 (in progress; the evening run completes this entry)
+## 2026-12-23 — merged dev → main (3183 checks passing; web version played automatically to an ending, no errors)
+
+### Your own life is on the desk now (first half of milestone B1)
+- Every APPROVE pays the clerk a cut of the citizen's years; a DENY pays nothing; every evening takes some. At 0 the run ends, even mid-shift, with a new ending, The Empty Desk.
+- The clock is on the desk: "Your account: 200 CC" until shift 5 shows it was years all along. Prices, warnings and an end-of-shift ledger say what each choice costs you.
+- New tonight: you hear your own heart, faster and louder as your clock runs down; each change ticks under the number ("+9 CC"); the desk's edges darken below 3 years.
+- Sound has not been judged by ears: the check only shows that the heartbeat starts in the browser.
+
+### Panel summary (full notes: docs/panel/2026-12-23.md)
+- SIMULATED playtest (one computer-played run, not a human verdict): shift 2 bored, 3 moved, 4 tense, 5 tensest; death was seen coming and felt fair.
+- Still weak: the stamp itself is mostly a rule lookup, and shifts 2-4 repeat themselves. The timer (files that approve themselves) is the next big step.
+- Decided for you: a file that times out will pay the clerk nothing; one re-tune after the timer exists; the gate playtest now runs through shift 5.
+- Next: a short fix run (two lines that can be untrue, two small screen bugs, one unclear directive), then the timer.
 
 ### B1.1b: The Empty Desk, 200 seeds per row (clock start 10, drain 1.75 a shift, cut 0.3; simulated bots, not people)
 | Clerk | Ends as (of 200) | Final clock min / median / max |

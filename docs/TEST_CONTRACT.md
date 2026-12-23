@@ -19,6 +19,8 @@ edit the checks.
 | `shown_years()` | `{"line": String, "red": bool}`: the current file's years line as plain text (escapes undone, no BBCode) and whether it is in citation red; `line` is "" when none is shown. |
 | `ghost_years()` | the same for the departing (ghost) file, i.e. after an approval's count-down. |
 | `shown_file()` | the current file as the player reads it: `get_parsed_text()` (tags stripped, escapes undone; pip shapes are images and are not in it). |
+| `shown_clock()` | the clerk's own clock beside the lamp ("Your account: 200 CC", later "Your own years: 8.0"); "" when hidden. |
+| `shown_clock_tick()` | what just moved it, under the number ("+9 CC"); "" when nothing shows. |
 | `shown_status()` | the status bar's text. |
 | `shown_consequence()` | the consequence line right of the status bar ("" when none). |
 | `shown_glass()` | the Glass label's text (peek line or quiet line), also before any peek. |

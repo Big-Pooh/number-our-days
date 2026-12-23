@@ -751,10 +751,20 @@ func _clock_number(years: float, level: String, up: bool) -> String:
 	return "%.1f" % (whole / 10.0) if in_years else str(whole)
 
 
-## How near the clerk is to dying: 0 at clock.dim_below years or more, 1 at none. The number turns red with it. Pure.
+## How near the clerk is to dying: 0 at clock.dim_below years or more, 1 at none. The desk's edges dim with it. Pure.
 func clock_danger() -> float:
 	var below := float(_clock_data().get("dim_below", 0.0))
 	return clampf((below - float(scores["clock"])) / below, 0.0, 1.0) if below > 0.0 else 0.0
+
+
+## The clerk's own heartbeat (clock.heart), read off what is really left on their clock (commission included, unlike
+## tempo_bpm): bpm_full / db_full at START_CLOCK or more, bpm_empty / db_empty at 0. {} without data. Pure, no rng.
+func own_heart() -> Dictionary:
+	var h: Dictionary = _clock_data().get("heart", {})
+	if h.is_empty():
+		return {}
+	var gone := clampf(1.0 - float(scores["clock"]) / float(START_CLOCK), 0.0, 1.0)
+	return {"bpm": lerpf(float(h["bpm_full"]), float(h["bpm_empty"]), gone), "db": lerpf(float(h["db_full"]), float(h["db_empty"]), gone)}
 
 
 ## The end-of-shift card's lines about the clerk's own clock (data/shifts.json summary.clock, "credits" or "years"
