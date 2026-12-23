@@ -19,7 +19,7 @@ const RECAP_FONT := GameSkin.RECAP_FONT
 const MARGIN := 24
 const GAP := 16
 const WINDOW_CENTRE_X := 70.0  ## the wall window's centre, px right of the title line's centre
-const CONCLUDED_RIGHT := 256.0  ## px from the screen's right edge to the concluded tag: between window and clock (room for ONE name)
+const CONCLUDED_RIGHT := 266.0  ## px from the screen's right edge to the concluded tag: between window and clock (room for ONE name)
 const PAD := GameSkin.PAD
 const STAMP_SIZE := Vector2(240, 72)
 const STAMP_FONT := GameSkin.STAMP_FONT
@@ -57,6 +57,7 @@ const LEGEND_FONT := GameSkin.LEGEND_FONT
 const CONCLUDE_HOLD := GameSkin.CONCLUDE_HOLD  ## a pre-stamped file (her years already spent) rests on the desk this long, then moves on
 const EMPTY_HOLD := 1.8  ## the desk stays, dead, this long after a Glass look took the clerk's last years
 const TICK_TIME := SLAM_TIME + GHOST_HOLD + GHOST_TIME * 0.5  ## the years count down while the stamped file is still readable
+const SUMMARY_EXTRA_H := 72.0  ## extra height of the end-of-shift card, for the clerk's own pay and costs
 const YEARS_SEP := "   -   "  ## between Wellness and the years line on a file
 ## Recalibration on a shift's intro card: per changed label, a line strikes through the old word,
 ## then the new word types in. Rows play one after another.
@@ -1423,6 +1424,7 @@ func _touch_file() -> void:
 	if was != "" and case_index < sim.cases.size():
 		var before := _file_text.get_parsed_text()
 		_file_text.text = _file_bb(sim.cases[case_index])
+		_update_status()  # the clerk's own clock is relabelled with the file: credits were years
 		_request_fit()
 		# Only the swapped words type in: everything before the first changed character stays on the page.
 		var after := _file_text.get_parsed_text()
@@ -1560,7 +1562,8 @@ func _stop_empty() -> void:
 ## The Glass button's words from data/glass.json via ShiftSim.glass_button_label:
 ## "Look into the Glass: 1 look today  (G)", then "...: seen today  (G)" once the shift's one peek is spent.
 func _update_glass_button() -> void:
-	_glass_btn.text = sim.glass_button_label()
+	_glass_btn.text = sim.glass_button_label(_file_level())
+	GameSkin.warn_glass_button(_glass_btn, sim.look_is_fatal())
 
 
 ## A Glass line with its "Yesterday: " cue when it is about last shift's stamp (ShiftSim.glass_yesterday_cue).
@@ -1600,6 +1603,11 @@ func _show_directive() -> void:
 	_file_card.modulate.a = 0.0
 	var d := Content.directive_by_id(sim.content, String(sim.shift.get("directive", "")))
 	var txt := "[center][b]Directive from the Board[/b]\n\n%s[/center]" % _bb_escape(String(d.get("text", "")))
+	var doomed := sim.doomed_line()
+	if doomed != "":  # one more line, one more bit of card: large text keeps its room
+		_overlay.offset_top -= DIRECTIVE_SLIP_H / 2.0
+		_overlay.offset_bottom += DIRECTIVE_SLIP_H / 2.0
+		txt = txt.trim_suffix("[/center]") + "\n\n[color=#%s][b]%s[/b][/color][/center]" % [GameSkin.SEALED_CITATION.to_html(false), _bb_escape(doomed)]
 	# The slip under the stamps is hidden by this overlay, so repeat the last file's citation here.
 	# The last STAMPED file of today (a pre-stamped, concluded file has no slip and must not hide one).
 	var last := {}
@@ -1626,7 +1634,7 @@ func _show_directive() -> void:
 	for i in opts.size():
 		var oid: String = opts[i]["id"]
 		var key_tag := "%d  " % (i + 1) if opts.size() > 1 and i < 9 else ""
-		_overlay_buttons.add_child(_button(key_tag + sim.option_label(opts[i]), func(): _directive_chosen(oid)))
+		_overlay_buttons.add_child(_button(key_tag + sim.option_label(opts[i]) + sim.option_price(opts[i]), func(): _directive_chosen(oid)))
 	_overlay.visible = true
 	_dim.visible = true
 
@@ -1678,6 +1686,8 @@ func _directive_chosen(option_id: String) -> void:
 
 func _show_summary() -> void:
 	_set_overlay_full(false)
+	_overlay.offset_top -= SUMMARY_EXTRA_H / 2.0  # the next card's _set_overlay_full puts the usual size back
+	_overlay.offset_bottom += SUMMARY_EXTRA_H / 2.0
 	_citation.visible = false
 	# ShiftSim.shift_summary (data/shifts.json summary): counts, citations and the Board's mood; the latest
 	# cited stranger's name (cited_summary_line); then a blank line and Mira's visit (data/citizens.json),
@@ -1686,6 +1696,10 @@ func _show_summary() -> void:
 	var cited := sim.cited_summary_line()  # the latest unnamed file cited this shift, by name
 	if cited != "":
 		txt += "\n" + _bb_escape(cited)
+	var own := sim.clock_summary_lines()  # the clerk's own pay, costs and what is left; plainly so when that is nothing
+	if not own.is_empty():
+		var last := _bb_escape(own.pop_back())
+		txt += "".join(own.map(func(l: String) -> String: return "\n" + _bb_escape(l))) + ("\n[b]%s[/b]" % last if sim.clock_empty() else "\n" + last)
 	var named := sim.named_summary_lines()
 	if not named.is_empty():
 		txt += "\n\n[i]%s[/i]" % _bb_escape("\n".join(named))
@@ -1712,7 +1726,7 @@ func _show_demo_end() -> void:
 	_lounge.stop()
 	_set_overlay_full(false)
 	var demo: Dictionary = sim.content["shifts"]["demo"]
-	_overlay_text.text = "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(String(demo["title"])), _bb_escape("\n\n".join(PackedStringArray(demo["lines"])))]
+	_overlay_text.text = "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(String(demo["title"])), _bb_escape("\n\n".join(PackedStringArray(demo["lines_dead" if sim.clock_empty() else "lines"])))]
 	_clear_overlay_buttons()
 	var opened := Time.get_ticks_msec()
 	_overlay_buttons.add_child(_button(START_OVER_TEXT, func() -> void:
@@ -2023,8 +2037,15 @@ func _update_status() -> void:
 	_lounge.bpm = sim.tempo_bpm()
 	_lamp.flicker = sim.lamp_flicker()
 	_lamp.out = sim.clock_empty()  # the clerk is dead: the lamp goes out (a new run lights it again)
-	_clock.text = sim.clock_label()
+	_update_clock()
+
+
+## The clerk's own clock (Direction B1.2): the number (red when it runs low) and the Glass look's price. File 1 of the "years" shift still shows yesterday's credits until it is touched (_file_level).
+func _update_clock() -> void:
+	_clock.text = sim.clock_label(_file_level())
 	_clock.visible = _clock.text != ""
+	GameSkin.ink_clock(_clock, C_CITATION if sim.clock_danger() > 0.0 else C_INK)
+	_update_glass_button()
 
 
 # --- Test contract (docs/TEST_CONTRACT.md) ---------------------------------------------------------
@@ -2054,7 +2075,7 @@ func shown_status() -> String:
 	return _status.text
 
 
-## The clerk's clock as the desk shows it, right of the title ("" while it is not a number yet).
+## The clerk's clock as the desk shows it, right of the title.
 func shown_clock() -> String:
 	return _clock.text if _clock.visible else ""
 

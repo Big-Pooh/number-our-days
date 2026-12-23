@@ -99,6 +99,16 @@ Allowed by "Direction B: protected checks that pin the old loop may be migrated"
 - `_keep_clerk_alive` winds the clock back in layout/wording tests that deny or skip through the week (desk travel helper, spared, worst-case fit, Mira's note, pip legend, large text, demo off): those tests need shift 7, not a living budget.
 - Golden: clock values only (approve_all 30.55, kind_rebel 4.55, obedient 15.25).
 
+## Direction B1.2: migrated checks (2026-12-23)
+Allowed by "Direction B: protected checks that pin the old loop may be migrated"; each carries a MIGRATED comment. The old checks pinned "no number before truth"; the clock is now always on the desk (credits, then years from level "years"):
+- Your clock (sim + desk), Empty Desk rounding, concluded place: the hidden/whole-number pins became exact texts in credits (days 1-4) and in years with one decimal (days 5-7), plus "never the word year before the reveal". The lamp hands over at "years" (was "truth"), same rule.
+- Glass button: the exact text now includes the look's price (-20 CC / -1 year); still one bracket group.
+- Summary card: exactly SUMMARY_EXTRA_H (72 px) taller than the other cards (two size checks); it must still fit without scrolling.
+- Payoff d_overtime.comply: new exact words, and the check now also pins the -2 years they claim (the old line said overtime was paid, while the option takes two years from the clerk).
+- Directive card with slip: the clerk is kept alive in that test (`_keep_clerk_alive`); the taller card of a doomed clerk has its own fit check in `_test_desk_clock_live`.
+- "years tick down": waits one more frame before the same exact comparison (failed once in four runs: SceneTree timers fire before tweens, so a slow frame left the tick one step behind).
+No golden change.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.

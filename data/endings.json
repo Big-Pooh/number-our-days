@@ -19,7 +19,7 @@
         "fudge": "You lost the paperwork. Iris Stan never knew her father had asked."
       },
       "d_overtime": {
-        "comply": "You worked the overtime. It was paid in credits. Somebody else's years.",
+        "comply": "You worked the overtime. It was never paid. It took two of your own years.",
         "refuse": "You went home. For one evening, nobody's years crossed your desk.",
         "fudge": "You stayed late with the archive. Most of the names in it were marked dead."
       },
