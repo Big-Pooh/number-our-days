@@ -7015,6 +7015,19 @@ func _test_desk_clock_live() -> void:
 	was = desk.shown_clock()
 	desk._stamp("approve")
 	check(desk.shown_clock_tick().begins_with(was) and desk.shown_clock_tick().contains("+") and desk.shown_clock_tick().ends_with("years"), "desk clock: a stamp hotkey on the untouched file keeps the old words beside the pay (%s)" % desk.shown_clock_tick())
+	# The look that kills right after the relabel: no "Your account: 16 CC" left beside "0.0" (simulated playtest 2026-12-23).
+	var left: float = desk.sim.scores["clock"]
+	desk.sim.scores["clock"] = 0.8
+	desk._show_clock_note(was, GameSkin.INK, 3.0)
+	desk._clock_was = was
+	desk._clock_seen = 0.8
+	desk._peek()
+	check(desk.sim.clock_empty() and desk.shown_clock_tick() == "-" + desk.sim.clock_amount(0.8), "desk clock: a fatal look shows only its price (%s)" % desk.shown_clock_tick())
+	desk._stop_empty()
+	desk.sim.scores["clock"] = left
+	desk._set_desk_enabled(true)
+	desk._own_heart.start_loop()
+	desk._update_status()
 	# Two hearts at once cannot be told apart: the clerk's hushes under a price's.
 	desk._heartbeat.stop()  # a flatline from that approval would still hold the voice
 	check(desk._inspect_price("price"), "desk heart: a price beats")

@@ -2093,7 +2093,7 @@ func _update_clock() -> void:
 
 ## "+9 CC" (green) or "-20 CC" (red) under the clock for a moment; it rises a little unless motion is reduced.
 func _show_clock_tick(change: float) -> void:
-	var was := _clock_was
+	var was := "" if sim.clock_empty() else _clock_was  # a dead clerk has no account left to show
 	var words := ("+" if change > 0.0 else "-") + sim.clock_amount(change, _file_level())
 	_show_clock_note(words if was == "" else "%s   %s" % [was, words], C_GOOD.darkened(0.3) if change > 0.0 else C_CITATION, CLOCK_TICK_HOLD if was == "" else CLOCK_RELABEL_HOLD)
 	_clock_was = was
