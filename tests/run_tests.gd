@@ -173,6 +173,8 @@ func _run() -> void:
 	await _test_desk_commission_reset()
 	_test_desk_lamp_pure()
 	await _test_desk_your_clock()
+	_test_clock_words_sim()
+	await _test_desk_clock_live()
 	_test_empty_desk_sim()
 	await _test_desk_empty_desk()
 	_test_desk_window_pure()
@@ -4300,7 +4302,7 @@ func _test_desk_cited_and_peeks_left() -> void:
 	desk._title_screen.begin_button.pressed.emit()
 	await process_frame
 	# QA: the placeholder label set at build time is replaced before the desk shows.
-	check(String(desk._glass_btn.text).ends_with(": 1 look today  (G)"), "after Begin the Glass button already shows the count (%s)" % desk._glass_btn.text)
+	check(String(desk._glass_btn.text).ends_with(": 1 look today, -20 CC  (G)"), "after Begin the Glass button already shows the count (%s)" % desk._glass_btn.text)
 	var btn_ok := true
 	var fits := true
 	var card_ok := true
@@ -4310,7 +4312,7 @@ func _test_desk_cited_and_peeks_left() -> void:
 		desk._show_intro()
 		await process_frame
 		var col: Control = desk._glass_btn.get_parent()
-		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s: 1 look today  (G)" % sim.glass_noun() and String(desk._glass_btn.text).count("(") == 1, "day %d: Glass button '%s'" % [sim.day, desk._glass_btn.text])
+		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s: 1 look today, -%s  (G)" % [sim.glass_noun(), "20 CC" if sim.day <= 5 else "1 year"] and String(desk._glass_btn.text).count("(") == 1, "day %d: Glass button '%s'" % [sim.day, desk._glass_btn.text])
 		desk._peek()
 		await process_frame
 		btn_ok = btn_ok and _check_soft(String(desk._glass_btn.text) == "Look into the %s: seen today  (G)" % sim.glass_noun() and desk._glass_btn.disabled, "day %d: after the peek the button says seen today and is off" % sim.day)  # INTENT CHANGE 2026-12-14 (d)
@@ -4328,6 +4330,7 @@ func _test_desk_cited_and_peeks_left() -> void:
 		var named := sim.named_summary_lines()
 		card_ok = card_ok and _check_soft(cited != "" and txt.contains(cited) and (named.is_empty() or txt.find(cited) < txt.find(named[0])), "day %d: summary shows '%s' before Mira's line" % [sim.day, cited])
 		fits = fits and _check_soft(desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "day %d: summary with the cited line fits without scrolling" % sim.day)
+	# MIGRATED (Direction B1.2, 2026-12-23, logged): the button also says what the look costs, exactly.
 	check(btn_ok, "Glass button reads '1 look today' (one bracket group) at every shift start and 'seen today' after the peek")  # INTENT CHANGE 2026-12-14 (d)
 	check(card_ok, "every shift summary names the latest cited stranger, before Mira's line")
 	check(fits, "Glass button and the summary with a cited line fit at every shift (1280x720)")
@@ -4355,7 +4358,7 @@ func _test_desk_cited_and_peeks_left() -> void:
 	_skip_reveal(desk)
 	desk.handle_key(KEY_ENTER)
 	await process_frame
-	check(String(desk._glass_btn.text).ends_with(": 1 look today  (G)"), "Start over: the Glass button says 1 look today again")
+	check(String(desk._glass_btn.text).ends_with(": 1 look today, -20 CC  (G)"), "Start over: the Glass button says 1 look today again")
 	desk.queue_free()
 	await process_frame
 
@@ -6391,6 +6394,7 @@ func _test_desk_visible_years() -> void:
 			var want: String = desk.sim.years_line(c, desk.sim.years_after(c, verdict))
 			desk._stamp(verdict)
 			await create_timer(desk.TICK_TIME + 0.05).timeout
+			await process_frame  # timers fire before tweens: after one slow frame (building a music phrase takes ~70 ms) the tick is still a step behind
 			var ghost: String = desk.ghost_years()["line"]  # INTENT CHANGE (slice 1): exact, via the contract
 			if verdict == "approve":
 				approvals += 1
@@ -6818,6 +6822,163 @@ func _test_desk_concluded() -> void:
 	await process_frame
 
 
+## Direction B1.2, sim half: amounts and prices in the words of the day, warnings before a fatal choice, the
+## shift's ledger adds up, and the heart and danger follow what is really left.
+func _test_clock_words_sim() -> void:
+	var sim := ShiftSim.new(content, 42)
+	sim.start_shift()
+	check(sim.clock_amount(0.45) == "9 CC" and sim.clock_amount(0.45, "years") == "0.5 years" and sim.clock_amount(-1.0, "truth") == "1 year", "clock words: 9 CC, then 0.5 years, 1 year (%s, %s, %s)" % [sim.clock_amount(0.45), sim.clock_amount(0.45, "years"), sim.clock_amount(-1.0, "truth")])
+	sim.scores["clock"] = 8.55
+	check(sim.clock_label() == "Your account: 171 CC", "clock words: no float dust rounds a credit up (%s)" % sim.clock_label())
+	# The Glass: its price, a warning exactly when the look would empty the clock, neither once it is spent.
+	var warned := true
+	for v: float in [0.01, 0.99, 1.0, 1.01, 5.0]:
+		sim.scores["clock"] = v
+		var probe := ShiftSim.new(content, 1)
+		probe.start_shift()
+		probe.scores["clock"] = v
+		probe.peek_glass()
+		warned = warned and _check_soft(sim.look_is_fatal() == probe.clock_empty() and sim.glass_button_label().contains("takes all you have") == probe.clock_empty() and sim.glass_button_label().contains("-20 CC") != probe.clock_empty(), "a look at %s years" % v)
+	check(warned, "clock words: the Glass warns exactly when a look would be the last")
+	sim.scores["clock"] = 5.0
+	sim.peek_glass()
+	sim.scores["clock"] = 0.5
+	check(not sim.look_is_fatal() and sim.glass_button_label().ends_with(": seen today  (G)"), "clock words: a spent look has no price and no warning")
+	# Directives: every option that costs years says so; the warning means "this one makes tonight the last".
+	var priced := true
+	for d: Dictionary in content["directives"]["directives"]:
+		for o: Dictionary in d["options"]:
+			var cost := -float(o["deltas"].get("clock", 0))
+			for v: float in [1.0, 2.5, 3.75, 3.76, 9.0]:
+				sim.scores["clock"] = v
+				var price := sim.option_price(o)
+				var fatal := cost > 0.0 and v > sim.clock_drain() and v - cost - sim.clock_drain() <= 0.0
+				priced = priced and _check_soft((price != "") == (cost > 0.0) and price.contains("run out") == fatal and (cost <= 0.0 or price.contains(sim.clock_amount(cost))), "%s/%s at %s years: '%s'" % [d["id"], o["id"], v, price])
+	check(priced, "clock words: a directive option shows its price, and warns only when it makes tonight the last")
+	# The end-of-shift ledger over whole runs: paid - drain - extras = what the clock really did; the words change once.
+	var adds_up := true
+	var reveals := 0
+	var words_ok := true
+	for s in range(1, 21):
+		var run := ShiftSim.new(content, s)
+		while not run.is_finished():
+			run.start_shift()
+			var from := float(run.scores["clock"])
+			run.peek_glass()
+			_play_shift_files(run)
+			if not run.clock_empty():
+				run.choose_directive("fudge")
+				run.end_shift()
+			var paid := run.commission_earned - run.shift_start_earned
+			var spent := run.shift_start_clock + paid - run.shift_drain - float(run.scores["clock"])
+			adds_up = adds_up and is_equal_approx(run.shift_start_clock, from) and spent > 0.0 and run.shift_drain >= 0.0 and run.shift_drain <= run.clock_drain()
+			var txt := "\n".join(run.clock_summary_lines())
+			words_ok = words_ok and _check_soft(txt != "" and not txt.contains("{") and txt.contains(" CC") == (run.day < 5) and txt.to_lower().contains("year") == (run.day >= 5), "seed %d day %d: %s" % [s, run.day, txt])
+			reveals += 1 if txt.contains("never credits") else 0
+			if txt.contains("never credits"):
+				words_ok = words_ok and run.day == 5
+	check(adds_up, "clock words: the ledger adds up on every shift of 20 runs")
+	check(words_ok and reveals > 0, "clock words: credits before the reveal, years after, the reveal line on shift 5 only")
+	# No drain death without a warning on the directive card: the doomed line, or the chosen option's own.
+	var warned_deaths := 0
+	var unwarned := 0
+	for s in range(1, 41):
+		for option: String in ["comply", "refuse", "fudge"]:
+			var run := ShiftSim.new(content, s)
+			while not run.is_finished():
+				run.start_shift()
+				if s % 2 == 0:
+					run.peek_glass()
+				if run.clock_empty():
+					break
+				for c: Dictionary in run.cases:
+					run.decide(c, "deny")
+				var o: Dictionary = (Content.directive_by_id(content, String(run.shift["directive"]))["options"] as Array).filter(func(x: Dictionary) -> bool: return x["id"] == option)[0]
+				var said := run.doomed_line() != "" or run.option_price(o).contains("run out")
+				run.choose_directive(option)
+				run.end_shift()
+				if run.clock_empty():
+					warned_deaths += 1 if said else 0
+					unwarned += 0 if said else 1
+				elif said:
+					unwarned += 1  # and never a false alarm
+	check(warned_deaths > 50 and unwarned == 0, "clock words: every drain death was announced on the directive card, no false alarm (%d announced, %d wrong)" % [warned_deaths, unwarned])
+	# Dead, nearly dead, safe.
+	var words: Dictionary = content["shifts"]["summary"]["clock"]["credits"]
+	var end := ShiftSim.new(content, 3)
+	end.start_shift()
+	end.scores["clock"] = end.clock_drain()
+	check("\n".join(end.clock_summary_lines()).contains(String(words["low"])), "clock words: a clock that cannot cover another shift says so")
+	end.scores["clock"] = end.clock_drain() + 0.01
+	check(end.clock_summary_lines().size() == 1, "clock words: just enough for another shift is no warning")
+	end.scores["clock"] = 1.0
+	end.end_shift()
+	var dead := "\n".join(end.clock_summary_lines())
+	check(end.clock_empty() and is_equal_approx(end.shift_drain, 1.0) and dead.contains("Left: 0 CC") and dead.contains("Retired: you.") and not dead.contains(String(words["low"])), "clock words: dead says so plainly, in today's word (%s)" % dead)
+	var bare_content := content.duplicate(true)
+	(bare_content["calibration"] as Dictionary).erase("clock")
+	var bare := ShiftSim.new(bare_content, 3)
+	bare.start_shift()
+	check(is_zero_approx(bare.clock_danger()) and bare.clock_summary_lines().is_empty() and bare.clock_amount(1.0) == "", "clock words: no clock data = none of it, never a crash")
+
+
+## Stamps every file of the shift by the rules (a concluded one is only recorded).
+func _play_shift_files(sim: ShiftSim) -> void:
+	if sim.clock_empty():
+		return
+	for c: Dictionary in sim.cases:
+		if sim.is_concluded(c):
+			sim.conclude(c)
+		else:
+			sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
+
+
+## Direction B1.2 at the desk: the number follows every stamp and look, the warnings, the relabel at the first touch of
+## shift 5, the doomed directive card and the plain death on the summary.
+func _test_desk_clock_live() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(content, 42)
+	desk._show_intro()
+	desk._begin_cases()
+	desk._stamp("approve")
+	check(desk.shown_clock() == desk.sim.clock_label() and desk.shown_clock() != "Your account: 200 CC", "desk clock: an APPROVE pays into the number (%s)" % desk.shown_clock())
+	desk.sim.start_shift()
+	desk.sim.scores["clock"] = 0.8
+	desk._show_case()
+	desk._update_status()
+	await process_frame
+	check(desk._clock.get_theme_color("font_color") == GameSkin.CITATION and desk._glass_btn.text.contains("takes all you have") and desk._glass_btn.get_theme_color("font_color") == GameSkin.SEALED_CITATION, "desk clock: the number and the Glass button turn red")
+	check(desk._glass_btn.get_combined_minimum_size().x <= desk._glass_view.size.x + 0.5, "desk clock: the warning fits the button (%.0f of %.0f)" % [desk._glass_btn.get_combined_minimum_size().x, desk._glass_view.size.x])
+	desk._start_over()
+	check(desk._clock.get_theme_color("font_color") == GameSkin.INK and desk._glass_btn.get_theme_color("font_color") != GameSkin.SEALED_CITATION, "desk clock: Start over: no red")
+	_desk_to_day(desk, 42, 5)
+	desk._begin_cases()
+	check(desk.shown_clock().begins_with("Your account: ") and desk._glass_btn.text.contains("-20 CC"), "desk clock: shift 5 opens in yesterday's credits (%s)" % desk.shown_clock())
+	desk._touch_file()
+	check(desk.shown_clock().begins_with("Your own years: ") and desk._glass_btn.text.contains("-1 year"), "desk clock: the first touch relabels it (%s)" % desk.shown_clock())
+	while desk.case_index < desk.sim.cases.size():
+		if desk.sim.is_concluded(desk.sim.cases[desk.case_index]):
+			desk._conclude_current()
+		else:
+			desk._stamp("deny")
+	desk.sim.scores["clock"] = 1.0
+	for large: bool in [true, false]:
+		GameSettings.large_text = large
+		desk._show_directive()
+		await process_frame
+		await process_frame
+		check(desk.shown_card().contains("You will not last the night.") and desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "desk clock: the directive card warns a doomed clerk, without scrolling (large %s, %.0f of %.0f)" % [large, desk._overlay_text.get_content_height(), desk._overlay_text.size.y])
+	desk._directive_chosen("comply")
+	check(desk.shown_card().contains("You die at your desk.") and desk._overlay_text.text.contains("[b]You have no years left."), "desk clock: a drain death is said plainly on the summary")
+	frame.queue_free()
+	await process_frame
+
+
 ## Panel playthrough 12-16, top issue 1: the tag of a gone citizen has its own place in the title line. It meets
 ## neither the title words, the window, the clerk's clock (widest number) nor the lamp, with every label it can
 ## carry, at both text sizes; and the ending card hides all of it.
@@ -6852,7 +7013,7 @@ func _test_desk_concluded_place() -> void:
 			var at := "shift %d, large text %s" % [sim.day, large]
 			check(sim.day == day, "concluded place: the shift under test (%s)" % at)
 			check(desk._concluded_slot.visible and desk._concluded_text.text == sim.concluded_slot_line(), "concluded place: the tag shows (%s)" % at)
-			check(desk._clock.visible == (day == 7), "concluded place: the clock number shows on the truth shift only (%s)" % at)
+			check(desk._clock.visible, "concluded place: the clock shows on every shift (%s)" % at)  # MIGRATED (Direction B1.2, 2026-12-23, logged)
 			labels_seen[String(desk._concluded_text.text).get_slice(":", 0)] = true
 			var tag: Rect2 = desk._concluded_slot.get_global_rect()
 			var title: Rect2 = desk._title.get_global_rect()
@@ -6860,7 +7021,8 @@ func _test_desk_concluded_place() -> void:
 			var win: Rect2 = desk._window.get_global_rect()
 			check(tag.position.x > words_end + gap and tag.position.x >= win.end.x + gap, "concluded place: right of the title words and the window (%s: tag %s, window %s)" % [at, tag, win])
 			# The clock's room is checked on both shifts, so the tag's place does not depend on the number showing.
-			var wide_clock := String(content["calibration"]["clock"]["label"]).format({"n": 999})
+			var wide_clock := String(content["calibration"]["clock"]["credits_label"]).format({"n": 999})  # the wider of the two labels (B1.2)
+			check(desk._clock.get_theme_font("font").get_string_size(wide_clock).x >= desk._clock.get_theme_font("font").get_string_size(String(content["calibration"]["clock"]["label"]).format({"n": "99.9"})).x, "concluded place: the credits label is the wider one (%s)" % at)
 			var clock_left: float = desk._clock.get_global_rect().end.x - desk._clock.get_theme_font("font").get_string_size(wide_clock, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._clock.get_theme_font_size("font_size")).x
 			check(tag.end.x + gap <= clock_left, "concluded place: left of even a 3-digit clock number (%s: tag %s, clock from %.0f)" % [at, tag, clock_left])
 			check(not tag.intersects(desk._lamp.get_global_rect()), "concluded place: clear of the lamp (%s)" % at)
@@ -7771,7 +7933,7 @@ func _test_roll_words_sim() -> void:
 	check(alive_ok, "with an appended wear line a living Mira still never gets her death line")
 	# Narrative's 12-07 rewrites.
 	var rc: Dictionary = content["endings"]["roll_call"]
-	check(String(rc["payoffs"]["d_overtime"]["comply"]) == "You worked the overtime. It was paid in credits. Somebody else's years.", "payoff d_overtime.comply rewritten (no clerk-years mechanic)")
+	check(String(rc["payoffs"]["d_overtime"]["comply"]) == "You worked the overtime. It was never paid. It took two of your own years." and Content.directive_by_id(content, "d_overtime")["options"][0]["deltas"]["clock"] == -2, "payoff d_overtime.comply says what the option really took from the clerk")  # MIGRATED (Direction B1.2, 2026-12-23, logged)
 	# INTENT CHANGE (2026-12-16, backlog "Two lines that can be untrue"; narrative, QA and code reviewer signed):
 	# the old text claimed what the clerk did and could stand above "Files denied: 0". Expected string only.
 	check(String(rc["payoffs"]["d_quota"]["refuse"]) == "You told the Board you would decide each file on its merits. Wellness sent you a pamphlet.", "payoff d_quota.refuse rewritten")
@@ -9839,7 +10001,7 @@ func _test_desk_glass_city() -> void:
 ## number (only the lounge tempo and the desk lamp's flicker); from it on, the number shows by the title.
 func _test_your_clock_sim() -> void:
 	var c: Dictionary = content["calibration"]["clock"]
-	check(String(c["from_level"]) == "truth" and String(c["label"]).contains("{n}"), "your clock: data shows the number from level truth, label has {n}")
+	check(String(c["from_level"]) == "years" and String(c["label"]).contains("{n}") and String(c["credits_label"]).contains("{n}"), "your clock: data shows years from level years, credits before, both labels have {n}")  # MIGRATED (Direction B1.2, 2026-12-23, logged)
 	var sim := ShiftSim.new(content, 42)
 	var seen_number := false
 	var last_flicker := -1.0
@@ -9848,12 +10010,14 @@ func _test_your_clock_sim() -> void:
 		sim.start_shift()
 		var at_truth := sim.calibration_at_least("truth")
 		check(at_truth == (sim.calibration_id() == "truth"), "your clock: day %d at-least-truth matches the level (%s)" % [sim.day, sim.calibration_id()])
-		if at_truth:
+		# MIGRATED (Direction B1.2, 2026-12-23, logged): the number is always there (credits, then years with a decimal), and
+		# the lamp hands over to it at "years"; both texts are still checked exactly.
+		if sim.day >= 5:
 			seen_number = true
-			check(sim.clock_label() == String(c["label"]).replace("{n}", str(ceili(float(sim.scores["clock"])))), "your clock: day %d shows the clock as a number" % sim.day)
+			check(sim.clock_label() == String(c["label"]).replace("{n}", "%.1f" % (ceili(snappedf(float(sim.scores["clock"]) * 10.0, 0.001)) / 10.0)), "your clock: day %d shows the clock in years" % sim.day)
 			check(is_zero_approx(sim.lamp_flicker()), "your clock: day %d the lamp is steady once the number shows" % sim.day)
 		else:
-			check(sim.clock_label() == "", "your clock: day %d (%s) no number before truth" % [sim.day, sim.calibration_id()])
+			check(sim.clock_label() == String(c["credits_label"]).replace("{n}", str(ceili(snappedf(float(sim.scores["clock"]) * 20.0, 0.001)))) and not sim.clock_label().to_lower().contains("year"), "your clock: day %d (%s) credits, never years, before the reveal" % [sim.day, sim.calibration_id()])
 			var f := sim.lamp_flicker()
 			check(is_equal_approx(f, (float(ShiftSim.START_CLOCK) - float(sim.scores["clock"])) / float(ShiftSim.START_CLOCK)), "your clock: day %d lamp flicker = clock lost / start (%.2f)" % [sim.day, f])
 			check(f >= last_flicker, "your clock: day %d the flicker never eases off" % sim.day)
@@ -9873,7 +10037,7 @@ func _test_your_clock_sim() -> void:
 		low.end_shift()
 	low.start_shift()
 	low.scores["clock"] = 0
-	check(low.calibration_id() == "truth" and low.clock_label() == String(c["label"]).replace("{n}", "0"), "your clock: an empty clock reads 0 on the truth shift")
+	check(low.calibration_id() == "truth" and low.clock_label() == String(c["label"]).replace("{n}", "0.0"), "your clock: an empty clock reads 0 on the truth shift")
 	check(content["calibration"]["levels"].any(func(l: Dictionary) -> bool: return l["id"] == c["from_level"]), "your clock: clock.from_level is a real calibration level (a typo would flicker forever)")
 	# Missing block: no number, a steady lamp, never a crash.
 	var bare_content := content.duplicate(true)
@@ -10054,12 +10218,12 @@ func _test_empty_desk_sim() -> void:
 		s.flags = (row[0] as Dictionary).duplicate()
 		s.scores["truth"] = int(row[1])
 		check(String(s.ending()["id"]) == String(row[2]), "empty desk: clock 0 with flags %s, truth %d -> %s (%s)" % [row[0], row[1], row[2], s.ending()["id"]])
-	# The number rounds up: it reads 0 only when the run is over.
+	# The number rounds up: it reads 0 only when the run is over. MIGRATED (Direction B1.2, logged): one decimal now.
 	var label := String(content["calibration"]["clock"]["label"])
 	var last := ShiftSim.new(content, 42)
 	for d in SLICE_DAYS:
 		last.start_shift()
-	for pair: Array in [[0.0, "0"], [0.01, "1"], [0.4, "1"], [1.0, "1"], [4.55, "5"]]:
+	for pair: Array in [[0.0, "0.0"], [0.01, "0.1"], [0.4, "0.4"], [1.0, "1.0"], [4.55, "4.6"]]:
 		last.scores["clock"] = pair[0]
 		check(last.clock_label() == label.replace("{n}", pair[1]), "empty desk: a clock of %s reads %s (%s)" % [pair[0], pair[1], last.clock_label()])
 	# Only looks, directives and the drain can kill: no stamp ever empties the clock. Deny-all always dies, before the last shift;
@@ -10197,10 +10361,10 @@ func _test_desk_your_clock() -> void:
 	check(lamp_rect.size.is_equal_approx(DeskLamp.SIZE) and lamp_rect.end.x <= title_rect.end.x + 0.5 and lamp_rect.end.y <= below_y, "desk clock: the lamp sits at the title's right end, above the rules (%s)" % lamp_rect)
 	var title_w: float = desk._title.get_theme_font("font").get_string_size(desk._title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._title.get_theme_font_size("font_size")).x
 	check(lamp_rect.position.x > title_rect.position.x + title_w + 200.0, "desk clock: the lamp is clear of the title words")
-	check(desk.shown_clock() == "" and is_zero_approx(desk.shown_lamp_flicker()), "desk clock: shift 1 starts with no number and a steady lamp")
+	check(desk.shown_clock() == "Your account: 200 CC" and is_zero_approx(desk.shown_lamp_flicker()), "desk clock: shift 1 starts with a full account in credits and a steady lamp (%s)" % desk.shown_clock())  # MIGRATED (Direction B1.2, 2026-12-23, logged)
 	desk._peek()
 	await process_frame
-	check(desk.shown_lamp_flicker() > 0.0 and is_equal_approx(desk.shown_lamp_flicker(), desk.sim.lamp_flicker()) and desk.shown_clock() == "", "desk clock: a Glass peek makes the lamp flicker, still no number")
+	check(desk.shown_lamp_flicker() > 0.0 and is_equal_approx(desk.shown_lamp_flicker(), desk.sim.lamp_flicker()) and desk.shown_clock() == "Your account: 180 CC", "desk clock: a Glass peek makes the lamp flicker and costs credits (%s)" % desk.shown_clock())  # MIGRATED (Direction B1.2, 2026-12-23, logged)
 	check(desk._lamp.is_processing(), "desk clock: a flickering lamp animates")
 	var before_dir: float = desk.shown_lamp_flicker()
 	desk._directive_chosen("comply")
@@ -10210,7 +10374,7 @@ func _test_desk_your_clock() -> void:
 	desk._begin_cases()
 	await process_frame
 	check(desk.sim.calibration_id() == "truth", "desk clock: reached the truth shift")
-	check(desk.shown_clock() == desk.sim.clock_label() and desk.shown_clock().contains(str(ceili(float(desk.sim.scores["clock"])))), "desk clock: on the truth shift the number shows (%s)" % desk.shown_clock())
+	check(desk.shown_clock() == desk.sim.clock_label() and desk.shown_clock().contains("%.1f" % (ceili(snappedf(float(desk.sim.scores["clock"]) * 10.0, 0.001)) / 10.0)), "desk clock: on the truth shift the number shows (%s)" % desk.shown_clock())
 	check(is_zero_approx(desk.shown_lamp_flicker()) and not desk._lamp.is_processing() and not desk._lamp.is_dimmed(), "desk clock: once the number shows, the lamp is steady and lit")
 	var clock_rect: Rect2 = desk._clock.get_global_rect()
 	var clock_w: float = desk._clock.get_theme_font("font").get_string_size(desk._clock.text, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._clock.get_theme_font_size("font_size")).x
@@ -10220,7 +10384,7 @@ func _test_desk_your_clock() -> void:
 	desk.sim = ShiftSim.new(content, 7)
 	desk._show_intro()
 	await process_frame
-	check(desk.shown_clock() == "" and is_zero_approx(desk.shown_lamp_flicker()) and not desk._lamp.is_dimmed(), "desk clock: Start over hides the number and steadies the lamp")
+	check(desk.shown_clock() == "Your account: 200 CC" and is_zero_approx(desk.shown_lamp_flicker()) and not desk._lamp.is_dimmed(), "desk clock: Start over fills the account and steadies the lamp")  # MIGRATED (Direction B1.2, 2026-12-23, logged)
 	frame.queue_free()
 	await process_frame
 
@@ -10838,6 +11002,7 @@ func _test_directive_card_slip() -> void:
 	for day in SLICE_DAYS:
 		desk._show_intro()
 		desk._begin_cases()
+		_keep_clerk_alive(desk.sim)  # logged (B1.2): the doomed clerk's extra line has its own fit test
 		desk.case_index = desk.sim.cases.size()
 		var rules: Array = desk.sim.shift["rules"]
 		var all_broken: Array = rules.map(func(r: Dictionary) -> String: return String(r["id"]))
@@ -10880,7 +11045,8 @@ func _test_directive_card_slip() -> void:
 		await process_frame
 		desk._directive_chosen(d["options"][0]["id"])
 		await process_frame
-		sizes_ok = _check_soft(desk._overlay.size.is_equal_approx(desk.OVERLAY_SIZE), "summary after a slip card: day %d is the usual size (%s)" % [desk.sim.day, desk._overlay.size]) and sizes_ok
+		# MIGRATED (Direction B1.2, logged): "usual" for a summary is SUMMARY_EXTRA_H taller, exactly; the next intro is not.
+		sizes_ok = _check_soft(desk._overlay.size.is_equal_approx(desk.OVERLAY_SIZE + Vector2(0.0, desk.SUMMARY_EXTRA_H)), "summary after a slip card: day %d is the usual size (%s)" % [desk.sim.day, desk._overlay.size]) and sizes_ok
 	check(cards == SLICE_DAYS * 6, "directive card with slip: every shift, three slips, both text sizes (%d cards)" % cards)
 	check(fits, "directive card with slip: nothing scrolls, the card stays on screen with its buttons (tightest %.0f px)" % tightest)
 	check(words_ok, "directive card with slip: the file, every reason and the whole directive, without the footer")
@@ -10976,7 +11142,7 @@ func _test_demo_mode() -> void:
 			desk.sim.scores["clock"] = 1.0
 		_play_shift_by_keys(desk, KEY_D)
 		desk.handle_key(KEY_ENTER)
-	check(desk.sim.day == 3 and desk.sim.clock_empty() and desk.shown_card().contains(String(demo["title"])) and not desk._roll_text.visible, "demo on: dying on shift 3 still ends on the demo card")
+	check(desk.sim.day == 3 and desk.sim.clock_empty() and desk.shown_card().contains(String(demo["title"])) and desk.shown_card().contains("your replacement") and not desk.shown_card().contains("your next shift") and not desk._roll_text.visible, "demo on: dying on shift 3 still ends on the demo card")
 	desk._start_over()
 	DemoMode.forced = false
 	for day in range(1, SLICE_DAYS + 1):
@@ -11022,7 +11188,9 @@ func _slip_card_ok(desk: Control, what: String) -> bool:
 ## A centred card at large text: its words need no scrolling, its buttons stay inside it, and it has not grown.
 func _large_card_ok(desk: Control, what: String) -> bool:
 	var t: RichTextLabel = desk._overlay_text
-	var ok: bool = desk._overlay.visible and t.get_content_height() <= t.size.y and desk._overlay.size.is_equal_approx(desk.OVERLAY_SIZE)
+	# MIGRATED (Direction B1.2, 2026-12-23, logged): the summary has its own exact height (the clerk's pay and costs).
+	var card: Vector2 = desk.OVERLAY_SIZE + Vector2(0.0, desk.SUMMARY_EXTRA_H if what == "summary" else 0.0)
+	var ok: bool = desk._overlay.visible and t.get_content_height() <= t.size.y and desk._overlay.size.is_equal_approx(card)
 	for b: Button in desk._overlay_buttons.get_children():
 		ok = ok and desk._overlay.get_global_rect().encloses(b.get_global_rect())
 	return _check_soft(ok, "large text: day %d %s (%d px font, %.0f px of %.0f, card %s)" % [desk.sim.day, what, t.get_theme_font_size("normal_font_size"), t.get_content_height(), t.size.y, desk._overlay.size])

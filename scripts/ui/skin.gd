@@ -270,6 +270,20 @@ static func style_glass_button(b: Button) -> void:
 		b.add_theme_stylebox_override(state, look)
 
 
+## The Glass button's words while a look would be the clerk's last (warn): the dark room's red, readable on its ink box.
+static func warn_glass_button(b: Button, warn: bool) -> void:
+	for key: String in ["font_color", "font_hover_color", "font_pressed_color"]:
+		if warn:
+			b.add_theme_color_override(key, SEALED_CITATION)
+		else:
+			b.remove_theme_color_override(key)
+
+
+## The ink of the clerk's clock.
+static func ink_clock(l: Label, ink: Color) -> void:
+	l.add_theme_color_override("font_color", ink)
+
+
 ## The game's Theme, built in code and applied at the desk root (desk._build_ui). The desk's plain panels take
 ## their box from it. style_label/style_rich/style_button still set ink and size per node, so a widget built
 ## before it joins the tree (and anything outside the desk) looks the same. The desk panels SHARE the Theme's

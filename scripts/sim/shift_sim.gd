@@ -33,6 +33,9 @@ var directive_done := false
 var history: Array = []  ## one entry per decision, for summaries and tests
 var directive_log: Array[Dictionary] = []  ## one {"day", "directive", "option"} per answered directive, for the ending recap
 var commission_earned := 0.0  ## years the Board has paid onto the clerk's clock this run (every APPROVE's cut)
+var shift_start_clock := float(START_CLOCK)  ## the clerk's clock and earned commission when the shift began (clock_summary_lines)
+var shift_start_earned := 0.0
+var shift_drain := 0.0  ## years the end-of-shift drain really took this shift
 var shift_start_compliance := 0  ## compliance when the current shift began, so the summary can judge this shift alone
 
 
@@ -57,6 +60,9 @@ func start_shift() -> Dictionary:
 	peeked_this_shift = false
 	directive_done = false
 	shift_start_compliance = int(scores["compliance"])
+	shift_start_clock = float(scores["clock"])
+	shift_start_earned = commission_earned
+	shift_drain = 0.0
 	return shift
 
 
@@ -690,10 +696,10 @@ func clock_drained() -> float:
 
 
 ## Whether today's calibration level is at or past level_id in data/calibration.json levels order. False
-## for an unknown level_id. Pure.
-func calibration_at_least(level_id: String) -> bool:
+## for an unknown level_id. `level` asks about another level than today's (as in labels()). Pure.
+func calibration_at_least(level_id: String, level := "") -> bool:
 	var levels: Array = content["calibration"]["levels"]
-	var cur_id := calibration_id()
+	var cur_id := level if level != "" else calibration_id()
 	var from_i := -1
 	var cur_i := -1
 	for i in levels.size():
@@ -704,14 +710,75 @@ func calibration_at_least(level_id: String) -> bool:
 	return from_i >= 0 and cur_i >= from_i
 
 
-## The clerk's own clock as the desk shows it (data/calibration.json clock; backlog Milestone 2 "Your
-## clock"): "" before level clock.from_level (until then the lounge tempo and the desk lamp's flicker are
-## the only meters), then clock.label with {n} = the clock in whole years, rounded UP: it reads 0 only when the run is over (clock_empty). "" when the block is missing. Pure, no rng.
-func clock_label() -> String:
-	var c: Dictionary = content.get("calibration", {}).get("clock", {})
-	if c.is_empty() or not calibration_at_least(String(c.get("from_level", ""))):
+## The clerk's own clock as the desk shows it, always (data/calibration.json clock; Direction B1.2): an account in
+## credits (clock.credits_label) until level clock.from_level, then clock.label in years. {n} is rounded UP, so it
+## reads 0 only when the run is over (clock_empty). `level` as in labels(). "" when the block is missing. Pure, no rng.
+func clock_label(level := "") -> String:
+	var c := _clock_data()
+	if c.is_empty():
 		return ""
-	return String(c.get("label", "{n}")).replace("{n}", str(ceili(float(scores["clock"]))))
+	var key := "label" if clock_in_years(level) else "credits_label"
+	return String(c.get(key, "{n}")).replace("{n}", _clock_number(float(scores["clock"]), level, true))
+
+
+## Whether the clerk's clock is called years (from clock.from_level on) or still credits. Pure.
+func clock_in_years(level := "") -> bool:
+	return calibration_at_least(String(_clock_data().get("from_level", "")), level)
+
+
+## `years` of the clerk's clock in the words of the day: "9 CC", then "0.5 years" (clock.credits_unit / years_unit /
+## year_unit). Always positive; "" when the block is missing. Pure.
+func clock_amount(years: float, level := "") -> String:
+	var c := _clock_data()
+	if c.is_empty():
+		return ""
+	var n := _clock_number(absf(years), level, false)
+	if not clock_in_years(level):
+		return String(c.get("credits_unit", "{n}")).replace("{n}", n)
+	return String(c.get("year_unit" if n == "1.0" else "years_unit", "{n}")).replace("{n}", "1" if n == "1.0" else n)
+
+
+func _clock_data() -> Dictionary:
+	return content.get("calibration", {}).get("clock", {})
+
+
+## The number alone: whole credits (clock.credits_per_year each year) or years with one decimal. The snap drops float
+## dust, so 8.55 years is 171 credits, never 172.
+func _clock_number(years: float, level: String, up: bool) -> String:
+	var in_years := clock_in_years(level)
+	var units := snappedf(years * (10.0 if in_years else float(_clock_data().get("credits_per_year", 1.0))), 0.001)
+	var whole := ceili(units) if up else roundi(units)
+	return "%.1f" % (whole / 10.0) if in_years else str(whole)
+
+
+## How near the clerk is to dying: 0 at clock.dim_below years or more, 1 at none. The number turns red with it. Pure.
+func clock_danger() -> float:
+	var below := float(_clock_data().get("dim_below", 0.0))
+	return clampf((below - float(scores["clock"])) / below, 0.0, 1.0) if below > 0.0 else 0.0
+
+
+## The end-of-shift card's lines about the clerk's own clock (data/shifts.json summary.clock, "credits" or "years"
+## words): what the shift paid, what living and everything else (looks, directives) took, what is left; then what
+## that means: `empty` when the clerk is dead, `low` when it would not cover one more shift's drain. On the first
+## shift in years, `reveal` says whose years they lived on ({n} = all paid so far). [] without data. Pure, no rng.
+func clock_summary_lines() -> Array[String]:
+	var out: Array[String] = []
+	var words: Dictionary = content["shifts"].get("summary", {}).get("clock", {}).get("years" if clock_in_years() else "credits", {})
+	if words.is_empty() or _clock_data().is_empty():
+		return out
+	var clock := float(scores["clock"])
+	var paid := commission_earned - shift_start_earned
+	var other := snappedf(shift_start_clock + paid - shift_drain - clock, CLOCK_STEP)
+	out.append(String(words["ledger"]).replace("{paid}", _clock_number(paid, "", false)).replace("{drain}", _clock_number(shift_drain, "", false)) \
+		.replace("{other}", String(words["other"]).replace("{n}", _clock_number(other, "", false)) if other > 0.0 else "") \
+		.replace("{left}", _clock_number(clock, "", true)))
+	if words.has("reveal") and commission_earned > 0.0 and not clock_in_years(String(Content.shift_for_day(content, day - 1).get("calibration", "none"))):
+		out.append(String(words["reveal"]).replace("{n}", clock_amount(commission_earned)))
+	if clock_empty():
+		out.append(String(words["empty"]).replace("{retired}", String(labels().get("retired", ""))))
+	elif not is_finished() and clock <= clock_drain():
+		out.append(String(words["low"]))
+	return out
 
 
 ## How hard the desk lamp flickers: 0 (steady) .. 1, the share of START_CLOCK already gone, before level
@@ -860,19 +927,45 @@ func glass_peeks_left_label() -> String:
 ## The Glass button's words (data/glass.json button, {glass} = glass_noun(), {left} = glass_peeks_left_label()),
 ## e.g. "Look into the Glass: 1 look today  (G)". With no count, or no button template, the bare
 ## "Look into the Glass  (G)". Pure, no rng.
-func glass_button_label() -> String:
+func glass_button_label(level := "") -> String:
 	var left := glass_peeks_left_label()
 	var tpl := String(content.get("glass", {}).get("button", ""))
 	if left == "" or tpl == "":
 		return "Look into the %s  (G)" % glass_noun()
-	return tpl.replace("{glass}", glass_noun()).replace("{left}", left)
+	return tpl.replace("{glass}", glass_noun()).replace("{left}", left + _look_price(level))
+
+
+## What the look left this shift costs the clerk's own clock (data/glass.json cost), or that it would be the end of
+## them (cost_fatal). "" once the look is spent. Pure.
+func _look_price(level := "") -> String:
+	var g: Dictionary = content.get("glass", {})
+	if peeked_this_shift or not g.has("cost") or _clock_data().is_empty():
+		return ""
+	if look_is_fatal():
+		return String(g.get("cost_fatal", ""))
+	return String(g["cost"]).replace("{n}", clock_amount(look_cost(), level))
+
+
+## Years one look into the Glass takes off the clerk's clock (data/shifts.json scoring.look_cost).
+func look_cost() -> float:
+	return float(content["shifts"].get("scoring", {}).get("look_cost", 1.0))
+
+
+## True while this shift's look is left and would empty the clerk's clock.
+func look_is_fatal() -> bool:
+	return not peeked_this_shift and float(scores["clock"]) <= look_cost()
+
+
+## Years the end of every shift takes off the clerk's clock (data/shifts.json scoring.clock_drain).
+func clock_drain() -> float:
+	return float(content["shifts"].get("scoring", {}).get("clock_drain", 1.0))
 
 
 func peek_glass() -> bool:
 	if peeked_this_shift:
 		return false
 	peeked_this_shift = true
-	_apply({"truth": 1, "clock": -1})
+	_apply({"truth": 1, "clock": -look_cost()})
 	return true
 
 
@@ -892,7 +985,9 @@ func choose_directive(option_id: String) -> Dictionary:
 
 ## Ends the shift: the clerk's clock drains by data/shifts.json scoring.clock_drain years.
 func end_shift() -> void:
-	_apply({"clock": -float(content["shifts"].get("scoring", {}).get("clock_drain", 1.0))})
+	var before := float(scores["clock"])
+	_apply({"clock": -clock_drain()})
+	shift_drain = snappedf(before - float(scores["clock"]), CLOCK_STEP)
 
 
 ## True once the clerk's own clock is at 0 (exactly: _apply clamps it on the CLOCK_STEP grid): the run is over, even
@@ -975,6 +1070,25 @@ func option_label(option: Dictionary) -> String:
 		if bool(flags.get(f, false)):
 			return String(alt[f])
 	return String(option.get("label", ""))
+
+
+## What an option takes off the clerk's own clock, as the end of its button (data/directives.json cost; cost_fatal
+## when it is the option that makes tonight's drain the last one). "" for an option that costs no years. Pure.
+func option_price(option: Dictionary) -> String:
+	var cost := -float(option.get("deltas", {}).get("clock", 0.0))
+	if cost <= 0.0 or _clock_data().is_empty():
+		return ""
+	var clock := float(scores["clock"])
+	var fatal := clock > clock_drain() and clock - cost <= clock_drain()
+	return String(content["directives"].get("cost_fatal" if fatal else "cost", "")).replace("{n}", clock_amount(cost))
+
+
+## The directive card's warning when tonight's drain ends the clerk whatever they choose (data/directives.json doomed;
+## no option pays the clock): option_price only warns about a choice that makes the difference. "" otherwise. Pure.
+func doomed_line() -> String:
+	if clock_empty() or float(scores["clock"]) > clock_drain() or _clock_data().is_empty():
+		return ""
+	return String(content["directives"].get("doomed", {}).get("years" if clock_in_years() else "credits", ""))
 
 
 ## Story-flag lines under the recap (data/endings.json recap.flag_lines), one per flag set, in data order.

@@ -1,5 +1,8 @@
 {
   "_doc": "One Board directive per shift. Each option applies score deltas. Valid scores: compliance, conscience, planet, clock, truth. flags set named story flags. label_if_flag {flag: label}: the label shown instead when that flag is already set (text only, never a rule; first set flag wins).",
+  "cost": "  (costs you {n})",
+  "cost_fatal": "  (costs you {n}, and tonight you run out)",
+  "doomed": {"credits": "Your account will not last the night.", "years": "You will not last the night."},
   "directives": [
     {"id": "d_welcome", "text": "Welcome to the Comfort Bureau. Every approval makes paradise brighter. Approve with confidence.", "options": [
       {"id": "comply", "label": "Thank the Board", "deltas": {"compliance": 1}},
@@ -16,7 +19,7 @@
       {"id": "refuse", "label": "Refuse to authorise", "deltas": {"compliance": -1, "conscience": 2}},
       {"id": "fudge", "label": "Lose the paperwork", "deltas": {"conscience": 1, "clock": -1}}
     ]},
-    {"id": "d_overtime", "text": "Voluntary overtime is available. Overtime is rewarded with Comfort Credits.", "options": [
+    {"id": "d_overtime", "text": "Voluntary overtime is available. Overtime is its own reward.", "options": [
       {"id": "comply", "label": "Work overtime", "deltas": {"compliance": 1, "clock": -2}},
       {"id": "refuse", "label": "Go home", "deltas": {"compliance": -1}},
       {"id": "fudge", "label": "Stay late, read the archive", "deltas": {"truth": 2, "clock": -2}}
