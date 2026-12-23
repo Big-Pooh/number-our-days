@@ -116,7 +116,7 @@ func _process(delta: float) -> void:
 
 func _queue_phrase() -> bool:
 	var b := snap_bpm(bpm)
-	var frames := phrase_frames(b)
+	var frames := _build(b)
 	if frames.is_empty():
 		return false
 	_frames = frames
@@ -130,8 +130,17 @@ func _queue_phrase() -> bool:
 	_feed()
 	phrases += 1
 	phrase_bpm = b
-	SmokeTrace.say("lounge phrase bpm %d" % b)
+	_queued(b)
 	return true
+
+
+## What one round of the loop plays, and its smoke trace: OwnHeart loops a heartbeat instead.
+func _build(whole_bpm: int) -> PackedVector2Array:
+	return phrase_frames(whole_bpm)
+
+
+func _queued(whole_bpm: int) -> void:
+	SmokeTrace.say("lounge phrase bpm %d" % whole_bpm)
 
 
 ## `p_bpm` rounded to the nearest multiple of BPM_STEP (the tempo the loop actually plays). Pure.

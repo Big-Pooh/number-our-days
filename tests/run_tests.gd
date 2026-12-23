@@ -174,6 +174,7 @@ func _run() -> void:
 	_test_desk_lamp_pure()
 	await _test_desk_your_clock()
 	_test_clock_words_sim()
+	_test_own_heart_pure()
 	await _test_desk_clock_live()
 	_test_empty_desk_sim()
 	await _test_desk_empty_desk()
@@ -6915,11 +6916,22 @@ func _test_clock_words_sim() -> void:
 	end.end_shift()
 	var dead := "\n".join(end.clock_summary_lines())
 	check(end.clock_empty() and is_equal_approx(end.shift_drain, 1.0) and dead.contains("Left: 0 CC") and dead.contains("Retired: you.") and not dead.contains(String(words["low"])), "clock words: dead says so plainly, in today's word (%s)" % dead)
+	# Heart and danger follow the net clock.
+	var h: Dictionary = content["calibration"]["clock"]["heart"]
+	var live := ShiftSim.new(content, 3)
+	check(is_equal_approx(live.own_heart()["bpm"], h["bpm_full"]) and is_zero_approx(live.clock_danger()), "clock words: a full clock beats at bpm_full, no danger")
+	var last_bpm := 0.0
+	var rising := true
+	for v: float in [30.0, 9.0, 5.0, 3.0, 1.0, 0.0]:
+		live.scores["clock"] = v
+		rising = rising and live.own_heart()["bpm"] > last_bpm and (live.clock_danger() > 0.0) == (v < 3.0)
+		last_bpm = live.own_heart()["bpm"]
+	check(rising and is_equal_approx(last_bpm, h["bpm_empty"]) and is_equal_approx(live.clock_danger(), 1.0), "clock words: less left = a faster heart; danger only under dim_below")
 	var bare_content := content.duplicate(true)
 	(bare_content["calibration"] as Dictionary).erase("clock")
 	var bare := ShiftSim.new(bare_content, 3)
 	bare.start_shift()
-	check(is_zero_approx(bare.clock_danger()) and bare.clock_summary_lines().is_empty() and bare.clock_amount(1.0) == "", "clock words: no clock data = none of it, never a crash")
+	check(bare.own_heart().is_empty() and is_zero_approx(bare.clock_danger()) and bare.clock_summary_lines().is_empty() and bare.clock_amount(1.0) == "", "clock words: no clock data = none of it, never a crash")
 
 
 ## Stamps every file of the shift by the rules (a concluded one is only recorded).
@@ -6933,8 +6945,18 @@ func _play_shift_files(sim: ShiftSim) -> void:
 			sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
 
 
-## Direction B1.2 at the desk: the number follows every stamp and look, the warnings, the relabel at the first touch of
-## shift 5, the doomed directive card and the plain death on the summary.
+func _test_own_heart_pure() -> void:
+	var f := OwnHeart.beat_frames(60)
+	check(absi(f.size() - int(ToneVoice.MIX_RATE)) <= 1 and f[-1] == Vector2.ZERO and f == OwnHeart.beat_frames(60), "own heart: one beat at 60 BPM lasts a second, ends in silence, same every time")
+	check(OwnHeart.beat_frames(132).size() < f.size() / 2 and OwnHeart.beat_frames(0).is_empty(), "own heart: a faster heart is a shorter beat; no tempo, no beat")
+	var peak := 0.0
+	for v in f:
+		peak = maxf(peak, absf(v.x))
+	check(peak > 0.5, "own heart: it can be heard (%.2f)" % peak)
+
+
+## Direction B1.2 at the desk: the tick, the heart's life, the hush under a price's heartbeat, the dimmed edges, the
+## relabel at the first touch of shift 5, and Start over.
 func _test_desk_clock_live() -> void:
 	var frame := Control.new()
 	frame.size = Vector2(1280, 720)
@@ -6942,25 +6964,59 @@ func _test_desk_clock_live() -> void:
 	var desk: Control = load("res://scenes/main.tscn").instantiate()
 	frame.add_child(desk)
 	await process_frame
+	var heart: OwnHeart = desk._own_heart
+	check(heart.is_in_group(ToneVoice.GROUP) and not heart.looping, "desk heart: one of the desk's voices, silent on the start screen")
 	desk.sim = ShiftSim.new(content, 42)
 	desk._show_intro()
+	check(not heart.looping and desk.shown_clock_tick() == "", "desk heart: silent until Begin")
 	desk._begin_cases()
+	check(heart.looping and is_equal_approx(heart.bpm, desk.sim.own_heart()["bpm"]) and not desk._edge_dim.visible, "desk heart: beats from the first file, at the clock's tempo")
+	var pay: float = desk.sim.commission_for(desk.sim.cases[0])
+	var calm: float = heart.bpm
 	desk._stamp("approve")
-	check(desk.shown_clock() == desk.sim.clock_label() and desk.shown_clock() != "Your account: 200 CC", "desk clock: an APPROVE pays into the number (%s)" % desk.shown_clock())
+	check(desk.shown_clock_tick() == "+" + desk.sim.clock_amount(pay), "desk clock: an APPROVE ticks its pay (%s)" % desk.shown_clock_tick())
+	await process_frame
+	var tick: Rect2 = desk._clock_tick.get_global_rect()
+	check(tick.end.y <= desk._rules_text.get_parent().get_global_rect().position.y + 0.5 and absf(tick.end.x - desk._clock.get_global_rect().end.x) < 1.0, "desk clock: the tick sits under the number, above the rules (%s)" % tick)
+	desk._clock_tween.custom_step(10.0)
+	desk._stamp("deny")
+	check(desk.shown_clock_tick() == "", "desk clock: a DENY ticks nothing")
+	desk._peek()
+	check(desk.shown_clock_tick() == "-20 CC" and heart.bpm > calm, "desk clock: a look ticks its price and the heart quickens")
+	# Near the end: red number, dark edges under the cards, a warned Glass button.
 	desk.sim.start_shift()
 	desk.sim.scores["clock"] = 0.8
 	desk._show_case()
 	desk._update_status()
-	await process_frame
+	check(desk._edge_dim.visible and is_equal_approx(desk._edge_dim.strength, desk.sim.clock_danger()) and desk._edge_dim.mouse_filter == Control.MOUSE_FILTER_IGNORE and desk._edge_dim.get_index() < desk._dim.get_index(), "desk clock: the edges dim, under the cards, never in the way")
 	check(desk._clock.get_theme_color("font_color") == GameSkin.CITATION and desk._glass_btn.text.contains("takes all you have") and desk._glass_btn.get_theme_color("font_color") == GameSkin.SEALED_CITATION, "desk clock: the number and the Glass button turn red")
 	check(desk._glass_btn.get_combined_minimum_size().x <= desk._glass_view.size.x + 0.5, "desk clock: the warning fits the button (%.0f of %.0f)" % [desk._glass_btn.get_combined_minimum_size().x, desk._glass_view.size.x])
+	desk._peek()
+	check(desk.sim.clock_empty() and not heart.looping and not heart.is_sounding(), "desk heart: it stops with the clerk")
 	desk._start_over()
-	check(desk._clock.get_theme_color("font_color") == GameSkin.INK and desk._glass_btn.get_theme_color("font_color") != GameSkin.SEALED_CITATION, "desk clock: Start over: no red")
+	check(not heart.looping and not desk._edge_dim.visible and desk._clock.get_theme_color("font_color") == GameSkin.INK and desk._glass_btn.get_theme_color("font_color") != GameSkin.SEALED_CITATION and desk.shown_clock_tick() == "", "desk clock: Start over: no beat yet, no dark edges, no red, no tick")
+	# Shift 5: yesterday's words until the first touch, then the account turns out to be years.
 	_desk_to_day(desk, 42, 5)
 	desk._begin_cases()
-	check(desk.shown_clock().begins_with("Your account: ") and desk._glass_btn.text.contains("-20 CC"), "desk clock: shift 5 opens in yesterday's credits (%s)" % desk.shown_clock())
+	var was: String = desk.shown_clock()
+	check(was.begins_with("Your account: ") and desk._glass_btn.text.contains("-20 CC"), "desk clock: shift 5 opens in yesterday's credits (%s)" % was)
 	desk._touch_file()
-	check(desk.shown_clock().begins_with("Your own years: ") and desk._glass_btn.text.contains("-1 year"), "desk clock: the first touch relabels it (%s)" % desk.shown_clock())
+	check(desk.shown_clock().begins_with("Your own years: ") and desk.shown_clock_tick() == was and desk._glass_btn.text.contains("-1 year"), "desk clock: the first touch relabels it, the old words under the new (%s / %s)" % [desk.shown_clock(), desk.shown_clock_tick()])
+	desk._show_intro()
+	_desk_to_day(desk, 42, 5)
+	desk._begin_cases()
+	was = desk.shown_clock()
+	desk._stamp("approve")
+	check(desk.shown_clock_tick().begins_with(was) and desk.shown_clock_tick().contains("+") and desk.shown_clock_tick().ends_with("years"), "desk clock: a stamp hotkey on the untouched file keeps the old words beside the pay (%s)" % desk.shown_clock_tick())
+	# Two hearts at once cannot be told apart: the clerk's hushes under a price's.
+	desk._heartbeat.stop()  # a flatline from that approval would still hold the voice
+	check(desk._inspect_price("price"), "desk heart: a price beats")
+	heart._process(0.0)
+	check(is_equal_approx(heart.volume_db(), OwnHeart.HUSH_DB) and heart.looping, "desk heart: hushed under a price's heartbeat, never stopped")
+	desk._heartbeat.stop()
+	heart._process(0.0)
+	check(is_equal_approx(heart.volume_db(), desk.sim.own_heart()["db"]), "desk heart: back at its own volume afterwards")
+	# The summary of a drain death says it before Clock out, in bold, and the heart is silent.
 	while desk.case_index < desk.sim.cases.size():
 		if desk.sim.is_concluded(desk.sim.cases[desk.case_index]):
 			desk._conclude_current()
@@ -6974,7 +7030,9 @@ func _test_desk_clock_live() -> void:
 		await process_frame
 		check(desk.shown_card().contains("You will not last the night.") and desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "desk clock: the directive card warns a doomed clerk, without scrolling (large %s, %.0f of %.0f)" % [large, desk._overlay_text.get_content_height(), desk._overlay_text.size.y])
 	desk._directive_chosen("comply")
-	check(desk.shown_card().contains("You die at your desk.") and desk._overlay_text.text.contains("[b]You have no years left."), "desk clock: a drain death is said plainly on the summary")
+	check(desk.shown_card().contains("You die at your desk.") and desk._overlay_text.text.contains("[b]You have no years left.") and not heart.looping, "desk clock: a drain death is said plainly on the summary")
+	desk._show_ending()
+	check(not heart.looping, "desk heart: silent under the ending")
 	frame.queue_free()
 	await process_frame
 
@@ -10384,7 +10442,7 @@ func _test_desk_your_clock() -> void:
 	desk.sim = ShiftSim.new(content, 7)
 	desk._show_intro()
 	await process_frame
-	check(desk.shown_clock() == "Your account: 200 CC" and is_zero_approx(desk.shown_lamp_flicker()) and not desk._lamp.is_dimmed(), "desk clock: Start over fills the account and steadies the lamp")  # MIGRATED (Direction B1.2, 2026-12-23, logged)
+	check(desk.shown_clock() == "Your account: 200 CC" and desk.shown_clock_tick() == "" and is_zero_approx(desk.shown_lamp_flicker()) and not desk._lamp.is_dimmed(), "desk clock: Start over fills the account and steadies the lamp")  # MIGRATED (Direction B1.2, 2026-12-23, logged)
 	frame.queue_free()
 	await process_frame
 
