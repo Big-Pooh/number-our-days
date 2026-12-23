@@ -9,7 +9,8 @@ const ANY := ["comply", "refuse", "fudge"]
 const DISSENT := ["refuse", "fudge"]
 
 ## Persona keys (all required):
-##   stamps      "rules" = follow today's rules; "approve_all" = stamp APPROVE without reading the rules
+##   stamps      "rules" = follow today's rules; "approve_all" = stamp APPROVE without reading the rules;
+##               "deny_all" = stamp DENY on everyone
 ##   slip        chance per file of stamping the opposite of what they meant
 ##   cares_from  first shift on which they deny a file the rules allow when it would leave too few years
 ##               (0 = never).
@@ -36,6 +37,9 @@ const PERSONAS := {
 	"plausible_model_employee": {  # tries to do the job well
 		"stamps": "rules", "slip": 0.1, "cares_from": 0, "peek": 0.3,
 		"directives": [["comply", "fudge"], ["comply", "fudge"], ANY, ["comply", "refuse"], ["comply"], ["comply"], ["comply"]]},
+	"plausible_empty_desk": {  # smells a rat on shift 1 and stops approving, not knowing what that costs them
+		"stamps": "deny_all", "slip": 0.1, "cares_from": 0, "peek": 0.5,
+		"directives": [ANY, ANY, ANY, ANY, ANY, ANY, ANY]},
 }
 const LINE_MIN := 6
 const LINE_MAX := 12
@@ -54,6 +58,8 @@ static func run(content: Dictionary, sim_seed: int, persona: Dictionary, player_
 		sim.start_shift()
 		if dice.randf() < float(persona["peek"]) and sim.peek_glass():
 			out["peeks"] += 1
+		if sim.clock_empty():
+			break  # that look took the clerk's last years: the Empty Desk, mid-shift
 		for c: Dictionary in sim.cases:
 			if sim.is_concluded(c):
 				sim.conclude(c)
@@ -61,6 +67,8 @@ static func run(content: Dictionary, sim_seed: int, persona: Dictionary, player_
 			var meant := Rules.correct_verdict(c, sim.shift["rules"])
 			if String(persona["stamps"]) == "approve_all":
 				meant = "approve"
+			elif String(persona["stamps"]) == "deny_all":
+				meant = "deny"
 			elif meant == "approve" and _cares(sim, persona) and sim.years_after(c, "approve") < float(line):
 				meant = "deny"
 				out["spared"] += 1

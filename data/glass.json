@@ -4,6 +4,8 @@
   "button": "Look into the {glass}: {left}  (G)",
   "peeks_left": "{n} look today",
   "peeks_spent": "seen today",
+  "cost": ", -{n}",
+  "cost_fatal": ", takes all you have",
   "levels": {
     "none": {
       "idle": [

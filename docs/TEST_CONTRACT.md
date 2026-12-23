@@ -19,6 +19,8 @@ edit the checks.
 | `shown_years()` | `{"line": String, "red": bool}`: the current file's years line as plain text (escapes undone, no BBCode) and whether it is in citation red; `line` is "" when none is shown. |
 | `ghost_years()` | the same for the departing (ghost) file, i.e. after an approval's count-down. |
 | `shown_file()` | the current file as the player reads it: `get_parsed_text()` (tags stripped, escapes undone; pip shapes are images and are not in it). |
+| `shown_clock()` | the clerk's own clock beside the lamp ("Your account: 200 CC", later "Your own years: 8.0"); "" when hidden. |
+| `shown_clock_tick()` | what just moved it, under the number ("+9 CC"); "" when nothing shows. |
 | `shown_status()` | the status bar's text. |
 | `shown_consequence()` | the consequence line right of the status bar ("" when none). |
 | `shown_glass()` | the Glass label's text (peek line or quiet line), also before any peek. |
@@ -89,6 +91,25 @@ Why not weaker: same parsed text as before whenever the widget is visible, "" wh
 KEEP RAW on purpose: "Start over: no roll call on the intro card" and "a summary after an ending card ... no roll call" (they assert hidden AND/OR empty; `shown_roll_call() == ""` means hidden OR empty, which would be weaker); the reveal test's `parsed` (~5480, compared at ~5498: it is compared with `visible_characters` / `get_total_character_count()`, reveal mechanics); every `visible_characters`, geometry, scroll and `[table` markup check; "ending polish: nobody dead" (calls `_show_roll_call` directly and checks `[table`).
 7 contract pins in `_test_desk_contract` (no ending card, whole list mid-reveal, named line, planted named line with an escape, planted text with an escape, hidden widgets with text, a later card in the same frame).
 With this slice the movable private-field reads are done; the Test contract item closes.
+
+## Direction B1.1b: migrated checks (2026-12-23)
+Allowed by "Direction B: protected checks that pin the old loop may be migrated"; intent kept, none looser:
+- Your clock: the lamp-flicker formula, `had_clock` and the shown number read the float clock (was `int(clock)`; the number is now rounded up, exact equality kept).
+- Tempo: "one point of the clock gone" is now `clock_drain` years from data (was a literal 1).
+- Honest fallbacks: the pinned ending order gains `empty_desk` after `dead_air`. Endings reachable: + the "deny_all" policy, same rule.
+- Bots (`play`, `_play_from`, `_sweep_run`, `_late_change_run`, plausible_player) stop when the clerk dies, like the desk; every floor unchanged.
+- `_keep_clerk_alive` winds the clock back in layout/wording tests that deny or skip through the week (desk travel helper, spared, worst-case fit, Mira's note, pip legend, large text, demo off): those tests need shift 7, not a living budget.
+- Golden: clock values only (approve_all 30.55, kind_rebel 4.55, obedient 15.25).
+
+## Direction B1.2: migrated checks (2026-12-23)
+Allowed by "Direction B: protected checks that pin the old loop may be migrated"; each carries a MIGRATED comment. The old checks pinned "no number before truth"; the clock is now always on the desk (credits, then years from level "years"):
+- Your clock (sim + desk), Empty Desk rounding, concluded place: the hidden/whole-number pins became exact texts in credits (days 1-4) and in years with one decimal (days 5-7), plus "never the word year before the reveal". The lamp hands over at "years" (was "truth"), same rule.
+- Glass button: the exact text now includes the look's price (-20 CC / -1 year); still one bracket group.
+- Summary card: exactly SUMMARY_EXTRA_H (72 px) taller than the other cards (two size checks); it must still fit without scrolling.
+- Payoff d_overtime.comply: new exact words, and the check now also pins the -2 years they claim (the old line said overtime was paid, while the option takes two years from the clerk).
+- Directive card with slip: the clerk is kept alive in that test (`_keep_clerk_alive`); the taller card of a doomed clerk has its own fit check in `_test_desk_clock_live`.
+- "years tick down": waits one more frame before the same exact comparison (failed once in four runs: SceneTree timers fire before tweens, so a slow frame left the tick one step behind).
+No golden change.
 
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.

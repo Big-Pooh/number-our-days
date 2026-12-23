@@ -85,6 +85,8 @@ const STAMP_FONT := 26
 const CONSEQUENCE_FONT := 18  ## the consequence line; the largest size the 1280x720 one-line fit allows
 const ROLL_FONT := 14
 const NAMED_FONT := 18  ## the named citizen's line under the roll call
+const CLOCK_TICK_FONT := 14  ## "+9 CC" under the clerk's clock
+const EDGE_DIM := 0.3  ## how dark the desk's edges get as the clerk's clock reaches 0 (edge_dim.gd)
 const PIP_PX := 12  ## a Vitality pip shape's size on the file (art pass slice 2b; the 20 px text's "•" is ~7 px)
 
 ## Feel timings (seconds) and motion. The sim is updated instantly; these only animate what you see.
@@ -268,6 +270,20 @@ static func style_glass_button(b: Button) -> void:
 		var look := b.get_theme_stylebox("pressed" if state == "hover_pressed" else state).duplicate() as StyleBoxFlat
 		look.bg_color = Color(INK, GLASS_BUTTON_INK[state])
 		b.add_theme_stylebox_override(state, look)
+
+
+## The Glass button's words while a look would be the clerk's last (warn): the dark room's red, readable on its ink box.
+static func warn_glass_button(b: Button, warn: bool) -> void:
+	for key: String in ["font_color", "font_hover_color", "font_pressed_color"]:
+		if warn:
+			b.add_theme_color_override(key, SEALED_CITATION)
+		else:
+			b.remove_theme_color_override(key)
+
+
+## The ink of the clerk's clock and of the "+9 CC" under it.
+static func ink_clock(l: Label, ink: Color) -> void:
+	l.add_theme_color_override("font_color", ink)
 
 
 ## The game's Theme, built in code and applied at the desk root (desk._build_ui). The desk's plain panels take

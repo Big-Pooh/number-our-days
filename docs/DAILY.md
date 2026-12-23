@@ -2,6 +2,33 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-23 — merged dev → main (3183 checks passing; web version played automatically to an ending, no errors)
+
+### Your own life is on the desk now (first half of milestone B1)
+- Every APPROVE pays the clerk a cut of the citizen's years; a DENY pays nothing; every evening takes some. At 0 the run ends, even mid-shift, with a new ending, The Empty Desk.
+- The clock is on the desk: "Your account: 200 CC" until shift 5 shows it was years all along. Prices, warnings and an end-of-shift ledger say what each choice costs you.
+- New tonight: you hear your own heart, faster and louder as your clock runs down; each change ticks under the number ("+9 CC"); the desk's edges darken below 3 years.
+- Sound has not been judged by ears: the check only shows that the heartbeat starts in the browser.
+
+### Panel summary (full notes: docs/panel/2026-12-23.md)
+- SIMULATED playtest (one computer-played run, not a human verdict): shift 2 bored, 3 moved, 4 tense, 5 tensest; death was seen coming and felt fair.
+- Still weak: the stamp itself is mostly a rule lookup, and shifts 2-4 repeat themselves. The timer (files that approve themselves) is the next big step.
+- Decided for you: a file that times out will pay the clerk nothing; one re-tune after the timer exists; the gate playtest now runs through shift 5.
+- Next: a short fix run (two lines that can be untrue, two small screen bugs, one unclear directive), then the timer.
+
+### B1.1b: The Empty Desk, 200 seeds per row (clock start 10, drain 1.75 a shift, cut 0.3; simulated bots, not people)
+| Clerk | Ends as (of 200) | Final clock min / median / max |
+|---|---|---|
+| Obedient (rules) | Model Employee 200 | 9.8 / 17.8 / 26.4 |
+| Curious (looks every shift, broadcasts) | Whistleblower 200 | 2.9 / 10.8 / 19.4 |
+| Quiet dissenter | Whistleblower 200 | 7.9 / 15.8 / 24.4 |
+| Kind from shift 5, vents | Caretaker 186, Empty Tray 14 | 5.2 / 13.5 / 22.9 |
+| Denies half, looks every shift | Empty Desk 146, Model Employee 54 | 0 / 0 / 4.7 |
+| Denies everyone | Empty Desk 200 (by shift 6) | 0 / 0 / 0 |
+| Approves everyone | Model Employee 134, Rubber Stamp 66 | 23.2 / 30.6 / 38.5 |
+
+Personas that play like people, reaching their own ending: whistleblower 183, caretaker 193, dead_air 200, empty_tray 148, rubber_stamp 123, model_employee 200, empty_desk 179.
+
 ## 2026-12-22 — same game as the 12-18 build (all 3034 checks pass)
 
 - Still asking: which shift first felt like a chore?

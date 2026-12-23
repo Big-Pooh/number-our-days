@@ -5,6 +5,7 @@ extends RefCounted
 
 const SCORE_KEYS := ["compliance", "conscience", "planet", "clock", "truth"]
 const START_CLOCK := 10
+const CLOCK_STEP := 0.01  ## the clerk's clock is a float in years, kept on this grid (no drift: 0 is exactly 0)
 const PROTECT_THRESHOLD_YEARS := 10.0
 const PIPS := 10  ## Vitality pips on a file before the years are a number (Playtest #2)
 const PIP_KEPT := "•"  ## built-in font glyphs only (the default font has no geometric shapes)
@@ -31,6 +32,10 @@ var peeked_this_shift := false
 var directive_done := false
 var history: Array = []  ## one entry per decision, for summaries and tests
 var directive_log: Array[Dictionary] = []  ## one {"day", "directive", "option"} per answered directive, for the ending recap
+var commission_earned := 0.0  ## years the Board has paid onto the clerk's clock this run (every APPROVE's cut)
+var shift_start_clock := float(START_CLOCK)  ## the clerk's clock and earned commission when the shift began (clock_summary_lines)
+var shift_start_earned := 0.0
+var shift_drain := 0.0  ## years the end-of-shift drain really took this shift
 var shift_start_compliance := 0  ## compliance when the current shift began, so the summary can judge this shift alone
 
 
@@ -40,7 +45,7 @@ func _init(p_content: Dictionary = {}, p_seed: int = 1) -> void:
 	rng.seed = p_seed
 	for k in SCORE_KEYS:
 		scores[k] = 0
-	scores["clock"] = START_CLOCK
+	scores["clock"] = float(START_CLOCK)
 	for n in content["citizens"]["named"]:
 		named_years[n["id"]] = float(n["years_left"])
 		named_pips[n["id"]] = PIPS
@@ -55,6 +60,9 @@ func start_shift() -> Dictionary:
 	peeked_this_shift = false
 	directive_done = false
 	shift_start_compliance = int(scores["compliance"])
+	shift_start_clock = float(scores["clock"])
+	shift_start_earned = commission_earned
+	shift_drain = 0.0
 	return shift
 
 
@@ -668,7 +676,7 @@ func heartbeat_bpm(years_cost: float) -> float:
 
 
 ## The lounge music's tempo (data/calibration.json tempo): bpm_base on a fresh run, rising by bpm_per_clock_lost
-## for every point of the clerk's own clock already gone (START_CLOCK - clock) and by bpm_per_year_spent for
+## for every year that has drained from the clerk's own clock (clock_drained) and by bpm_per_year_spent for
 ## every year the clerk's approvals have taken from citizens (years_spent), capped at bpm_max. Never below
 ## bpm_base, never falls during a run (neither input ever goes back). 0 when the data has no tempo. Pure, no rng.
 func tempo_bpm() -> float:
@@ -676,16 +684,22 @@ func tempo_bpm() -> float:
 	if t.is_empty():
 		return 0.0
 	var base := float(t.get("bpm_base", 70))
-	var lost := maxf(float(START_CLOCK - int(scores["clock"])), 0.0)
+	var lost := clock_drained()
 	var bpm := base + float(t.get("bpm_per_clock_lost", 0)) * lost + float(t.get("bpm_per_year_spent", 0)) * years_spent()
 	return clampf(bpm, base, maxf(float(t.get("bpm_max", base)), base))
 
 
+## Years gone from the clerk's clock this run, the Board's commission not counted (START_CLOCK + commission
+## earned - clock): an approval's cut never lowers it, so the music never slows down. Pure.
+func clock_drained() -> float:
+	return maxf(float(START_CLOCK) + commission_earned - float(scores["clock"]), 0.0)
+
+
 ## Whether today's calibration level is at or past level_id in data/calibration.json levels order. False
-## for an unknown level_id. Pure.
-func calibration_at_least(level_id: String) -> bool:
+## for an unknown level_id. `level` asks about another level than today's (as in labels()). Pure.
+func calibration_at_least(level_id: String, level := "") -> bool:
 	var levels: Array = content["calibration"]["levels"]
-	var cur_id := calibration_id()
+	var cur_id := level if level != "" else calibration_id()
 	var from_i := -1
 	var cur_i := -1
 	for i in levels.size():
@@ -696,24 +710,95 @@ func calibration_at_least(level_id: String) -> bool:
 	return from_i >= 0 and cur_i >= from_i
 
 
-## The clerk's own clock as the desk shows it (data/calibration.json clock; backlog Milestone 2 "Your
-## clock"): "" before level clock.from_level (until then the lounge tempo and the desk lamp's flicker are
-## the only meters), then clock.label with {n} = the clock. "" when the block is missing. Pure, no rng.
-func clock_label() -> String:
-	var c: Dictionary = content.get("calibration", {}).get("clock", {})
-	if c.is_empty() or not calibration_at_least(String(c.get("from_level", ""))):
+## The clerk's own clock as the desk shows it, always (data/calibration.json clock; Direction B1.2): an account in
+## credits (clock.credits_label) until level clock.from_level, then clock.label in years. {n} is rounded UP, so it
+## reads 0 only when the run is over (clock_empty). `level` as in labels(). "" when the block is missing. Pure, no rng.
+func clock_label(level := "") -> String:
+	var c := _clock_data()
+	if c.is_empty():
 		return ""
-	return String(c.get("label", "{n}")).replace("{n}", str(int(scores["clock"])))
+	var key := "label" if clock_in_years(level) else "credits_label"
+	return String(c.get(key, "{n}")).replace("{n}", _clock_number(float(scores["clock"]), level, true))
+
+
+## Whether the clerk's clock is called years (from clock.from_level on) or still credits. Pure.
+func clock_in_years(level := "") -> bool:
+	return calibration_at_least(String(_clock_data().get("from_level", "")), level)
+
+
+## `years` of the clerk's clock in the words of the day: "9 CC", then "0.5 years" (clock.credits_unit / years_unit /
+## year_unit). Always positive; "" when the block is missing. Pure.
+func clock_amount(years: float, level := "") -> String:
+	var c := _clock_data()
+	if c.is_empty():
+		return ""
+	var n := _clock_number(absf(years), level, false)
+	if not clock_in_years(level):
+		return String(c.get("credits_unit", "{n}")).replace("{n}", n)
+	return String(c.get("year_unit" if n == "1.0" else "years_unit", "{n}")).replace("{n}", "1" if n == "1.0" else n)
+
+
+func _clock_data() -> Dictionary:
+	return content.get("calibration", {}).get("clock", {})
+
+
+## The number alone: whole credits (clock.credits_per_year each year) or years with one decimal. The snap drops float
+## dust, so 8.55 years is 171 credits, never 172.
+func _clock_number(years: float, level: String, up: bool) -> String:
+	var in_years := clock_in_years(level)
+	var units := snappedf(years * (10.0 if in_years else float(_clock_data().get("credits_per_year", 1.0))), 0.001)
+	var whole := ceili(units) if up else roundi(units)
+	return "%.1f" % (whole / 10.0) if in_years else str(whole)
+
+
+## How near the clerk is to dying: 0 at clock.dim_below years or more, 1 at none. The desk's edges dim with it. Pure.
+func clock_danger() -> float:
+	var below := float(_clock_data().get("dim_below", 0.0))
+	return clampf((below - float(scores["clock"])) / below, 0.0, 1.0) if below > 0.0 else 0.0
+
+
+## The clerk's own heartbeat (clock.heart), read off what is really left on their clock (commission included, unlike
+## tempo_bpm): bpm_full / db_full at START_CLOCK or more, bpm_empty / db_empty at 0. {} without data. Pure, no rng.
+func own_heart() -> Dictionary:
+	var h: Dictionary = _clock_data().get("heart", {})
+	if h.is_empty():
+		return {}
+	var gone := clampf(1.0 - float(scores["clock"]) / float(START_CLOCK), 0.0, 1.0)
+	return {"bpm": lerpf(float(h["bpm_full"]), float(h["bpm_empty"]), gone), "db": lerpf(float(h["db_full"]), float(h["db_empty"]), gone)}
+
+
+## The end-of-shift card's lines about the clerk's own clock (data/shifts.json summary.clock, "credits" or "years"
+## words): what the shift paid, what living and everything else (looks, directives) took, what is left; then what
+## that means: `empty` when the clerk is dead, `low` when it would not cover one more shift's drain. On the first
+## shift in years, `reveal` says whose years they lived on ({n} = all paid so far). [] without data. Pure, no rng.
+func clock_summary_lines() -> Array[String]:
+	var out: Array[String] = []
+	var words: Dictionary = content["shifts"].get("summary", {}).get("clock", {}).get("years" if clock_in_years() else "credits", {})
+	if words.is_empty() or _clock_data().is_empty():
+		return out
+	var clock := float(scores["clock"])
+	var paid := commission_earned - shift_start_earned
+	var other := snappedf(shift_start_clock + paid - shift_drain - clock, CLOCK_STEP)
+	out.append(String(words["ledger"]).replace("{paid}", _clock_number(paid, "", false)).replace("{drain}", _clock_number(shift_drain, "", false)) \
+		.replace("{other}", String(words["other"]).replace("{n}", _clock_number(other, "", false)) if other > 0.0 else "") \
+		.replace("{left}", _clock_number(clock, "", true)))
+	if words.has("reveal") and commission_earned > 0.0 and not clock_in_years(String(Content.shift_for_day(content, day - 1).get("calibration", "none"))):
+		out.append(String(words["reveal"]).replace("{n}", clock_amount(commission_earned)))
+	if clock_empty():
+		out.append(String(words["empty"]).replace("{retired}", String(labels().get("retired", ""))))
+	elif not is_finished() and clock <= clock_drain():
+		out.append(String(words["low"]))
+	return out
 
 
 ## How hard the desk lamp flickers: 0 (steady) .. 1, the share of START_CLOCK already gone, before level
 ## clock.from_level; 0 once the number shows (it has replaced the lamp as the meter) and when the block is
-## missing. Never falls during a shift (the clock only goes down). Pure, no rng.
+## missing. A Glass peek or a drain makes it worse; an APPROVE's commission eases it. Pure, no rng.
 func lamp_flicker() -> float:
 	var c: Dictionary = content.get("calibration", {}).get("clock", {})
 	if c.is_empty() or calibration_at_least(String(c.get("from_level", ""))):
 		return 0.0
-	return clampf(float(START_CLOCK - int(scores["clock"])) / float(START_CLOCK), 0.0, 1.0)
+	return clampf((float(START_CLOCK) - float(scores["clock"])) / float(START_CLOCK), 0.0, 1.0)
 
 
 ## Years the clerk's approvals have taken from citizens this run (sum of years_before - years_after over
@@ -744,6 +829,16 @@ func compliance_delta(verdict: String, correct: String) -> int:
 	return int(sc.get("compliance_wrong_denial", -1))
 
 
+## The clerk's cut of an APPROVE, in years onto their own clock (Direction B "Commission"): data/shifts.json
+## scoring.commission x the request's price in years, so the same price always pays the same, whether or not
+## the rules allowed it or the citizen had that much left (an already-gone citizen pays nothing). Pure.
+func commission_for(case: Dictionary) -> float:
+	var share := float(content["shifts"].get("scoring", {}).get("commission", 0.0))
+	if years_left(case) <= 0.0:
+		return 0.0
+	return snappedf(maxf(share * float(case.get("request", {}).get("years_cost", 0.0)), 0.0), CLOCK_STEP)
+
+
 ## How grey the sky and the Glass are, 0..1: planet / scoring.planet_full_smog (data/shifts.json).
 func smog() -> float:
 	var full := float(content["shifts"].get("scoring", {}).get("planet_full_smog", 100))
@@ -764,6 +859,8 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	var spared := verdict == "deny" and kills and not bool(case.get("named", false)) and String(case.get("cameo", "")) == ""
 	if verdict == "approve":
 		delta["planet"] = int(req["pollution"])
+		delta["clock"] = commission_for(case)  # read before named_years drops
+		commission_earned = snappedf(commission_earned + float(delta["clock"]), CLOCK_STEP)
 		if after < PROTECT_THRESHOLD_YEARS:
 			delta["conscience"] = -1
 		if case.get("named", false):
@@ -840,19 +937,45 @@ func glass_peeks_left_label() -> String:
 ## The Glass button's words (data/glass.json button, {glass} = glass_noun(), {left} = glass_peeks_left_label()),
 ## e.g. "Look into the Glass: 1 look today  (G)". With no count, or no button template, the bare
 ## "Look into the Glass  (G)". Pure, no rng.
-func glass_button_label() -> String:
+func glass_button_label(level := "") -> String:
 	var left := glass_peeks_left_label()
 	var tpl := String(content.get("glass", {}).get("button", ""))
 	if left == "" or tpl == "":
 		return "Look into the %s  (G)" % glass_noun()
-	return tpl.replace("{glass}", glass_noun()).replace("{left}", left)
+	return tpl.replace("{glass}", glass_noun()).replace("{left}", left + _look_price(level))
+
+
+## What the look left this shift costs the clerk's own clock (data/glass.json cost), or that it would be the end of
+## them (cost_fatal). "" once the look is spent. Pure.
+func _look_price(level := "") -> String:
+	var g: Dictionary = content.get("glass", {})
+	if peeked_this_shift or not g.has("cost") or _clock_data().is_empty():
+		return ""
+	if look_is_fatal():
+		return String(g.get("cost_fatal", ""))
+	return String(g["cost"]).replace("{n}", clock_amount(look_cost(), level))
+
+
+## Years one look into the Glass takes off the clerk's clock (data/shifts.json scoring.look_cost).
+func look_cost() -> float:
+	return float(content["shifts"].get("scoring", {}).get("look_cost", 1.0))
+
+
+## True while this shift's look is left and would empty the clerk's clock.
+func look_is_fatal() -> bool:
+	return not peeked_this_shift and float(scores["clock"]) <= look_cost()
+
+
+## Years the end of every shift takes off the clerk's clock (data/shifts.json scoring.clock_drain).
+func clock_drain() -> float:
+	return float(content["shifts"].get("scoring", {}).get("clock_drain", 1.0))
 
 
 func peek_glass() -> bool:
 	if peeked_this_shift:
 		return false
 	peeked_this_shift = true
-	_apply({"truth": 1, "clock": -1})
+	_apply({"truth": 1, "clock": -look_cost()})
 	return true
 
 
@@ -870,12 +993,22 @@ func choose_directive(option_id: String) -> Dictionary:
 	return {}
 
 
+## Ends the shift: the clerk's clock drains by data/shifts.json scoring.clock_drain years.
 func end_shift() -> void:
-	_apply({"clock": -1})
+	var before := float(scores["clock"])
+	_apply({"clock": -clock_drain()})
+	shift_drain = snappedf(before - float(scores["clock"]), CLOCK_STEP)
 
 
+## True once the clerk's own clock is at 0 (exactly: _apply clamps it on the CLOCK_STEP grid): the run is over, even
+## mid-shift. Only a Glass look, a directive or the end-of-shift drain can empty it; a stamp never does. Pure.
+func clock_empty() -> bool:
+	return float(scores["clock"]) <= 0.0
+
+
+## True when no next shift may start: the last shift is reached, or the clerk's clock is empty.
 func is_finished() -> bool:
-	return day >= LAST_DAY
+	return day >= LAST_DAY or clock_empty()
 
 
 func ending() -> Dictionary:
@@ -947,6 +1080,25 @@ func option_label(option: Dictionary) -> String:
 		if bool(flags.get(f, false)):
 			return String(alt[f])
 	return String(option.get("label", ""))
+
+
+## What an option takes off the clerk's own clock, as the end of its button (data/directives.json cost; cost_fatal
+## when it is the option that makes tonight's drain the last one). "" for an option that costs no years. Pure.
+func option_price(option: Dictionary) -> String:
+	var cost := -float(option.get("deltas", {}).get("clock", 0.0))
+	if cost <= 0.0 or _clock_data().is_empty():
+		return ""
+	var clock := float(scores["clock"])
+	var fatal := clock > clock_drain() and clock - cost <= clock_drain()
+	return String(content["directives"].get("cost_fatal" if fatal else "cost", "")).replace("{n}", clock_amount(cost))
+
+
+## The directive card's warning when tonight's drain ends the clerk whatever they choose (data/directives.json doomed;
+## no option pays the clock): option_price only warns about a choice that makes the difference. "" otherwise. Pure.
+func doomed_line() -> String:
+	if clock_empty() or float(scores["clock"]) > clock_drain() or _clock_data().is_empty():
+		return ""
+	return String(content["directives"].get("doomed", {}).get("years" if clock_in_years() else "credits", ""))
 
 
 ## Story-flag lines under the recap (data/endings.json recap.flag_lines), one per flag set, in data order.
@@ -1080,5 +1232,7 @@ func _apply(delta: Dictionary) -> void:
 		if not scores.has(k):
 			push_error("ShiftSim: unknown score %s" % k)
 			continue
-		scores[k] = int(scores[k]) + int(delta[k])
-	scores["clock"] = max(0, int(scores["clock"]))
+		if k == "clock":  # years, fractional since the commission; every other score is a whole number
+			scores[k] = maxf(snappedf(float(scores[k]) + float(delta[k]), CLOCK_STEP), 0.0)
+		else:
+			scores[k] = int(scores[k]) + int(delta[k])
