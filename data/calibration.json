@@ -20,7 +20,7 @@
     "flatline_gain": 0.35
   },
   "clock": {
-    "_doc": "The clerk's own clock (ShiftSim.clock_label / lamp_flicker; the desk lamp is scripts/ui/desk_lamp.gd). Before level from_level the clock is never a number: the lounge tempo rises and the desk lamp flickers harder as it runs down. From from_level on, the lamp is steady and label shows under the title, {n} = the clock in whole years.",
+    "_doc": "The clerk's own clock (ShiftSim.clock_label / lamp_flicker; the desk lamp is scripts/ui/desk_lamp.gd). Before level from_level the clock is never a number: the lounge tempo rises and the desk lamp flickers harder as it runs down. From from_level on, the lamp is steady and label shows under the title, {n} = the clock in whole years, rounded up (0 only when the run is over).",
     "from_level": "truth",
     "label": "Your own years: {n}"
   },

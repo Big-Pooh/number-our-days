@@ -5,7 +5,7 @@
   "demo": {"last_shift": 3, "title": "End of the demo", "lines": ["The Board looks forward to your next shift.", "The full game continues at shift 4."]},
   "intro_line": "Every approval makes paradise brighter.",
   "hint_label": "Tip",
-  "scoring": {"compliance_right": 1, "compliance_wrong_approval": -2, "compliance_wrong_denial": -1, "planet_full_smog": 100, "commission": 0.2, "clock_drain": 1.0},
+  "scoring": {"compliance_right": 1, "compliance_wrong_approval": -2, "compliance_wrong_denial": -1, "planet_full_smog": 100, "commission": 0.3, "clock_drain": 1.75},
   "rule_change": {"added": "New rule", "lifted": "Rule lifted"},
   "calibration_notice": "The Board has updated some words on your desk. Nothing else has changed.",
   "status": {"shift": "Shift {n}", "sep": "  ·  ", "one": "1 file left", "many": "{n} files left", "none": "Desk clear", "waiting_one": "1 file is waiting.", "waiting_many": "{n} files are waiting."},

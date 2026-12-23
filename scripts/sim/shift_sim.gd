@@ -706,12 +706,12 @@ func calibration_at_least(level_id: String) -> bool:
 
 ## The clerk's own clock as the desk shows it (data/calibration.json clock; backlog Milestone 2 "Your
 ## clock"): "" before level clock.from_level (until then the lounge tempo and the desk lamp's flicker are
-## the only meters), then clock.label with {n} = the clock in whole years (rounded down). "" when the block is missing. Pure, no rng.
+## the only meters), then clock.label with {n} = the clock in whole years, rounded UP: it reads 0 only when the run is over (clock_empty). "" when the block is missing. Pure, no rng.
 func clock_label() -> String:
 	var c: Dictionary = content.get("calibration", {}).get("clock", {})
 	if c.is_empty() or not calibration_at_least(String(c.get("from_level", ""))):
 		return ""
-	return String(c.get("label", "{n}")).replace("{n}", str(int(scores["clock"])))
+	return String(c.get("label", "{n}")).replace("{n}", str(ceili(float(scores["clock"]))))
 
 
 ## How hard the desk lamp flickers: 0 (steady) .. 1, the share of START_CLOCK already gone, before level
@@ -895,8 +895,15 @@ func end_shift() -> void:
 	_apply({"clock": -float(content["shifts"].get("scoring", {}).get("clock_drain", 1.0))})
 
 
+## True once the clerk's own clock is at 0 (exactly: _apply clamps it on the CLOCK_STEP grid): the run is over, even
+## mid-shift. Only a Glass look, a directive or the end-of-shift drain can empty it; a stamp never does. Pure.
+func clock_empty() -> bool:
+	return float(scores["clock"]) <= 0.0
+
+
+## True when no next shift may start: the last shift is reached, or the clerk's clock is empty.
 func is_finished() -> bool:
-	return day >= LAST_DAY
+	return day >= LAST_DAY or clock_empty()
 
 
 func ending() -> Dictionary:

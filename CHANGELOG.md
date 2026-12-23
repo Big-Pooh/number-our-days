@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- You can now die at your desk. If your own clock runs out, the run ends with a new ending, The Empty Desk, even in the middle of a shift. Approvals pay you more (0.3 of the price) and each shift takes more (1.75 years): following the rules keeps you alive, denying everyone kills you by shift 6. The clock is still hidden before the last shift; showing it is the next step.
 - Direction B begins: every APPROVE now pays you a fifth of its price in years onto your own clock, a DENY pays nothing, and each shift still takes a year. Nothing says so yet (the clock on the desk comes next), but once your lamp has begun to flicker, an approval steadies it, and "Your own years" on the last shift is higher for a clerk who approves.
 - Docs only: the plan for the game's new direction ("Direction B": your own life on the desk, the Board and the Unstamped resistance, one clerk's week at a time) and a backlog reordered around it. Nothing in the game changed yet.
 - Docs only (daily panel 12-22): panel notes, a short day's entry, and a rule for short daily entries while playtest #2 is awaited. Nothing in the game changed.
