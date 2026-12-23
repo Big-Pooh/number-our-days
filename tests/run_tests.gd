@@ -2522,7 +2522,8 @@ func _test_ending_recap() -> void:
 			approved += 1
 	check(lines[0] == String(rc["files"]).replace("{approved}", str(approved)).replace("{denied}", str(s.history.size() - approved)), "recap files line counts approvals and denials over all 7 shifts")
 	check(s.directive_log.size() == SLICE_DAYS, "every answered directive is logged (7)")
-	check(lines[1] == String(rc["directives"]).replace("{refused}", str(SLICE_DAYS)).replace("{total}", str(SLICE_DAYS)), "refusing every directive reads %d of %d defied" % [SLICE_DAYS, SLICE_DAYS])
+	check(lines[1] == String(rc["directives"]).replace("{refused}", str(SLICE_DAYS)).replace("{total}", str(SLICE_DAYS)), "refusing every directive reads %d of %d answers that displeased the Board" % [SLICE_DAYS, SLICE_DAYS])
+	check(not lines[1].contains("defied"), "recap: going home from voluntary overtime counts, so the line never says 'defied' (B1.2d)")
 	var c := play(5, "rules", _all("comply"), false)
 	check(c.recap()[1] == String(rc["directives"]).replace("{refused}", "0").replace("{total}", str(SLICE_DAYS)), "complying with every directive reads 0 refused")
 	var f := play(5, "rules", _all("fudge"), false)
@@ -3621,14 +3622,16 @@ func _test_playtest_pass_1() -> void:
 					expect.append("%s: %s" % [labels["added"], r["text"]])
 			for r: Dictionary in prev["rules"]:
 				if not now_ids.has(String(r["id"])):
-					expect.append("%s: %s" % [labels["lifted"], r["text"]])
+					# MIGRATED (Direction B1.2d, 2026-12-24, logged): a lifted rule has its own words; its rule text is an order.
+					expect.append("%s: %s" % [labels["lifted"], labels["lifted_text"][r["id"]]])
+					ok = ok and _check_soft(not lines.has("%s: %s" % [labels["lifted"], r["text"]]) and not String(labels["lifted_text"][r["id"]]).contains("Deny"), "day %d: lifted %s does not read as an order" % [sim.day, r["id"]])
 					any_lifted = true
 		ok = ok and _check_soft(lines == expect, "day %d: rule change lines match the data diff" % sim.day)
 		if sim.day == 1:
 			ok = ok and _check_soft(lines.is_empty(), "day 1: no rule change lines")
 		if sim.day == 5:  # hard-coded from today's data: one new rule, then two lifted, in that order
 			ok = ok and _check_soft(lines.size() == 3 and lines[0].begins_with(String(labels["added"]) + ": Citizens under 25")
-				and lines[1].begins_with(String(labels["lifted"]) + ": District 7") and lines[2].begins_with(String(labels["lifted"]) + ": Deny any request above 80"),
+				and lines[1].begins_with(String(labels["lifted"]) + ": District 7") and lines[2] == String(labels["lifted"]) + ": 80 Comfort Credits is no longer the limit.",
 				"day 5: new under-25 rule, then District 7 and >80 lifted (got %s)" % [lines])
 	check(ok, "rule change lines on every shift")
 	check(any_lifted, "at least one shift lifts a rule (lifted label exercised)")
@@ -3642,6 +3645,8 @@ func _test_playtest_pass_1() -> void:
 	for d in SLICE_DAYS:
 		desk._show_intro()
 		await process_frame
+		# B1.2d: the card opens over an empty desk (from day 2 a file was stamped and the next one lay there).
+		shown = shown and _check_soft(desk.shown_file() == "" and not desk._file_ghost.visible, "day %d: no old file behind the intro card" % desk.sim.day)
 		for line: String in desk.sim.rule_change_lines():
 			# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
 			shown = shown and _check_soft(desk.shown_card().contains(line), "day %d card shows '%s'" % [desk.sim.day, line])
@@ -3652,6 +3657,9 @@ func _test_playtest_pass_1() -> void:
 		shown = shown and _check_soft(desk.shown_card().contains(shared) != recal_day or desk.sim.day == 1,
 			"day %d: shared intro line shown unless it is a recalibration day with rule changes" % desk.sim.day)
 		shown = shown and _check_soft(desk._overlay.get_combined_minimum_size().y <= desk.OVERLAY_SIZE.y, "day %d: intro card keeps its size with rule changes" % desk.sim.day)
+		desk._begin_cases()
+		desk._stamp("deny")
+		shown = shown and _check_soft(desk.shown_file() != "" and desk._file_ghost.visible, "day %d: a file on the desk and one leaving before the next card" % desk.sim.day)
 	check(shown, "desk intro cards show rule changes and fit")
 	desk.queue_free()
 	await process_frame
@@ -6877,7 +6885,7 @@ func _test_clock_words_sim() -> void:
 			words_ok = words_ok and _check_soft(txt != "" and not txt.contains("{") and txt.contains(" CC") == (run.day < 5) and txt.to_lower().contains("year") == (run.day >= 5), "seed %d day %d: %s" % [s, run.day, txt])
 			reveals += 1 if txt.contains("never credits") else 0
 			if txt.contains("never credits"):
-				words_ok = words_ok and run.day == 5
+				words_ok = words_ok and run.day == 5 and txt.contains("been paid %s of theirs" % run.clock_amount(run.commission_earned)) and not txt.contains("lived on")  # B1.2d: paid, not yet all spent
 	check(adds_up, "clock words: the ledger adds up on every shift of 20 runs")
 	check(words_ok and reveals > 0, "clock words: credits before the reveal, years after, the reveal line on shift 5 only")
 	# No drain death without a warning on the directive card: the doomed line, or the chosen option's own.
@@ -8022,7 +8030,7 @@ func _test_roll_words_sim() -> void:
 	check(alive_ok, "with an appended wear line a living Mira still never gets her death line")
 	# Narrative's 12-07 rewrites.
 	var rc: Dictionary = content["endings"]["roll_call"]
-	check(String(rc["payoffs"]["d_overtime"]["comply"]) == "You worked the overtime. It was never paid. It took two of your own years." and Content.directive_by_id(content, "d_overtime")["options"][0]["deltas"]["clock"] == -2, "payoff d_overtime.comply says what the option really took from the clerk")  # MIGRATED (Direction B1.2, 2026-12-23, logged)
+	check(String(rc["payoffs"]["d_overtime"]["comply"]) == "You worked the overtime. It was never paid. The hours came out of your own years." and Content.directive_by_id(content, "d_overtime")["options"][0]["deltas"]["clock"] == -2, "payoff d_overtime.comply says whose hours they were, with no number (a clerk with under 2 years left pays less)")  # MIGRATED (Direction B1.2, 2026-12-23; B1.2d, 2026-12-24, logged)
 	# INTENT CHANGE (2026-12-16, backlog "Two lines that can be untrue"; narrative, QA and code reviewer signed):
 	# the old text claimed what the clerk did and could stand above "Files denied: 0". Expected string only.
 	check(String(rc["payoffs"]["d_quota"]["refuse"]) == "You told the Board you would decide each file on its merits. Wellness sent you a pamphlet.", "payoff d_quota.refuse rewritten")
@@ -10279,10 +10287,18 @@ func _test_desk_commission_reset() -> void:
 	await process_frame
 	desk._stamp("approve")
 	await process_frame
+	# B1.2d: the old run's file (text, portrait, inked mark, the copy still leaving) is off the desk on the new card.
+	desk._file_portrait.visible = true
+	desk._file_mark.visible = true
+	check(desk.shown_file() != "" and desk._file_ghost.visible, "start over: a file on the desk and one leaving before it (the next check is not vacuous)")
 	check(float(desk.sim.scores["clock"]) > float(ShiftSim.START_CLOCK) and desk.sim.commission_earned > 0.0, "commission desk: an APPROVE at the desk pays the clerk (%s)" % desk.sim.scores["clock"])
 	desk._start_over()
 	await process_frame
 	check(float(desk.sim.scores["clock"]) == float(ShiftSim.START_CLOCK) and is_zero_approx(desk.sim.commission_earned), "commission desk: Start over resets the clock and the commission")
+	check(desk._overlay.visible and desk.shown_file() == "" and not desk._file_portrait.visible and not desk._file_mark.visible and not desk._file_ghost.visible, "start over: no file from the old run behind the new intro card")
+	desk._begin_cases()
+	await process_frame
+	check(desk.shown_file().contains(String(desk.sim.cases[0]["name"])) and not desk._file_mark.visible, "start over: the new run's first file is on the desk")
 	desk.queue_free()
 	await process_frame
 

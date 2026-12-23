@@ -111,6 +111,14 @@ Allowed by "Direction B: protected checks that pin the old loop may be migrated"
 - "years tick down": waits one more frame before the same exact comparison (failed once in four runs: SceneTree timers fire before tweens, so a slow frame left the tick one step behind).
 No golden change.
 
+## Direction B1.2d: migrated checks (2026-12-24)
+Allowed by the backlog item (text checks that pin the reworded lines) and the Direction B rule; intent kept, none looser:
+- Rule change lines: a lifted rule is compared (still `==`) with its own words in rule_change.lifted_text; added: never the old order text, never the word "Deny". Day 5's third line is now an exact match (was `begins_with`).
+- Payoff d_overtime.comply: new exact words without a number; the -2 of the option is still pinned.
+- Recap directives line: same `==`; only the check's message changed. Added: it never says "defied".
+New: the reveal line pins the paid amount; no old file behind any intro card (shifts 1-7 and Start over).
+No golden change.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.
