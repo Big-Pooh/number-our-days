@@ -115,13 +115,16 @@ func intro_line() -> String:
 
 ## Rule changes since the previous shift, as intro-card lines ("New rule: ...", "Rule lifted: ..."),
 ## new rules first, in data order. Empty on day 1 or when no previous shift exists. Pure, no rng.
-## Labels from data/shifts.json rule_change.
+## Labels from data/shifts.json rule_change; a lifted rule speaks through lifted_text[<rule id>], because its own
+## text is an order ("Deny all its requests") and would read as still in force
+## (the tests require an entry for every rule that is ever lifted).
 func rule_change_lines() -> Array[String]:
 	var out: Array[String] = []
 	var prev := Content.shift_for_day(content, day - 1)
 	if prev.is_empty():
 		return out
 	var labels: Dictionary = content["shifts"].get("rule_change", {})
+	var lifted_text: Dictionary = labels.get("lifted_text", {})
 	var now_rules: Array = shift.get("rules", [])
 	var prev_rules: Array = prev.get("rules", [])
 	var now_ids := {}
@@ -135,7 +138,7 @@ func rule_change_lines() -> Array[String]:
 			out.append("%s: %s" % [String(labels.get("added", "New rule")), String(r["text"])])
 	for r: Dictionary in prev_rules:
 		if not now_ids.has(String(r["id"])):
-			out.append("%s: %s" % [String(labels.get("lifted", "Rule lifted")), String(r["text"])])
+			out.append("%s: %s" % [String(labels.get("lifted", "Rule lifted")), String(lifted_text.get(String(r["id"]), r["text"]))])
 	return out
 
 
@@ -770,7 +773,7 @@ func own_heart() -> Dictionary:
 ## The end-of-shift card's lines about the clerk's own clock (data/shifts.json summary.clock, "credits" or "years"
 ## words): what the shift paid, what living and everything else (looks, directives) took, what is left; then what
 ## that means: `empty` when the clerk is dead, `low` when it would not cover one more shift's drain. On the first
-## shift in years, `reveal` says whose years they lived on ({n} = all paid so far). [] without data. Pure, no rng.
+## shift in years, `reveal` says whose years paid them ({n} = all paid so far, spent or not). [] without data. Pure, no rng.
 func clock_summary_lines() -> Array[String]:
 	var out: Array[String] = []
 	var words: Dictionary = content["shifts"].get("summary", {}).get("clock", {}).get("years" if clock_in_years() else "credits", {})
@@ -1016,9 +1019,9 @@ func ending() -> Dictionary:
 
 
 ## The "your choices" recap under the ending (data/endings.json recap): one line for files approved and
-## denied, one for directives defied (any option that costs compliance: every "refuse", and opening the
-## vents), then recap.late_change if it applies (late_change_line), then recap.ending_lines[<this run's ending id>]
-## if any. Empty when the recap block is missing. A named citizen's fate (named_fate_line) is NOT here:
+## denied, one for answers that displeased the Board (any option that costs compliance: every "refuse",
+## going home from the voluntary overtime included, and opening the vents), then recap.late_change if it
+## applies (late_change_line), then recap.ending_lines[<this run's ending id>] if any. Empty when the recap block is missing. A named citizen's fate (named_fate_line) is NOT here:
 ## the roll call carries it under her own line (roll_call()["fates"]), so the ending says it once
 ## (Playtest #2 roll call 2c-ii; first-time player 12-07: "recap repeats Mira's line").
 func recap() -> Array[String]:

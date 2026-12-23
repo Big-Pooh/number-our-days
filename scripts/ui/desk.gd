@@ -1322,6 +1322,7 @@ func _show_intro() -> void:
 	_stop_tilt()
 	_stop_swap_type()
 	_stop_empty()
+	_clear_file()
 	var shift := sim.start_shift()
 	case_index = 0
 	_file_touched = false
@@ -1356,6 +1357,17 @@ func _show_intro() -> void:
 	_update_status()
 	_update_concluded_slot()
 	SmokeTrace.say("shift %d calibration %s heartbeat %s" % [sim.day, sim.calibration_id(), sim.heartbeat_active()])
+
+
+## Takes the last file off the desk, the one still leaving included: a shift's card opens over an empty desk, so
+## after Start over the dead clerk's file does not lie behind the new clerk's first card.
+func _clear_file() -> void:
+	if _ghost_tween:
+		_ghost_tween.kill()
+	_file_ghost.visible = false
+	_file_text.text = ""
+	_file_portrait.visible = false
+	_file_mark.visible = false
 
 
 func _begin_cases() -> void:

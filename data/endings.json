@@ -19,7 +19,7 @@
         "fudge": "You lost the paperwork. Iris Stan never knew her father had asked."
       },
       "d_overtime": {
-        "comply": "You worked the overtime. It was never paid. It took two of your own years.",
+        "comply": "You worked the overtime. It was never paid. The hours came out of your own years.",
         "refuse": "You went home. For one evening, nobody's years crossed your desk.",
         "fudge": "You stayed late with the archive. Most of the names in it were marked dead."
       },
@@ -37,7 +37,7 @@
       "code_copied": "You kept a copy of the code, folded small, where the Board never looked."
     },
     "files": "Files approved: {approved}. Files denied: {denied}.",
-    "directives": "Board directives defied: {refused} of {total}.",
+    "directives": "Answers that displeased the Board: {refused} of {total}.",
     "late_change": {
       "ending": "empty_tray",
       "approved_through": 4,
