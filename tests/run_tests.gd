@@ -6918,6 +6918,7 @@ func _test_clock_words_sim() -> void:
 	check(end.clock_empty() and is_equal_approx(end.shift_drain, 1.0) and dead.contains("Left: 0 CC") and dead.contains("Retired: you.") and not dead.contains(String(words["low"])), "clock words: dead says so plainly, in today's word (%s)" % dead)
 	# Heart and danger follow the net clock.
 	var h: Dictionary = content["calibration"]["clock"]["heart"]
+	check(h.has_all(["bpm_full", "bpm_empty", "db_full", "db_empty"]), "clock data: the heart has its four numbers")
 	var live := ShiftSim.new(content, 3)
 	check(is_equal_approx(live.own_heart()["bpm"], h["bpm_full"]) and is_zero_approx(live.clock_danger()), "clock words: a full clock beats at bpm_full, no danger")
 	var last_bpm := 0.0
@@ -6974,6 +6975,7 @@ func _test_desk_clock_live() -> void:
 	var pay: float = desk.sim.commission_for(desk.sim.cases[0])
 	var calm: float = heart.bpm
 	desk._stamp("approve")
+	check(desk.shown_clock() == desk.sim.clock_label() and desk.shown_clock() != "Your account: 200 CC", "desk clock: an APPROVE pays into the number (%s)" % desk.shown_clock())
 	check(desk.shown_clock_tick() == "+" + desk.sim.clock_amount(pay), "desk clock: an APPROVE ticks its pay (%s)" % desk.shown_clock_tick())
 	await process_frame
 	var tick: Rect2 = desk._clock_tick.get_global_rect()
@@ -6991,6 +6993,11 @@ func _test_desk_clock_live() -> void:
 	check(desk._edge_dim.visible and is_equal_approx(desk._edge_dim.strength, desk.sim.clock_danger()) and desk._edge_dim.mouse_filter == Control.MOUSE_FILTER_IGNORE and desk._edge_dim.get_index() < desk._dim.get_index(), "desk clock: the edges dim, under the cards, never in the way")
 	check(desk._clock.get_theme_color("font_color") == GameSkin.CITATION and desk._glass_btn.text.contains("takes all you have") and desk._glass_btn.get_theme_color("font_color") == GameSkin.SEALED_CITATION, "desk clock: the number and the Glass button turn red")
 	check(desk._glass_btn.get_combined_minimum_size().x <= desk._glass_view.size.x + 0.5, "desk clock: the warning fits the button (%.0f of %.0f)" % [desk._glass_btn.get_combined_minimum_size().x, desk._glass_view.size.x])
+	# The number must stay readable inside the darkness: worst case, full strength at the number's top line.
+	var into: float = clampf((desk._clock.get_global_rect().get_center().y - GameSkin.CLOCK_TICK_FONT) / EdgeDim.DEPTH, 0.0, 1.0)
+	var shade := Color(GameSkin.SEALED_BG, 1.0)
+	var amount := GameSkin.EDGE_DIM * (1.0 - into)
+	check(_contrast(GameSkin.CITATION.lerp(shade, amount), GameSkin.BG.lerp(shade, amount)) >= 4.5, "desk clock: the red number in the dimmed edge keeps >= 4.5:1 (%.2f)" % _contrast(GameSkin.CITATION.lerp(shade, amount), GameSkin.BG.lerp(shade, amount)))
 	desk._peek()
 	check(desk.sim.clock_empty() and not heart.looping and not heart.is_sounding(), "desk heart: it stops with the clerk")
 	desk._start_over()
@@ -7033,6 +7040,17 @@ func _test_desk_clock_live() -> void:
 	check(desk.shown_card().contains("You die at your desk.") and desk._overlay_text.text.contains("[b]You have no years left.") and not heart.looping, "desk clock: a drain death is said plainly on the summary")
 	desk._show_ending()
 	check(not heart.looping, "desk heart: silent under the ending")
+	# The same with a living clerk, whose heart nothing else has stopped yet.
+	desk._start_over()
+	desk._begin_cases()
+	desk._stamp("approve")
+	check(heart.looping and desk.shown_clock_tick() != "" and not desk.sim.clock_empty(), "desk heart: alive, beating, mid-tick")
+	desk._start_over()
+	check(not heart.looping and desk.shown_clock_tick() == "", "desk heart: Start over mid-beat and mid-tick stops both")
+	desk._begin_cases()
+	var beating := heart.looping
+	desk._show_ending()
+	check(beating and not desk.sim.clock_empty() and not heart.looping, "desk heart: a living clerk's ending is silent too")
 	frame.queue_free()
 	await process_frame
 
@@ -11171,7 +11189,7 @@ func _test_demo_mode() -> void:
 		check(shown.contains(String(demo["title"])) and (demo["lines"] as Array).all(func(l: String) -> bool: return shown.contains(l)), "%s: the demo card shows its words" % what)
 		check(desk.sim.day == 3 and not desk.sim.is_finished() and desk._overlay.visible and desk._dim.visible, "%s: still shift 3" % what)
 		check(not desk._roll_text.visible and not desk._roll_named.visible and not desk._ending_sky.visible and not desk._interlude.is_open, "%s: no roll call, no ending sky, no robot" % what)
-		check(not desk._lounge.looping and not desk._heartbeat.is_sounding(), "%s: the demo card is silent" % what)
+		check(not desk._lounge.looping and not desk._own_heart.looping and not desk._heartbeat.is_sounding(), "%s: the demo card is silent" % what)
 		check(desk._overlay_buttons.get_child_count() == 1 and desk._overlay_buttons.get_child(0).text == desk.START_OVER_TEXT, "%s: one button, Start over" % what)
 		for large: bool in [false, true]:
 			GameSettings.large_text = large

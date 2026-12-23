@@ -327,6 +327,8 @@ def _heartbeat_check(page, logs: list, problems: list, out_dir: str) -> str:
     """Key-play to the first heartbeat shift, then hover and click a price. Returns a summary."""
     if not any(SMOKE in line for line in logs):
         problems.append("no [smoke] lines: is this a DEBUG web export with scripts/ui/smoke_trace.gd?")
+    if not any(SMOKE + "own heart bpm " in line for line in logs):
+        problems.append("the clerk's own heartbeat (scripts/ui/own_heart.gd) never started")
         return "heartbeat: not checked"
     # 1. A / 1 / Enter until a shift intro says its prices beat.
     keys = 0

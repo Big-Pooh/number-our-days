@@ -86,7 +86,7 @@ const CONSEQUENCE_FONT := 18  ## the consequence line; the largest size the 1280
 const ROLL_FONT := 14
 const NAMED_FONT := 18  ## the named citizen's line under the roll call
 const CLOCK_TICK_FONT := 14  ## "+9 CC" under the clerk's clock
-const EDGE_DIM := 0.5  ## how dark the desk's edges get as the clerk's clock reaches 0 (edge_dim.gd)
+const EDGE_DIM := 0.3  ## how dark the desk's edges get as the clerk's clock reaches 0 (edge_dim.gd)
 const PIP_PX := 12  ## a Vitality pip shape's size on the file (art pass slice 2b; the 20 px text's "•" is ~7 px)
 
 ## Feel timings (seconds) and motion. The sim is updated instantly; these only animate what you see.

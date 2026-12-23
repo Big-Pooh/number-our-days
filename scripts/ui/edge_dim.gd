@@ -4,7 +4,7 @@ extends Control
 ## darkest at the screen's border, nothing at `strength` 0. Drawn in code, still (no motion switch needed), never takes
 ## the mouse. It lies over the desk and under every card.
 
-const DEPTH := 90.0  ## px the darkness reaches in from the border
+const DEPTH := 60.0  ## px the darkness reaches in from the border (shallow: the red clock number must keep 4.5:1, tested)
 
 var strength := 0.0:
 	set(v):

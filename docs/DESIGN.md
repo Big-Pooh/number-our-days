@@ -34,7 +34,7 @@ Appears once every shift. Her years fall with each comfort you approve for her. 
 Day-7 slice, checked in this order: Caretaker (vents + conscience >= -3 + planet <= 70), Whistleblower (broadcast + truth >= 3), Dead Air (broadcast + truth < 3: the broadcast goes out, nobody can read it), The Empty Desk (the clerk's own clock at 0: it ends the run at once, on any shift), Empty Tray (vents opened otherwise: the robot has nothing left to plant), Rubber Stamp (compliance < 0), Model Employee (fallback: only a run that opened nothing, broadcast nothing and kept compliance >= 0 gets the Board seat). Later: Unification, Secret ending. Data: data/endings.json. Every in_slice ending must stay reachable (tested hourly).
 
 ## Sound (later milestones)
-No rhythm mechanics. The soundtrack's tempo rises as lifespan is spent: the music is the only lifespan meter before the reveal. The dome jingle slowly becomes a heartbeat. Outside the dome: silence, wind, the robot's servo.
+No rhythm mechanics. The soundtrack's tempo rises as lifespan is spent: the music is the only lifespan meter before the reveal. The dome jingle slowly becomes a heartbeat. Outside the dome: silence, wind, the robot's servo. One exception (Direction B1.2c): the clerk's own heartbeat goes on under the robot interlude.
 
 ## Art direction
 No downloaded assets. Godot shapes, StyleBoxes, shaders and built-in fonts. Pastel paradise palette (cream #f4efe6, ink #2b2a33, pink #d9708f) that greys toward smog #6f6a5e as Planet rises.
