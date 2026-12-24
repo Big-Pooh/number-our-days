@@ -125,7 +125,15 @@ func calibration_notice() -> String:
 ## The line on the current shift's intro card: the shift's own welcome if it has one, else the shared intro_line.
 func intro_line() -> String:
 	var w := String(shift.get("welcome", ""))
-	return w if w != "" else String(content["shifts"].get("intro_line", ""))
+	if w == "":
+		return String(content["shifts"].get("intro_line", ""))
+	return w.replace(String(content["shifts"].get("conveyor", {}).get("welcome", "")), timer_line())
+
+
+## What shift 1's welcome says about files left too long: the sentence it holds in data (conveyor.welcome), or
+## welcome_off when the player turned the file timer off. Pure.
+func timer_line() -> String:
+	return String(content["shifts"].get("conveyor", {}).get("welcome_off" if timer_mode == "off" else "welcome", ""))
 
 
 ## Rule changes since the previous shift, as intro-card lines ("New rule: ...", "Rule lifted: ..."),

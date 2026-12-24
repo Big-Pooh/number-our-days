@@ -414,7 +414,7 @@ func _settings_changed() -> void:
 
 ## Puts GameSettings to work at once, whatever is on screen. Reduced motion stops what moves, shakes or flickers
 ## (stamp slam, shake, tilt, sliding files, lamp, sealed-room light, robot, roll-up); fades and typing stay: they
-## carry the order things are told in. Nothing here touches the sim, and no wait gets shorter or longer.
+## carry the order things are told in. Only the file timer reaches the sim, and no other wait changes.
 func _apply_settings() -> void:
 	GameSettings.apply_audio()
 	var still := GameSettings.reduced_motion
@@ -426,7 +426,9 @@ func _apply_settings() -> void:
 		_stop_tilt()
 		if _rolling_up and _roll_tween:
 			_roll_tween.kill()  # stops where it is; a roll-up still in its pause keeps waiting (_roll_up decides then)
+	var said := _bb_escape(sim.timer_line())
 	sim.timer_mode = GameSettings.timer_mode  # also for the file on the desk: it keeps the share of time it has left
+	_overlay_text.text = _overlay_text.text.replace(said, _bb_escape(sim.timer_line()))  # shift 1's welcome, if it is up
 	_title_screen.show_settings(GameSettings.muted, still, GameSettings.large_text, GameSettings.timer_mode)
 	_request_fit()
 	SmokeTrace.say("settings muted %s still %s large %s" % [GameSettings.muted, still, GameSettings.large_text])

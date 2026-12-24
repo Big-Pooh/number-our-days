@@ -258,6 +258,9 @@ def _timer_check(page, logs: list, problems: list, out_dir: str) -> str:
     page.screenshot(path=os.path.join(out_dir, "web_smoke_fuse.png"))
     page.wait_for_timeout(52000)
     page.screenshot(path=os.path.join(out_dir, "web_smoke_fuse_short.png"))
+    if any(RE_AUTO.search(line) for line in logs[start:]) and time.time() - began < 59:
+        problems.append("timer: file 1 approved itself too early (before its 60 s)")
+        return "timer: FAILED"
     m = _wait_for(page, logs, RE_AUTO, start, TIMER_WAIT_S)
     if m is None or m.group(1) != "1":
         problems.append("timer: file 1, left alone, never approved itself in %d s" % (time.time() - began))

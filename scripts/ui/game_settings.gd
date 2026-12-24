@@ -1,10 +1,10 @@
 class_name GameSettings
 extends RefCounted
 ## The player's own settings (backlog "Settings", slices 1 and 2): sound off, reduced motion, large text, and how long
-## a file waits (Direction B1.3b). Static, so every
+## a file waits (Direction B1.3c). Static, so every
 ## drawing class can ask. Kept in user://settings.cfg; a missing or damaged file means the defaults, and a failed
-## save only means the choice lasts for this session. Never touches the sim. The desk toggles and applies them
-## (desk._apply_settings). Tests point `path` at their own file, so a player's real settings never reach the suite.
+## save only means the choice lasts for this session. The desk toggles and applies them, and hands timer_mode
+## to the sim (desk._apply_settings). Tests point `path` at their own file, so a player's real settings never reach the suite.
 
 const SECTION := "settings"
 const TIMER_MODES: Array[String] = ["normal", "x2", "off"]  ## the keys of data/shifts.json conveyor.modes, in the switch's order

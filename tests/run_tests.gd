@@ -2317,7 +2317,7 @@ func _test_smoke_trace_settings() -> void:
 		OS.get_keycode_string(keys["KEY_MOTION"]).to_lower(), OS.get_keycode_string(keys["KEY_TEXT"]).to_lower()]), "smoke trace: web_smoke.py presses the settings keys")
 	check(py.contains("_settings_check(page, logs, problems, out_dir)") and py.contains("page.reload()"), "smoke trace: web_smoke.py checks the settings after a reload")
 	check(py.contains("_art_check(page, places, art_before, problems, out_dir)"), "smoke trace: web_smoke.py checks the drawn art")
-	# The file timer (Direction B1.3b): off while the smoke plays by keys, then one file left alone on a real browser's clock.
+	# The file timer (Direction B1.3c): off while the smoke plays by keys, then one file left alone on a real browser's clock.
 	check(apply_fn.contains('SmokeTrace.say("timer %s" % GameSettings.timer_mode)') and py.contains("timer (normal|x2|off)"), "smoke trace: the timer setting is printed and parsed")
 	check(desk_src.contains('SmokeTrace.say("file %d approved itself" % (case_index + 1))') and py.contains("file (\\d+) approved itself"), "smoke trace: a file that approves itself is printed and parsed")
 	check(py.contains('TIMER_KEY = "%s"' % OS.get_keycode_string(keys["KEY_TIMER"]).to_lower()) and py.contains("_timer_check(page, logs, problems, out_dir)"), "smoke trace: web_smoke.py presses the timer key and waits a file out")
@@ -10708,6 +10708,8 @@ func _test_desk_timer_setting() -> void:
 	desk.set_process(false)
 	var ts: TitleScreen = desk._title_screen
 	var words: Dictionary = content["shifts"]["title_screen"]
+	var conveyor: Dictionary = content["shifts"]["conveyor"]
+	check(String(content["shifts"]["shifts"][0]["welcome"]).contains(String(conveyor["welcome"])), "timer setting: shift 1's welcome holds the sentence the switch changes")
 	var seen: Array[String] = []
 	for mode: String in ["x2", "off", "normal"]:
 		if mode == "off":
@@ -10715,13 +10717,18 @@ func _test_desk_timer_setting() -> void:
 		else:
 			ts.timer_button.pressed.emit()
 		check(GameSettings.timer_mode == mode and desk.sim.timer_mode == mode and ts.timer_button.text == "%s  (C)" % words["timer_" + mode], "timer setting: the switch goes to %s and the desk has it" % mode)
-		check(ts.timer_button.get_combined_minimum_size().x <= ts.SETTING_SIZE.x and Rect2(Vector2.ZERO, desk.size).encloses(ts.timer_button.get_global_rect()) and not ts.timer_button.get_global_rect().intersects(ts.text_button.get_global_rect()), "timer setting: '%s' fits, on screen, clear of the next switch" % ts.timer_button.text)
+		check(ts.timer_button.get_combined_minimum_size().x <= ts.SETTING_SIZE.x and Rect2(Vector2.ZERO, desk.size).encloses(ts.timer_button.get_global_rect()) and [ts.text_button, ts.begin_button, ts.quit_button].all(func(b: Button) -> bool: return not ts.timer_button.get_global_rect().intersects(b.get_global_rect())), "timer setting: '%s' fits, on screen, clear of the other buttons" % ts.timer_button.text)
 		seen.append(ts.timer_button.text)
+		var card: String = desk._overlay_text.get_parsed_text()
+		check(card.contains(conveyor["welcome_off"]) == (mode == "off") and card.contains(conveyor["welcome"]) == (mode != "off"), "timer setting: %s, shift 1's welcome says what is true" % mode)
 		GameSettings.timer_mode = "?"
 		GameSettings.load_saved()
 		check(GameSettings.timer_mode == mode, "timer setting: %s is saved" % mode)
 	check(seen[0] != seen[1] and seen[1] != seen[2] and seen[0] != seen[2], "timer setting: each mode has its own words")
 	desk._show_intro()
+	for i in 3:
+		desk.handle_key(KEY_C)
+	check(desk._overlay.visible and desk.sim.history.is_empty() and GameSettings.timer_mode == "normal", "timer setting: C on the intro card leaves the card open and stamps nothing")
 	desk._begin_cases()
 	desk._card_tween.custom_step(5.0)
 	desk.handle_key(KEY_C)
@@ -10730,6 +10737,18 @@ func _test_desk_timer_setting() -> void:
 	desk.handle_key(KEY_C)
 	desk._burn_fuse(9999.0)
 	check(desk.sim.history.is_empty() and not desk._fuse.visible, "timer setting: off, no fuse and no file ever approves itself")
+	desk.handle_key(KEY_C)
+	desk._burn_fuse(0.0)
+	check(desk._fuse.visible and is_equal_approx(desk._fuse.left, 0.5), "timer setting: on again, the file has the share of time it had left")
+	desk.handle_key(KEY_T)
+	await process_frame
+	for i in 3:
+		desk.handle_key(KEY_C)
+		await process_frame
+		check(desk._note_text.text == ts.timer_button.text and _note_clear(desk), "timer setting: the note '%s' covers no words, at large text too (%s)" % [desk._note_text.text, desk._note.get_global_rect()])
+	desk.handle_key(KEY_T)
+	desk.handle_key(KEY_C)
+	desk.handle_key(KEY_C)
 	desk._start_over()
 	check(desk.sim.timer_mode == "off", "timer setting: Start over's new sim has it too")
 	desk.sim = ShiftSim.new(content, 9)
