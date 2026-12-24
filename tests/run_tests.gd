@@ -177,6 +177,8 @@ func _run() -> void:
 	_test_own_heart_pure()
 	await _test_desk_clock_live()
 	_test_empty_desk_sim()
+	_test_file_timer_sim()
+	_test_timeout_sweep()
 	await _test_desk_empty_desk()
 	_test_desk_window_pure()
 	await _test_desk_window()
@@ -10352,6 +10354,142 @@ func _test_empty_desk_sim() -> void:
 	check(stamp_kills == 0, "empty desk: no stamp empties the clock (got %d)" % stamp_kills)
 	check(deny_dead == 200 and latest < SLICE_DAYS, "empty desk: denying everyone ends at the Empty Desk before the last shift on every seed (%d of 200, latest shift %d)" % [deny_dead, latest])
 	check(fed_dead == 0, "empty desk: a clerk who follows the rules or approves everyone, and never looks, survives on every seed (%d died)" % fed_dead)
+
+
+## The conveyor timer (Direction B1.3a), sim only: a file left past its time approves itself.
+func _test_file_timer_sim() -> void:
+	var sc: Dictionary = content["shifts"]["scoring"]
+	var conveyor: Dictionary = content["shifts"]["conveyor"]
+	check(float(sc["commission_auto"]) == 0.0, "file timer: a file that approves itself pays the clerk nothing")
+	check(conveyor["modes"] == {"normal": 1.0, "x2": 2.0, "off": 0.0}, "file timer: the relaxed setting has normal, x2 and off")
+	for d in range(1, SLICE_DAYS + 1):
+		check(float(Content.shift_for_day(content, d).get("file_seconds", 0.0)) >= 20.0, "file timer: shift %d gives a file at least 20 s" % d)
+	# Two runs on one seed: every file approved by hand, every file left to its fuse. Same deals, dice and city; only the pay differs.
+	var hand := ShiftSim.new(content, 42)
+	var idle := ShiftSim.new(content, 42)
+	var same_deal := true
+	var same_rng := true
+	var early := false
+	var same_entry := true
+	var free := true
+	var cited := 0
+	var killed := 0
+	var gone := 0
+	for d in SLICE_DAYS:
+		hand.start_shift()
+		idle.start_shift()
+		same_deal = same_deal and JSON.stringify(hand.cases) == JSON.stringify(idle.cases)
+		idle.scores["clock"] = 10.0  # kept alive: this run is about the citizens
+		for i in hand.cases.size():
+			var hc: Dictionary = hand.cases[i]
+			var ic: Dictionary = idle.cases[i]
+			idle.open_file(ic)
+			if hand.is_concluded(hc):
+				gone += 1
+				early = early or idle.fuse_left() != 0.0 or idle.tick_file(9999.0)
+				hand.conclude(hc)
+				idle.conclude(ic)
+				continue
+			early = early or idle.fuse_left() != 1.0 or idle.tick_file(idle.file_seconds() - 0.5) or idle.fuse_left() <= 0.0
+			var clock := float(idle.scores["clock"])
+			var he := hand.decide(hc, "approve")
+			same_entry = same_entry and idle.tick_file(0.5)
+			var ie := idle.decide(ic, "approve", true)
+			free = free and float(idle.scores["clock"]) == clock and float(ie["delta"]["clock"]) == 0.0
+			cited += 1 if bool(ie["cited"]) else 0
+			killed += 1 if bool(ie["killed"]) else 0
+			same_entry = same_entry and bool(ie["auto"]) and not bool(he["auto"]) and _without_pay(ie) == _without_pay(he)
+			idle.open_file(ic)  # already stamped: no second fuse, so no second approval
+			early = early or idle.fuse_left() != 0.0 or idle.tick_file(9999.0)
+		same_rng = same_rng and hand.rng.state == idle.rng.state
+		hand.end_shift()
+		idle.end_shift()
+	check(same_deal and same_rng, "file timer: an auto-approve takes the same rng draws as a manual APPROVE")
+	check(not early and gone > 0, "file timer: never before its time, never twice, never on a concluded file (%d met)" % gone)
+	check(same_entry, "file timer: an auto-approve has the full consequence of an APPROVE")
+	check(free and is_zero_approx(idle.commission_earned), "file timer: an auto-approve leaves the clerk's clock alone")
+	check(cited > 0 and killed > 0, "file timer: it can break a rule and take a last year (%d cited, %d killed)" % [cited, killed])
+	var alike := hand.named_years == idle.named_years
+	for k: String in ShiftSim.SCORE_KEYS:
+		alike = alike and (k == "clock" or hand.scores[k] == idle.scores[k])
+	check(alike, "file timer: same compliance, conscience, planet, truth and Mira as approving by hand")
+	# The relaxed setting: x2 gives twice the time, off never ends, and it may change with a file on the desk.
+	var s := ShiftSim.new(content, 7)
+	s.start_shift()
+	var c: Dictionary = s.cases[0]
+	var limit := s.file_seconds()
+	s.timer_mode = "x2"
+	s.open_file(c)
+	check(not s.tick_file(limit) and is_equal_approx(s.fuse_left(), 0.5), "file timer: x2 is half way after the normal time")
+	s.timer_mode = "off"
+	check(not s.tick_file(1.0e9) and is_equal_approx(s.fuse_left(), 0.5) and s.history.is_empty(), "file timer: off never approves")
+	s.timer_mode = "normal"
+	check(not s.tick_file(-5.0) and is_equal_approx(s.fuse_left(), 0.5), "file timer: a negative step gives no time back")
+	check(s.tick_file(limit * 0.5) and s.fuse_left() == 0.0 and s.history.is_empty() and not s.tick_file(9999.0), "file timer: back to normal, it ends on what was left, once, and leaves the stamp to the caller")
+	var e := s.decide(c, "approve", true)
+	check(s.auto_line(e).contains(String(c["name"])) and s.auto_line(e).contains("no pay") and s.auto_line(e).contains("Paradise takes care of the rest") and not s.auto_line(e).contains("{"), "file timer: the desk's line says there is no pay and names the citizen (%s)" % s.auto_line(e))
+	# A stamp, a new shift and a dead clerk each put the fuse out; a new run starts without one.
+	s.open_file(s.cases[1])
+	s.tick_file(1.0)
+	var by_hand := s.decide(s.cases[1], "deny")
+	check(s.fuse_left() == 0.0 and not s.tick_file(9999.0) and s.history.size() == 2 and s.auto_line(by_hand) == "", "file timer: a stamp puts the fuse out")
+	s.open_file(s.cases[2])
+	s.tick_file(1.0)
+	s.start_shift()
+	check(s.fuse_left() == 0.0 and not s.tick_file(9999.0) and s.history.size() == 2, "file timer: a new shift starts with no fuse burning")
+	s.open_file(s.cases[0])
+	check(s.fuse_left() == 1.0 and s.file_time_left == s.file_seconds(), "file timer: each file gets the whole time of its shift")
+	s.scores["clock"] = 0.0
+	check(s.fuse_left() == 0.0 and not s.tick_file(9999.0) and s.history.size() == 2, "file timer: nothing is stamped at a dead clerk's desk")
+	s.open_file(s.cases[0])
+	check(s.fuse_left() == 0.0, "file timer: no fuse is lit at a dead clerk's desk")
+	var fresh := ShiftSim.new(content, 7)
+	check(fresh.fuse_left() == 0.0 and fresh.file_time_left == 0.0 and not fresh.tick_file(9999.0), "file timer: Start over has no fuse burning")
+	var untimed := content.duplicate(true)
+	Content.shift_for_day(untimed, 1).erase("file_seconds")
+	var u := ShiftSim.new(untimed, 7)
+	u.start_shift()
+	u.open_file(u.cases[0])
+	check(u.fuse_left() == 0.0 and not u.tick_file(9999.0), "file timer: a shift without file_seconds has no limit")
+
+
+## A decide() entry without what the clerk was paid and who stamped it.
+func _without_pay(entry: Dictionary) -> Dictionary:
+	var out := entry.duplicate(true)
+	out.erase("auto")
+	(out["delta"] as Dictionary).erase("clock")
+	return out
+
+
+## Files that time out must not make a safer or impossible game (floors set by the 2026-12-23 panel, B1.3a).
+func _test_timeout_sweep() -> void:
+	const SEEDS := 200
+	var comply := [["comply"], ["comply"], ["comply"], ["comply"], ["comply"], ["comply"], ["comply"]]
+	var broadcast := comply.slice(0, SLICE_DAYS - 1) + [["refuse"]]
+	var smells_a_rat: Dictionary = (PlausiblePlayer.PERSONAS["plausible_empty_desk"] as Dictionary).duplicate(true)
+	smells_a_rat["timeout"] = 0.05
+	var kind: Dictionary = (PlausiblePlayer.PERSONAS["plausible_caretaker"] as Dictionary).duplicate(true)
+	kind["timeout"] = 0.05
+	var rows := [  # [name, persona, ending, floor, latest shift it may end on]
+		["idle clerk (never stamps, comply)", {"stamps": "rules", "slip": 0.0, "cares_from": 0, "peek": 0.0, "directives": comply, "timeout": 1.0}, "empty_desk", 200, 6],
+		["deny-all, 15% time out", {"stamps": "deny_all", "slip": 0.0, "cares_from": 0, "peek": 0.0, "directives": comply, "timeout": 0.15}, "empty_desk", 200, 6],
+		["curious clerk, 10% time out", {"stamps": "rules", "slip": 0.0, "cares_from": 0, "peek": 1.0, "directives": broadcast, "timeout": 0.1}, "whistleblower", 190, SLICE_DAYS],
+		["plausible_empty_desk, 5% time out", smells_a_rat, "empty_desk", 165, SLICE_DAYS],
+		["plausible_caretaker, 5% time out", kind, "caretaker", 175, SLICE_DAYS],  # the ending timeouts hurt most: 162 at 10%
+	]
+	for row: Array in rows:
+		var hits := 0
+		var latest := 0
+		var timeouts := 0
+		for s in SEEDS:
+			var r: Dictionary = PlausiblePlayer.run(content, s, row[1], 5000 + s)
+			hits += 1 if String(r["ending"]) == String(row[2]) else 0
+			latest = maxi(latest, int(r["day"]))
+			timeouts += int(r["timeouts"])
+		check(hits >= int(row[3]) and latest <= int(row[4]), "timeouts: %s reaches %s on >= %d of %d seeds by shift %d (got %d, shift %d)" % [row[0], row[2], row[3], SEEDS, row[4], hits, latest])
+		var least := SEEDS if float((row[1] as Dictionary)["timeout"]) < 1.0 else SEEDS * 30  # the idle clerk: all 34 files of five shifts, less Mira's if she is gone
+		check(timeouts > least, "timeouts: %s does let files approve themselves (%d)" % [row[0], timeouts])
+		print("  measured: %s -> %s on %d of %d seeds, latest shift %d, %d timeouts" % [row[0], row[2], hits, SEEDS, latest, timeouts])
 
 
 func _test_desk_empty_desk() -> void:
