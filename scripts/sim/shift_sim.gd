@@ -30,6 +30,9 @@ var used_names := {}  ## strangers' names dealt so far this run (CaseGen.make_ca
 var shift: Dictionary = {}
 var peeked_this_shift := false
 var directive_done := false
+var file_time_left := 0.0  ## seconds left on the open file's fuse at normal speed (open_file); 0 when no fuse burns
+var timer_mode := "normal"  ## the player's "relaxed timer" setting, a key of data/shifts.json conveyor.modes; the desk hands it over
+var _open_case := {}  ## the file whose fuse burns; {} between files, under a stamp and on an untimed shift
 var history: Array = []  ## one entry per decision, for summaries and tests
 var directive_log: Array[Dictionary] = []  ## one {"day", "directive", "option"} per answered directive, for the ending recap
 var commission_earned := 0.0  ## years the Board has paid onto the clerk's clock this run (every APPROVE's cut)
@@ -59,6 +62,7 @@ func start_shift() -> Dictionary:
 	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)), bool(shift.get("deny_under_tips", false)), int(shift.get("doomed", 0)), used_names)
 	peeked_this_shift = false
 	directive_done = false
+	_close_file()
 	shift_start_compliance = int(scores["compliance"])
 	shift_start_clock = float(scores["clock"])
 	shift_start_earned = commission_earned
@@ -184,12 +188,13 @@ func is_concluded(case: Dictionary) -> bool:
 ## Counted neither as approved nor denied in the summary and the recap.
 func conclude(case: Dictionary) -> Dictionary:
 	assert(is_concluded(case))
+	_close_file()
 	var req: Dictionary = case.get("request", {})
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": "concluded", "correct": "concluded", "delta": {},
 		"request": String(req.get("id", "")), "named": true, "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": "",  # same keys as decide()'s entry
-		"cited": false, "broken": [], "killed": false, "spared": false,
+		"cited": false, "broken": [], "killed": false, "spared": false, "auto": false,
 	}
 	history.append(entry)
 	return entry
@@ -834,9 +839,10 @@ func compliance_delta(verdict: String, correct: String) -> int:
 
 ## The clerk's cut of an APPROVE, in years onto their own clock (Direction B "Commission"): data/shifts.json
 ## scoring.commission x the request's price in years, so the same price always pays the same, whether or not
-## the rules allowed it or the citizen had that much left (an already-gone citizen pays nothing). Pure.
-func commission_for(case: Dictionary) -> float:
-	var share := float(content["shifts"].get("scoring", {}).get("commission", 0.0))
+## the rules allowed it or the citizen had that much left (an already-gone citizen pays nothing). `auto`: the cut of
+## a file that approved itself (scoring.commission_auto; 0: the Board pays nobody for waiting). Pure.
+func commission_for(case: Dictionary, auto := false) -> float:
+	var share := float(content["shifts"].get("scoring", {}).get("commission_auto" if auto else "commission", 0.0))
 	if years_left(case) <= 0.0:
 		return 0.0
 	return snappedf(maxf(share * float(case.get("request", {}).get("years_cost", 0.0)), 0.0), CLOCK_STEP)
@@ -848,8 +854,56 @@ func smog() -> float:
 	return clampf(float(scores["planet"]) / maxf(full, 1.0), 0.0, 1.0)
 
 
-func decide(case: Dictionary, verdict: String) -> Dictionary:
-	assert(verdict == "approve" or verdict == "deny")
+## Seconds a file may lie on the desk this shift before it approves itself (data/shifts.json file_seconds); 0 = no limit. Pure.
+func file_seconds() -> float:
+	return maxf(float(shift.get("file_seconds", 0.0)), 0.0)
+
+
+## Lights the fuse of the file that just reached the desk. No fuse on an untimed shift, a concluded file (it moves on
+## by itself) or once the clerk is dead.
+func open_file(case: Dictionary) -> void:
+	_close_file()
+	if file_seconds() > 0.0 and not is_concluded(case) and not clock_empty():
+		_open_case = case
+		file_time_left = file_seconds()
+
+
+## Burns the open file's fuse by `delta` seconds: the caller's step, never the wall clock, so a paused desk just does
+## not call it. timer_mode stretches the time (0 = off: it never burns) and may change mid-file. When the fuse runs out
+## the file approves itself: returns its decide() entry ("auto" true), {} on every other step. One step ends at most
+## one file; the time left over is dropped. No rng.
+func tick_file(delta: float) -> Dictionary:
+	var stretch := float(content["shifts"].get("conveyor", {}).get("modes", {}).get(timer_mode, 1.0))
+	if _open_case.is_empty() or clock_empty() or stretch <= 0.0:
+		return {}
+	file_time_left -= maxf(delta, 0.0) / stretch
+	if file_time_left > 0.0:
+		return {}
+	return decide(_open_case, "approve", true)
+
+
+## How much of the open file's fuse is left, 1 (just arrived) .. 0; 0 when no fuse burns. Pure.
+func fuse_left() -> float:
+	return 0.0 if _open_case.is_empty() else clampf(file_time_left / file_seconds(), 0.0, 1.0)
+
+
+## What the desk says when a file approves itself (data/shifts.json conveyor.line, {name}). Pure.
+func auto_line(entry: Dictionary) -> String:
+	if not bool(entry.get("auto", false)):
+		return ""
+	return String(content["shifts"].get("conveyor", {}).get("line", "")).replace("{name}", String(entry.get("name", "")))
+
+
+func _close_file() -> void:
+	_open_case = {}
+	file_time_left = 0.0
+
+
+## Stamps a file. `auto`: nobody did, its time ran out (tick_file): an APPROVE like any other, except for the pay
+## (commission_for).
+func decide(case: Dictionary, verdict: String, auto := false) -> Dictionary:
+	assert(verdict == "approve" or (verdict == "deny" and not auto))
+	_close_file()
 	var rules: Array = shift.get("rules", [])
 	var correct := Rules.correct_verdict(case, rules)
 	var req: Dictionary = case["request"]
@@ -862,7 +916,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	var spared := verdict == "deny" and kills and not bool(case.get("named", false)) and String(case.get("cameo", "")) == ""
 	if verdict == "approve":
 		delta["planet"] = int(req["pollution"])
-		delta["clock"] = commission_for(case)  # read before named_years drops
+		delta["clock"] = commission_for(case, auto)  # read before named_years drops
 		commission_earned = snappedf(commission_earned + float(delta["clock"]), CLOCK_STEP)
 		if after < PROTECT_THRESHOLD_YEARS:
 			delta["conscience"] = -1
@@ -876,7 +930,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
 		"request": String(req.get("id", "")), "named": bool(case.get("named", false)), "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": String(case.get("cameo", "")),
-		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed, "spared": spared,
+		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed, "spared": spared, "auto": auto,
 		"years_before": years_left(case), "years_after": years_after(case, verdict),
 	}
 	history.append(entry)
