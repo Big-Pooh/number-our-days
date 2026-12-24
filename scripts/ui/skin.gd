@@ -173,6 +173,17 @@ static func overlay_box(border_w: int, corner: int, margin: float) -> StyleBoxFl
 	return box(BG, ACCENT, border_w, corner, margin)
 
 
+## The slip under the stamps: red for a citation, plain when it only says a file approved itself.
+static func style_slip(p: PanelContainer, red: bool) -> void:
+	p.add_theme_stylebox_override("panel", citation_box(PAD * 0.75) if red else panel_box(PAD * 0.75))
+
+
+## The words by a file's fuse near its end: red ink on the file's own white, so they stay readable over it.
+static func style_fuse_words(l: Label) -> void:
+	l.add_theme_color_override("font_color", CITATION)
+	l.add_theme_font_size_override("font_size", LABEL_FONT)
+
+
 ## The citation slip under the file.
 static func citation_box(pad: float) -> StyleBoxFlat:
 	return box(CITATION_BG, CITATION, 2, 4, pad)

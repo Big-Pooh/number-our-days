@@ -1,7 +1,7 @@
 class_name ShiftSim
 extends RefCounted
 ## The whole game state and its rules, with no scene or UI dependency.
-## UI calls: start_shift() -> decide() per case -> choose_directive() -> end_shift(); repeat; then ending().
+## UI calls: start_shift() -> per case open_file(), tick_file() while it waits, decide() -> choose_directive() -> end_shift(); repeat; then ending().
 
 const SCORE_KEYS := ["compliance", "conscience", "planet", "clock", "truth"]
 const START_CLOCK := 10
@@ -30,6 +30,20 @@ var used_names := {}  ## strangers' names dealt so far this run (CaseGen.make_ca
 var shift: Dictionary = {}
 var peeked_this_shift := false
 var directive_done := false
+var file_time_left := 0.0  ## seconds left on the open file's fuse at normal speed (open_file); 0 when no fuse burns
+## The player's "relaxed timer" setting, a key of data/shifts.json conveyor.modes. The desk hands it to every new sim.
+## An unknown mode is refused (the old one stays): it must never quietly turn "off" into a burning fuse.
+var timer_mode := "normal":
+	set(mode):
+		var modes: Dictionary = content["shifts"].get("conveyor", {}).get("modes", {})
+		if not modes.has(mode):
+			push_error("ShiftSim: unknown timer mode %s" % mode)
+			return
+		timer_mode = mode
+		_fuse_stretch = float(modes[mode])
+var _fuse_stretch := 1.0  ## how many times longer timer_mode makes a fuse last; 0 = it never burns
+var _soon_seconds := 0.0  ## conveyor.soon_seconds, read when a fuse is lit (fuse_short is asked every frame)
+var _open_case := {}  ## the file whose fuse burns; {} between files, under a stamp and on an untimed shift
 var history: Array = []  ## one entry per decision, for summaries and tests
 var directive_log: Array[Dictionary] = []  ## one {"day", "directive", "option"} per answered directive, for the ending recap
 var commission_earned := 0.0  ## years the Board has paid onto the clerk's clock this run (every APPROVE's cut)
@@ -59,6 +73,7 @@ func start_shift() -> Dictionary:
 	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)), bool(shift.get("deny_under_tips", false)), int(shift.get("doomed", 0)), used_names)
 	peeked_this_shift = false
 	directive_done = false
+	_close_file()
 	shift_start_compliance = int(scores["compliance"])
 	shift_start_clock = float(scores["clock"])
 	shift_start_earned = commission_earned
@@ -110,18 +125,29 @@ func calibration_notice() -> String:
 ## The line on the current shift's intro card: the shift's own welcome if it has one, else the shared intro_line.
 func intro_line() -> String:
 	var w := String(shift.get("welcome", ""))
-	return w if w != "" else String(content["shifts"].get("intro_line", ""))
+	if w == "":
+		return String(content["shifts"].get("intro_line", ""))
+	return w.replace(String(content["shifts"].get("conveyor", {}).get("welcome", "")), timer_line())
+
+
+## What shift 1's welcome says about files left too long: the sentence it holds in data (conveyor.welcome), or
+## welcome_off when the player turned the file timer off. Pure.
+func timer_line() -> String:
+	return String(content["shifts"].get("conveyor", {}).get("welcome_off" if timer_mode == "off" else "welcome", ""))
 
 
 ## Rule changes since the previous shift, as intro-card lines ("New rule: ...", "Rule lifted: ..."),
 ## new rules first, in data order. Empty on day 1 or when no previous shift exists. Pure, no rng.
-## Labels from data/shifts.json rule_change.
+## Labels from data/shifts.json rule_change; a lifted rule speaks through lifted_text[<rule id>], because its own
+## text is an order ("Deny all its requests") and would read as still in force
+## (the tests require an entry for every rule that is ever lifted).
 func rule_change_lines() -> Array[String]:
 	var out: Array[String] = []
 	var prev := Content.shift_for_day(content, day - 1)
 	if prev.is_empty():
 		return out
 	var labels: Dictionary = content["shifts"].get("rule_change", {})
+	var lifted_text: Dictionary = labels.get("lifted_text", {})
 	var now_rules: Array = shift.get("rules", [])
 	var prev_rules: Array = prev.get("rules", [])
 	var now_ids := {}
@@ -135,7 +161,7 @@ func rule_change_lines() -> Array[String]:
 			out.append("%s: %s" % [String(labels.get("added", "New rule")), String(r["text"])])
 	for r: Dictionary in prev_rules:
 		if not now_ids.has(String(r["id"])):
-			out.append("%s: %s" % [String(labels.get("lifted", "Rule lifted")), String(r["text"])])
+			out.append("%s: %s" % [String(labels.get("lifted", "Rule lifted")), String(lifted_text.get(String(r["id"]), r["text"]))])
 	return out
 
 
@@ -181,12 +207,13 @@ func is_concluded(case: Dictionary) -> bool:
 ## Counted neither as approved nor denied in the summary and the recap.
 func conclude(case: Dictionary) -> Dictionary:
 	assert(is_concluded(case))
+	_close_file()
 	var req: Dictionary = case.get("request", {})
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": "concluded", "correct": "concluded", "delta": {},
 		"request": String(req.get("id", "")), "named": true, "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": "",  # same keys as decide()'s entry
-		"cited": false, "broken": [], "killed": false, "spared": false,
+		"cited": false, "broken": [], "killed": false, "spared": false, "auto": false,
 	}
 	history.append(entry)
 	return entry
@@ -770,7 +797,7 @@ func own_heart() -> Dictionary:
 ## The end-of-shift card's lines about the clerk's own clock (data/shifts.json summary.clock, "credits" or "years"
 ## words): what the shift paid, what living and everything else (looks, directives) took, what is left; then what
 ## that means: `empty` when the clerk is dead, `low` when it would not cover one more shift's drain. On the first
-## shift in years, `reveal` says whose years they lived on ({n} = all paid so far). [] without data. Pure, no rng.
+## shift in years, `reveal` says whose years paid them ({n} = all paid so far, spent or not). [] without data. Pure, no rng.
 func clock_summary_lines() -> Array[String]:
 	var out: Array[String] = []
 	var words: Dictionary = content["shifts"].get("summary", {}).get("clock", {}).get("years" if clock_in_years() else "credits", {})
@@ -831,9 +858,10 @@ func compliance_delta(verdict: String, correct: String) -> int:
 
 ## The clerk's cut of an APPROVE, in years onto their own clock (Direction B "Commission"): data/shifts.json
 ## scoring.commission x the request's price in years, so the same price always pays the same, whether or not
-## the rules allowed it or the citizen had that much left (an already-gone citizen pays nothing). Pure.
-func commission_for(case: Dictionary) -> float:
-	var share := float(content["shifts"].get("scoring", {}).get("commission", 0.0))
+## the rules allowed it or the citizen had that much left (an already-gone citizen pays nothing). `auto`: the cut of
+## a file that approved itself (scoring.commission_auto; 0: the Board pays nobody for waiting). Pure.
+func commission_for(case: Dictionary, auto := false) -> float:
+	var share := float(content["shifts"].get("scoring", {}).get("commission_auto" if auto else "commission", 0.0))
 	if years_left(case) <= 0.0:
 		return 0.0
 	return snappedf(maxf(share * float(case.get("request", {}).get("years_cost", 0.0)), 0.0), CLOCK_STEP)
@@ -845,8 +873,71 @@ func smog() -> float:
 	return clampf(float(scores["planet"]) / maxf(full, 1.0), 0.0, 1.0)
 
 
-func decide(case: Dictionary, verdict: String) -> Dictionary:
-	assert(verdict == "approve" or verdict == "deny")
+## Seconds a file may lie on the desk this shift before it approves itself (data/shifts.json file_seconds); 0 = no limit. Pure.
+func file_seconds() -> float:
+	return maxf(float(shift.get("file_seconds", 0.0)), 0.0)
+
+
+## Lights the fuse of the file that just reached the desk. No fuse on an untimed shift, a concluded file (it moves on
+## by itself), a file already stamped this shift, or once the clerk is dead. Once per file: a second call fills the fuse again.
+func open_file(case: Dictionary) -> void:
+	_close_file()
+	for h: Dictionary in history:
+		if int(h["day"]) == day and h["case"] == case["id"]:
+			return
+	if file_seconds() > 0.0 and not is_concluded(case) and not clock_empty():
+		_open_case = case
+		file_time_left = file_seconds()
+		_soon_seconds = float(content["shifts"].get("conveyor", {}).get("soon_seconds", 0.0))
+
+
+## Burns the open file's fuse by `delta` seconds: the caller's step, never the wall clock, so a paused desk just does
+## not call it. timer_mode stretches the time (off: it never burns) and may change mid-file. True exactly once, when the
+## fuse runs out: the caller must then call decide(case, "approve", true), so the desk can ready the file for its stamp
+## first. The time left over is dropped. No rng.
+func tick_file(delta: float) -> bool:
+	if _open_case.is_empty() or clock_empty() or _fuse_stretch <= 0.0:
+		return false
+	file_time_left -= maxf(delta, 0.0) / _fuse_stretch
+	if file_time_left > 0.0:
+		return false
+	_close_file()
+	return true
+
+
+## How much of the open file's fuse is left, 1 (just arrived) .. 0; 0 when no fuse burns. Pure.
+func fuse_left() -> float:
+	return 0.0 if _open_case.is_empty() or clock_empty() else clampf(file_time_left / file_seconds(), 0.0, 1.0)
+
+
+## True while a fuse burns: a file lies open, the clerk lives and the timer is not off. Pure.
+func fuse_burning() -> bool:
+	return not _open_case.is_empty() and not clock_empty() and _fuse_stretch > 0.0
+
+
+## True near the end of a burning fuse (data/shifts.json conveyor.soon_seconds at normal speed; x2 warns for twice as long). Pure.
+func fuse_short() -> bool:
+	return fuse_burning() and file_time_left <= _soon_seconds
+
+
+## What the desk says when a file approves itself (data/shifts.json conveyor.line, {name}); beside_slip: the shorter
+## line_cited, next to a citation that already names the file. Pure.
+func auto_line(entry: Dictionary, beside_slip := false) -> String:
+	if not bool(entry.get("auto", false)):
+		return ""
+	return String(content["shifts"].get("conveyor", {}).get("line_cited" if beside_slip else "line", "")).replace("{name}", String(entry.get("name", "")))
+
+
+func _close_file() -> void:
+	_open_case = {}
+	file_time_left = 0.0
+
+
+## Stamps a file. `auto`: nobody did, its time ran out (tick_file was true): an APPROVE like any other, except for the pay
+## (commission_for).
+func decide(case: Dictionary, verdict: String, auto := false) -> Dictionary:
+	assert(verdict == "approve" or (verdict == "deny" and not auto))
+	_close_file()
 	var rules: Array = shift.get("rules", [])
 	var correct := Rules.correct_verdict(case, rules)
 	var req: Dictionary = case["request"]
@@ -859,7 +950,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 	var spared := verdict == "deny" and kills and not bool(case.get("named", false)) and String(case.get("cameo", "")) == ""
 	if verdict == "approve":
 		delta["planet"] = int(req["pollution"])
-		delta["clock"] = commission_for(case)  # read before named_years drops
+		delta["clock"] = commission_for(case, auto)  # read before named_years drops
 		commission_earned = snappedf(commission_earned + float(delta["clock"]), CLOCK_STEP)
 		if after < PROTECT_THRESHOLD_YEARS:
 			delta["conscience"] = -1
@@ -873,7 +964,7 @@ func decide(case: Dictionary, verdict: String) -> Dictionary:
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
 		"request": String(req.get("id", "")), "named": bool(case.get("named", false)), "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": String(case.get("cameo", "")),
-		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed, "spared": spared,
+		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed, "spared": spared, "auto": auto,
 		"years_before": years_left(case), "years_after": years_after(case, verdict),
 	}
 	history.append(entry)
@@ -1016,9 +1107,9 @@ func ending() -> Dictionary:
 
 
 ## The "your choices" recap under the ending (data/endings.json recap): one line for files approved and
-## denied, one for directives defied (any option that costs compliance: every "refuse", and opening the
-## vents), then recap.late_change if it applies (late_change_line), then recap.ending_lines[<this run's ending id>]
-## if any. Empty when the recap block is missing. A named citizen's fate (named_fate_line) is NOT here:
+## denied, one for answers that displeased the Board (any option that costs compliance: every "refuse",
+## going home from the voluntary overtime included, and opening the vents), then recap.late_change if it
+## applies (late_change_line), then recap.ending_lines[<this run's ending id>] if any. Empty when the recap block is missing. A named citizen's fate (named_fate_line) is NOT here:
 ## the roll call carries it under her own line (roll_call()["fates"]), so the ending says it once
 ## (Playtest #2 roll call 2c-ii; first-time player 12-07: "recap repeats Mira's line").
 func recap() -> Array[String]:

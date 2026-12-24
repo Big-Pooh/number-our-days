@@ -2,6 +2,20 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-24 — merged dev → main (3294 checks passing; web version played automatically to an ending, no errors)
+
+### Files no longer wait for you (B1.3, the conveyor timer, complete)
+- A fuse burns along the top of each file: 60 seconds on shift 1, 33 to 45 later. Near the end it warns you in words. When it runs out, the file approves itself: the citizen pays, you get nothing.
+- New tonight: "File timer: on / slow / off" on the start screen, or key C at any time. Slow gives twice the time, off removes the timer.
+- Clearer, truer words: lifted rules say what is allowed again, two lines that could be untrue are fixed, and every shift opens over an empty desk.
+- Sound has still not been judged by ears.
+
+### Panel summary (full notes: docs/panel/2026-12-24.md)
+- No simulated playtest today; the panel read code and data only. All agents: ship.
+- Tension is up, because hesitating is now a decision. Still weak: the stamp is mostly a rule lookup, and nobody has yet judged whether the timer thrills.
+- Decided for you: the fuse will pause when the game window loses focus (built with B1.5). The re-tune target set yesterday was impossible (it would kill a clerk who denies everyone on shift 3), so the next run measures first and the re-tune follows from the numbers.
+- Next: B1.4, citizens who know the price and ask anyway, so that neither stamp is simply right.
+
 ## 2026-12-23 — merged dev → main (3183 checks passing; web version played automatically to an ending, no errors)
 
 ### Your own life is on the desk now (first half of milestone B1)
