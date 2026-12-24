@@ -10374,6 +10374,7 @@ func _test_file_timer_sim() -> void:
 	var free := true
 	var cited := 0
 	var killed := 0
+	var gone := 0
 	for d in SLICE_DAYS:
 		hand.start_shift()
 		idle.start_shift()
@@ -10384,27 +10385,27 @@ func _test_file_timer_sim() -> void:
 			var ic: Dictionary = idle.cases[i]
 			idle.open_file(ic)
 			if hand.is_concluded(hc):
-				early = early or idle.fuse_left() != 0.0 or not idle.tick_file(9999.0).is_empty()
+				gone += 1
+				early = early or idle.fuse_left() != 0.0 or idle.tick_file(9999.0)
 				hand.conclude(hc)
 				idle.conclude(ic)
 				continue
-			early = early or idle.fuse_left() != 1.0 or not idle.tick_file(idle.file_seconds() - 0.5).is_empty() or idle.fuse_left() <= 0.0
+			early = early or idle.fuse_left() != 1.0 or idle.tick_file(idle.file_seconds() - 0.5) or idle.fuse_left() <= 0.0
 			var clock := float(idle.scores["clock"])
 			var he := hand.decide(hc, "approve")
-			var ie := idle.tick_file(0.5)
-			if ie.is_empty():
-				same_entry = false
-				continue
+			same_entry = same_entry and idle.tick_file(0.5)
+			var ie := idle.decide(ic, "approve", true)
 			free = free and float(idle.scores["clock"]) == clock and float(ie["delta"]["clock"]) == 0.0
 			cited += 1 if bool(ie["cited"]) else 0
 			killed += 1 if bool(ie["killed"]) else 0
 			same_entry = same_entry and bool(ie["auto"]) and not bool(he["auto"]) and _without_pay(ie) == _without_pay(he)
-			early = early or idle.fuse_left() != 0.0 or not idle.tick_file(9999.0).is_empty()  # the stamped file is off the fuse
+			idle.open_file(ic)  # already stamped: no second fuse, so no second approval
+			early = early or idle.fuse_left() != 0.0 or idle.tick_file(9999.0)
 		same_rng = same_rng and hand.rng.state == idle.rng.state
 		hand.end_shift()
 		idle.end_shift()
 	check(same_deal and same_rng, "file timer: an auto-approve takes the same rng draws as a manual APPROVE")
-	check(not early, "file timer: never before its time, never twice, never on a concluded file")
+	check(not early and gone > 0, "file timer: never before its time, never twice, never on a concluded file (%d met)" % gone)
 	check(same_entry, "file timer: an auto-approve has the full consequence of an APPROVE")
 	check(free and is_zero_approx(idle.commission_earned), "file timer: an auto-approve leaves the clerk's clock alone")
 	check(cited > 0 and killed > 0, "file timer: it can break a rule and take a last year (%d cited, %d killed)" % [cited, killed])
@@ -10419,37 +10420,37 @@ func _test_file_timer_sim() -> void:
 	var limit := s.file_seconds()
 	s.timer_mode = "x2"
 	s.open_file(c)
-	check(s.tick_file(limit).is_empty() and is_equal_approx(s.fuse_left(), 0.5), "file timer: x2 is half way after the normal time")
+	check(not s.tick_file(limit) and is_equal_approx(s.fuse_left(), 0.5), "file timer: x2 is half way after the normal time")
 	s.timer_mode = "off"
-	check(s.tick_file(1.0e9).is_empty() and is_equal_approx(s.fuse_left(), 0.5) and s.history.is_empty(), "file timer: off never approves")
+	check(not s.tick_file(1.0e9) and is_equal_approx(s.fuse_left(), 0.5) and s.history.is_empty(), "file timer: off never approves")
 	s.timer_mode = "normal"
-	check(s.tick_file(-5.0).is_empty() and is_equal_approx(s.fuse_left(), 0.5), "file timer: a negative step gives no time back")
-	var e := s.tick_file(limit * 0.5)
-	check(not e.is_empty() and s.history.size() == 1, "file timer: back to normal, it ends on what was left")
-	check(s.auto_line(e).contains(String(c["name"])) and s.auto_line(e).contains("Paradise takes care of the rest") and not s.auto_line(e).contains("{"), "file timer: the desk's line names the citizen (%s)" % s.auto_line(e))
+	check(not s.tick_file(-5.0) and is_equal_approx(s.fuse_left(), 0.5), "file timer: a negative step gives no time back")
+	check(s.tick_file(limit * 0.5) and s.fuse_left() == 0.0 and s.history.is_empty() and not s.tick_file(9999.0), "file timer: back to normal, it ends on what was left, once, and leaves the stamp to the caller")
+	var e := s.decide(c, "approve", true)
+	check(s.auto_line(e).contains(String(c["name"])) and s.auto_line(e).contains("no pay") and s.auto_line(e).contains("Paradise takes care of the rest") and not s.auto_line(e).contains("{"), "file timer: the desk's line says there is no pay and names the citizen (%s)" % s.auto_line(e))
 	# A stamp, a new shift and a dead clerk each put the fuse out; a new run starts without one.
 	s.open_file(s.cases[1])
 	s.tick_file(1.0)
 	var by_hand := s.decide(s.cases[1], "deny")
-	check(s.fuse_left() == 0.0 and s.tick_file(9999.0).is_empty() and s.history.size() == 2 and s.auto_line(by_hand) == "", "file timer: a stamp puts the fuse out")
+	check(s.fuse_left() == 0.0 and not s.tick_file(9999.0) and s.history.size() == 2 and s.auto_line(by_hand) == "", "file timer: a stamp puts the fuse out")
 	s.open_file(s.cases[2])
 	s.tick_file(1.0)
 	s.start_shift()
-	check(s.fuse_left() == 0.0 and s.tick_file(9999.0).is_empty() and s.history.size() == 2, "file timer: a new shift starts with no fuse burning")
+	check(s.fuse_left() == 0.0 and not s.tick_file(9999.0) and s.history.size() == 2, "file timer: a new shift starts with no fuse burning")
 	s.open_file(s.cases[0])
 	check(s.fuse_left() == 1.0 and s.file_time_left == s.file_seconds(), "file timer: each file gets the whole time of its shift")
 	s.scores["clock"] = 0.0
-	check(s.tick_file(9999.0).is_empty() and s.history.size() == 2, "file timer: nothing is stamped at a dead clerk's desk")
+	check(s.fuse_left() == 0.0 and not s.tick_file(9999.0) and s.history.size() == 2, "file timer: nothing is stamped at a dead clerk's desk")
 	s.open_file(s.cases[0])
 	check(s.fuse_left() == 0.0, "file timer: no fuse is lit at a dead clerk's desk")
 	var fresh := ShiftSim.new(content, 7)
-	check(fresh.fuse_left() == 0.0 and fresh.file_time_left == 0.0 and fresh.tick_file(9999.0).is_empty(), "file timer: Start over has no fuse burning")
+	check(fresh.fuse_left() == 0.0 and fresh.file_time_left == 0.0 and not fresh.tick_file(9999.0), "file timer: Start over has no fuse burning")
 	var untimed := content.duplicate(true)
 	Content.shift_for_day(untimed, 1).erase("file_seconds")
 	var u := ShiftSim.new(untimed, 7)
 	u.start_shift()
 	u.open_file(u.cases[0])
-	check(u.fuse_left() == 0.0 and u.tick_file(9999.0).is_empty(), "file timer: a shift without file_seconds has no limit")
+	check(u.fuse_left() == 0.0 and not u.tick_file(9999.0), "file timer: a shift without file_seconds has no limit")
 
 
 ## A decide() entry without what the clerk was paid and who stamped it.
@@ -10467,11 +10468,14 @@ func _test_timeout_sweep() -> void:
 	var broadcast := comply.slice(0, SLICE_DAYS - 1) + [["refuse"]]
 	var smells_a_rat: Dictionary = (PlausiblePlayer.PERSONAS["plausible_empty_desk"] as Dictionary).duplicate(true)
 	smells_a_rat["timeout"] = 0.05
+	var kind: Dictionary = (PlausiblePlayer.PERSONAS["plausible_caretaker"] as Dictionary).duplicate(true)
+	kind["timeout"] = 0.05
 	var rows := [  # [name, persona, ending, floor, latest shift it may end on]
 		["idle clerk (never stamps, comply)", {"stamps": "rules", "slip": 0.0, "cares_from": 0, "peek": 0.0, "directives": comply, "timeout": 1.0}, "empty_desk", 200, 6],
-		["deny-all, 15% time out", {"stamps": "deny_all", "slip": 0.0, "cares_from": 0, "peek": 0.0, "directives": comply, "timeout": 0.15}, "empty_desk", 200, SLICE_DAYS],
+		["deny-all, 15% time out", {"stamps": "deny_all", "slip": 0.0, "cares_from": 0, "peek": 0.0, "directives": comply, "timeout": 0.15}, "empty_desk", 200, 6],
 		["curious clerk, 10% time out", {"stamps": "rules", "slip": 0.0, "cares_from": 0, "peek": 1.0, "directives": broadcast, "timeout": 0.1}, "whistleblower", 190, SLICE_DAYS],
 		["plausible_empty_desk, 5% time out", smells_a_rat, "empty_desk", 165, SLICE_DAYS],
+		["plausible_caretaker, 5% time out", kind, "caretaker", 175, SLICE_DAYS],  # the ending timeouts hurt most: 162 at 10%
 	]
 	for row: Array in rows:
 		var hits := 0
@@ -10483,7 +10487,8 @@ func _test_timeout_sweep() -> void:
 			latest = maxi(latest, int(r["day"]))
 			timeouts += int(r["timeouts"])
 		check(hits >= int(row[3]) and latest <= int(row[4]), "timeouts: %s reaches %s on >= %d of %d seeds by shift %d (got %d, shift %d)" % [row[0], row[2], row[3], SEEDS, row[4], hits, latest])
-		check(timeouts > SEEDS, "timeouts: %s does let files approve themselves (%d)" % [row[0], timeouts])
+		var least := SEEDS if float((row[1] as Dictionary)["timeout"]) < 1.0 else SEEDS * 30  # the idle clerk: all 34 files of five shifts, less Mira's if she is gone
+		check(timeouts > least, "timeouts: %s does let files approve themselves (%d)" % [row[0], timeouts])
 		print("  measured: %s -> %s on %d of %d seeds, latest shift %d, %d timeouts" % [row[0], row[2], hits, SEEDS, latest, timeouts])
 
 

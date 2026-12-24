@@ -76,7 +76,9 @@ static func run(content: Dictionary, sim_seed: int, persona: Dictionary, player_
 				out["spared"] += 1
 			sim.open_file(c)
 			if persona.has("timeout") and dice.randf() < float(persona["timeout"]):  # no extra dice for the others
-				out["timeouts"] += 0 if sim.tick_file(sim.file_seconds()).is_empty() else 1
+				if sim.tick_file(sim.file_seconds()):
+					sim.decide(c, "approve", true)
+					out["timeouts"] += 1
 				continue
 			if dice.randf() < float(persona["slip"]):
 				meant = "deny" if meant == "approve" else "approve"

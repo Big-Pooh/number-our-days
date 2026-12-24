@@ -1,7 +1,7 @@
 class_name ShiftSim
 extends RefCounted
 ## The whole game state and its rules, with no scene or UI dependency.
-## UI calls: start_shift() -> decide() per case -> choose_directive() -> end_shift(); repeat; then ending().
+## UI calls: start_shift() -> per case open_file(), tick_file() while it waits, decide() -> choose_directive() -> end_shift(); repeat; then ending().
 
 const SCORE_KEYS := ["compliance", "conscience", "planet", "clock", "truth"]
 const START_CLOCK := 10
@@ -31,7 +31,17 @@ var shift: Dictionary = {}
 var peeked_this_shift := false
 var directive_done := false
 var file_time_left := 0.0  ## seconds left on the open file's fuse at normal speed (open_file); 0 when no fuse burns
-var timer_mode := "normal"  ## the player's "relaxed timer" setting, a key of data/shifts.json conveyor.modes; the desk hands it over
+## The player's "relaxed timer" setting, a key of data/shifts.json conveyor.modes. The desk hands it to every new sim.
+## An unknown mode is refused (the old one stays): it must never quietly turn "off" into a burning fuse.
+var timer_mode := "normal":
+	set(mode):
+		var modes: Dictionary = content["shifts"].get("conveyor", {}).get("modes", {})
+		if not modes.has(mode):
+			push_error("ShiftSim: unknown timer mode %s" % mode)
+			return
+		timer_mode = mode
+		_fuse_stretch = float(modes[mode])
+var _fuse_stretch := 1.0  ## how many times longer timer_mode makes a fuse last; 0 = it never burns
 var _open_case := {}  ## the file whose fuse burns; {} between files, under a stamp and on an untimed shift
 var history: Array = []  ## one entry per decision, for summaries and tests
 var directive_log: Array[Dictionary] = []  ## one {"day", "directive", "option"} per answered directive, for the ending recap
@@ -860,31 +870,34 @@ func file_seconds() -> float:
 
 
 ## Lights the fuse of the file that just reached the desk. No fuse on an untimed shift, a concluded file (it moves on
-## by itself) or once the clerk is dead.
+## by itself), a file already stamped this shift, or once the clerk is dead. Once per file: a second call fills the fuse again.
 func open_file(case: Dictionary) -> void:
 	_close_file()
+	for h: Dictionary in history:
+		if int(h["day"]) == day and h["case"] == case["id"]:
+			return
 	if file_seconds() > 0.0 and not is_concluded(case) and not clock_empty():
 		_open_case = case
 		file_time_left = file_seconds()
 
 
 ## Burns the open file's fuse by `delta` seconds: the caller's step, never the wall clock, so a paused desk just does
-## not call it. timer_mode stretches the time (0 = off: it never burns) and may change mid-file. When the fuse runs out
-## the file approves itself: returns its decide() entry ("auto" true), {} on every other step. One step ends at most
-## one file; the time left over is dropped. No rng.
-func tick_file(delta: float) -> Dictionary:
-	var stretch := float(content["shifts"].get("conveyor", {}).get("modes", {}).get(timer_mode, 1.0))
-	if _open_case.is_empty() or clock_empty() or stretch <= 0.0:
-		return {}
-	file_time_left -= maxf(delta, 0.0) / stretch
+## not call it. timer_mode stretches the time (off: it never burns) and may change mid-file. True exactly once, when the
+## fuse runs out: the caller must then call decide(case, "approve", true), so the desk can ready the file for its stamp
+## first. The time left over is dropped. No rng.
+func tick_file(delta: float) -> bool:
+	if _open_case.is_empty() or clock_empty() or _fuse_stretch <= 0.0:
+		return false
+	file_time_left -= maxf(delta, 0.0) / _fuse_stretch
 	if file_time_left > 0.0:
-		return {}
-	return decide(_open_case, "approve", true)
+		return false
+	_close_file()
+	return true
 
 
 ## How much of the open file's fuse is left, 1 (just arrived) .. 0; 0 when no fuse burns. Pure.
 func fuse_left() -> float:
-	return 0.0 if _open_case.is_empty() else clampf(file_time_left / file_seconds(), 0.0, 1.0)
+	return 0.0 if _open_case.is_empty() or clock_empty() else clampf(file_time_left / file_seconds(), 0.0, 1.0)
 
 
 ## What the desk says when a file approves itself (data/shifts.json conveyor.line, {name}). Pure.
@@ -899,7 +912,7 @@ func _close_file() -> void:
 	file_time_left = 0.0
 
 
-## Stamps a file. `auto`: nobody did, its time ran out (tick_file): an APPROVE like any other, except for the pay
+## Stamps a file. `auto`: nobody did, its time ran out (tick_file was true): an APPROVE like any other, except for the pay
 ## (commission_for).
 func decide(case: Dictionary, verdict: String, auto := false) -> Dictionary:
 	assert(verdict == "approve" or (verdict == "deny" and not auto))

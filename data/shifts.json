@@ -6,7 +6,7 @@
   "intro_line": "Every approval makes paradise brighter.",
   "hint_label": "Tip",
   "scoring": {"compliance_right": 1, "compliance_wrong_approval": -2, "compliance_wrong_denial": -1, "planet_full_smog": 100, "commission": 0.3, "commission_auto": 0, "clock_drain": 1.75, "look_cost": 1},
-  "conveyor": {"modes": {"normal": 1, "x2": 2, "off": 0}, "line": "Time ran out. {name}'s file approved itself. Paradise takes care of the rest."},
+  "conveyor": {"modes": {"normal": 1, "x2": 2, "off": 0}, "line": "Time ran out. {name}'s file approved itself. No stamp, no pay. Paradise takes care of the rest."},
   "rule_change": {"added": "New rule", "lifted": "Rule lifted", "lifted_text": {
     "r_district7": "District 7 is open again. Other rules still apply.",
     "r_age_young": "Being under 25 no longer rules out Gold items.",
@@ -68,18 +68,18 @@
       {"id": "r_wellness_low", "text": "Deny requests from citizens with Wellness below 40.", "field": "wellness", "op": "<", "value": 40},
       {"id": "r_age_young", "text": "Citizens under 25 may not purchase Gold items.", "field": "age_gold", "op": "==", "value": 1}
     ]},
-    {"day": 4, "doomed": 1, "cases": 8, "file_seconds": 35, "calibration": "retired", "directive": "d_overtime", "rules": [
+    {"day": 4, "doomed": 1, "cases": 8, "file_seconds": 38, "calibration": "retired", "directive": "d_overtime", "rules": [
       {"id": "r_wellness_low", "text": "Deny requests from citizens with Wellness below 40.", "field": "wellness", "op": "<", "value": 40},
       {"id": "r_district7", "text": "District 7 is under renovation. Deny all its requests.", "field": "district", "op": "==", "value": 7},
       {"id": "r_big_spender", "text": "Deny any request above 80 Comfort Credits.", "field": "credits", "op": ">", "value": 80}
     ]},
-    {"day": 5, "doomed": 1, "cases": 8, "file_seconds": 40, "calibration": "years", "directive": "d_glass_audit",
+    {"day": 5, "doomed": 1, "cases": 8, "file_seconds": 44, "calibration": "years", "directive": "d_glass_audit",
       "hints": ["Hold your cursor over the price. Listen to its heartbeat."],
       "rules": [
       {"id": "r_wellness_low", "text": "Deny requests from citizens with Wellness below 40.", "field": "wellness", "op": "<", "value": 40},
       {"id": "r_age_young", "text": "Citizens under 25 may not purchase Gold items.", "field": "age_gold", "op": "==", "value": 1}
     ]},
-    {"day": 6, "doomed": 1, "cases": 8, "file_seconds": 30, "calibration": "years", "directive": "d_broadcast_offer", "rules": [
+    {"day": 6, "doomed": 1, "cases": 8, "file_seconds": 33, "calibration": "years", "directive": "d_broadcast_offer", "rules": [
       {"id": "r_wellness_low", "text": "Deny requests from citizens with Wellness below 40.", "field": "wellness", "op": "<", "value": 40},
       {"id": "r_big_spender", "text": "Deny any request above 80 Comfort Credits.", "field": "credits", "op": ">", "value": 80}
     ]},
