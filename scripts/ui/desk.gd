@@ -61,6 +61,8 @@ const CLOCK_TICK_DROP := 14.0  ## px the clock's "+N CC" hangs below the title l
 const CLOCK_TICK_HOLD := 1.1  ## and how long it stays
 const CLOCK_RELABEL_HOLD := 3.0  ## the old "Your account" stays this long under the new "Your own years"
 const SUMMARY_EXTRA_H := 72.0  ## extra height of the end-of-shift card, for the clerk's own pay and costs
+const FUSE_STEP_MAX := 0.1  ## one frame never burns more of a fuse than this (a browser tab that was hidden, a hitch)
+const LATE_STAMP := 0.5  ## after a file approved itself, a stamp or an option meant for it is ignored this long
 const YEARS_SEP := "   -   "  ## between Wellness and the years line on a file
 ## Recalibration on a shift's intro card: per changed label, a line strikes through the old word,
 ## then the new word types in. Rows play one after another.
@@ -138,6 +140,8 @@ var _clock_seen_sim: ShiftSim
 var _edge_dim: EdgeDim  ## the desk's edges darken as the clerk's clock runs out (ShiftSim.clock_danger)
 var _own_heart: OwnHeart  ## the clerk's own heartbeat, from the first Begin until the run ends (ShiftSim.own_heart)
 var _file_box: VBoxContainer
+var _fuse: FileFuse  ## the burning line on the file's top edge (ShiftSim.fuse_left; test hook)
+var _late_stamp := 0.0  ## seconds left of LATE_STAMP
 var _file_slot: Control  ## the layout box; its clip is _file_clip
 var _file_clip: Control  ## cuts the sliding and leaning file, FILE_CLIP_REACH px outside the slot (test hook)
 var _file_card: PanelContainer
@@ -234,6 +238,29 @@ func _ready() -> void:
 	get_tree().set_auto_accept_quit(false)
 
 
+func _process(delta: float) -> void:
+	_burn_fuse(minf(delta, FUSE_STEP_MAX))
+
+
+## The conveyor (Direction B1.3b): burns the open file's fuse, and stamps the file when it runs out. It waits under every
+## card (they all use _overlay; the start screen lies over shift 1's), and the sim has no fuse to burn while a file slides
+## in, on a pre-stamped file and once the clerk is dead. It does burn during a look into the Glass. Test hook.
+func _burn_fuse(delta: float) -> void:
+	_late_stamp = maxf(_late_stamp - delta, 0.0)
+	if not _overlay.visible and sim.tick_file(delta):
+		_stamp("approve", true)
+	_update_fuse()
+
+
+func _update_fuse() -> void:
+	_fuse.visible = sim.fuse_burning()
+	_fuse.left = sim.fuse_left()
+	var short := sim.fuse_short()
+	if short:
+		_fuse.place_words(PORTRAIT_SIZE.x + GAP if _file_portrait.visible else 0.0)
+	_fuse.short = short
+
+
 ## Window close (and Cmd+Q) on desktop: quit only after every played generator has aged past the mix window.
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
@@ -242,6 +269,7 @@ func _notification(what: int) -> void:
 
 ## The one way the game quits: never the SceneTree's quit directly (ToneVoice.prepare_quit says why).
 func _quit_game() -> void:
+	set_process(false)  # and no file approves itself in that wait
 	get_viewport().gui_disable_input = true  # no silent stamps during the ~1 s wait (QA 2026-12-12)
 	ToneVoice.quit_safely(get_tree())
 
@@ -780,6 +808,8 @@ func _build_file_slot() -> void:
 	_file_mark = _mark_label(fholder)
 	_file_mark.add_theme_color_override("font_color", C_DEAD)
 	_file_mark.visible = false
+	_fuse = FileFuse.new(String(Content.load_all()["shifts"].get("conveyor", {}).get("soon", "")))
+	_file_card.add_child(_fuse)
 	_file_ghost.visible = false
 	_shake.add_child(_file_ghost)
 
@@ -824,8 +854,9 @@ func _portrait(sz: Vector2) -> CitizenPortrait:
 
 ## Inks the stamped file (old_text, and the face it showed, if any) with the verdict, then slides it off.
 ## Instant in the sim. old_wear < 0 means the file had no portrait. dead: the approval spent the last of
-## the citizen's years, so the file is inked with stamp_mark("dead") in grey and the face greys out.
-func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := false) -> void:
+## the citizen's years, so the file is inked with stamp_mark("dead") in grey and the face greys out. auto: the file
+## stamped itself, so no button is pressed.
+func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := false, auto := false) -> void:
 	_stop_swap_type()  # the stamp never lands on half-typed words
 	_stop_tilt()  # the ghost is drawn upright, so the card under it stands up too (also for "concluded")
 	if _ghost_tween:
@@ -865,7 +896,8 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 	_ghost_tween.parallel().tween_property(_file_ghost, "modulate:a", 0.0, GHOST_TIME)
 	_ghost_tween.tween_callback(func(): _file_ghost.visible = false)
 	if verdict != "concluded" and not GameSettings.reduced_motion:
-		_bump(_approve if verdict == "approve" else _deny)
+		if not auto:
+			_bump(_approve if verdict == "approve" else _deny)
 		_shake_desk(SLAM_TIME, SHAKE_DEAD if dead else 1.0)
 
 
@@ -990,9 +1022,16 @@ func _slide_in_card(delay: float) -> void:
 	_card_tween.tween_interval(delay)
 	_card_tween.tween_property(_file_card, "position", Vector2.ZERO, SLIDE_TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	_card_tween.parallel().tween_property(_file_card, "modulate:a", 1.0, SLIDE_TIME * 0.8)
+	_card_tween.tween_callback(_light_fuse)
 	_card_tween.tween_callback(func() -> void:  # the new file leans at once if the mouse already rests on it
 		if _file_card.get_global_rect().has_point(_file_card.get_global_mouse_position()):
 			_tilt_card(true))
+
+
+## The file has landed: its time starts (ShiftSim.open_file, once per file; none for a pre-stamped one).
+func _light_fuse() -> void:
+	if not _overlay.visible and case_index < sim.cases.size():
+		sim.open_file(sim.cases[case_index])
 
 
 ## A short squash on the pressed stamp button, so a key press feels like a mouse press.
@@ -1036,13 +1075,21 @@ func _citation_bbcode(slip: Dictionary, file_no: int, with_footer := true) -> St
 	return "\n".join(rows)
 
 
-func _show_citation(slip: Dictionary, file_no: int) -> void:
+## auto_line: the file approved itself (ShiftSim.auto_line); said first and in plain ink, and the slip then drops its
+## footer to make room. Without a citation the slip is not red.
+func _show_citation(slip: Dictionary, file_no: int, auto_line := "") -> void:
 	if _citation_tween:
 		_citation_tween.kill()
-	if slip.is_empty():
+	if slip.is_empty() and auto_line == "":
 		_citation.visible = false
 		return
-	_citation_text.text = _citation_bbcode(slip, file_no)
+	var rows: Array[String] = []
+	if auto_line != "":
+		rows.append("[color=#%s]%s[/color]" % [C_INK.to_html(false), _bb_escape(auto_line)])
+	if not slip.is_empty():
+		rows.append(_citation_bbcode(slip, file_no, auto_line == ""))
+	GameSkin.style_slip(_citation, not slip.is_empty())
+	_citation_text.text = "\n".join(rows)
 	_request_fit()
 	_citation.visible = true
 	_citation.modulate.a = 0.0
@@ -1323,7 +1370,9 @@ func _show_intro() -> void:
 	_stop_swap_type()
 	_stop_empty()
 	_clear_file()
+	_late_stamp = 0.0
 	var shift := sim.start_shift()
+	_update_fuse()
 	case_index = 0
 	_file_touched = false
 	_swap_from = -1
@@ -1515,8 +1564,11 @@ func _stop_conclude() -> void:
 		_conclude_tween = null
 
 
-func _stamp(verdict: String) -> void:
+## THE one way a file gets its verdict: a pressed stamp, or auto = its time ran out (_burn_fuse).
+func _stamp(verdict: String, auto := false) -> void:
 	if case_index >= sim.cases.size():
+		return
+	if _late_stamp > 0.0 and not auto:  # aimed at the file that just approved itself, not at this unread one
 		return
 	if sim.clock_empty():  # the clerk is dead: nothing on this desk can be stamped again
 		return
@@ -1528,7 +1580,11 @@ func _stamp(verdict: String) -> void:
 	_stop_swap_type()  # ...all of them, at once
 	var old_text := String(_file_text.text)
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
-	var entry := sim.decide(c, verdict)
+	var entry := sim.decide(c, verdict, auto)
+	if auto:
+		_late_stamp = LATE_STAMP
+		_set_desk_enabled(false)  # lets go of a stamp button held down for this file; _show_case turns them on again
+		SmokeTrace.say("file %d approved itself" % (case_index + 1))
 	var dies := bool(entry["killed"])
 	if not _heartbeat.is_flatlining():
 		_heartbeat.stop()  # the next price beats at its own pace; a flatline plays out
@@ -1536,9 +1592,9 @@ func _stamp(verdict: String) -> void:
 	_stamp_sound.play_stamp(verdict, 0.0 if dies else _chime_hz, _jingle_hz, StampSound.heart_blend(sim.day, _heart_full_day))
 	if dies and sim.heartbeat_active():
 		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
-	_play_stamp(verdict, old_text, old_wear, dies)
+	_play_stamp(verdict, old_text, old_wear, dies, auto)
 	_tick_years(c, verdict, old_text)
-	_show_citation(sim.citation(entry), case_index + 1)
+	_show_citation(sim.citation(entry), case_index + 1, sim.auto_line(entry, bool(entry["cited"])))
 	# Her approval's line goes to the Glass below (with her face), so the status bar does not repeat it.
 	_show_consequence("" if verdict == "approve" and c["named"] else sim.consequence_line(entry))
 	# The Glass shows her right after each approval, a little more worn each time (grey if this one took her last years).
@@ -1659,9 +1715,14 @@ func _show_directive() -> void:
 			break
 	if not last.is_empty():
 		var slip := sim.citation(last)
+		var auto_line := sim.auto_line(last, not slip.is_empty())
 		if not slip.is_empty():
 			txt = "[color=#%s]%s[/color]\n\n%s" % [GameSkin.SEALED_CITATION.to_html(false), _citation_bbcode(slip, sim.cases.size(), false), txt]
 			# Taller from the centre; the next card's _set_overlay_full puts the usual size back.
+			_overlay.offset_top -= DIRECTIVE_SLIP_H / 2.0
+			_overlay.offset_bottom += DIRECTIVE_SLIP_H / 2.0
+		if auto_line != "":  # the last file approved itself: say so here too, on a card one more slip taller
+			txt = "%s\n\n%s" % [_bb_escape(auto_line), txt]
 			_overlay.offset_top -= DIRECTIVE_SLIP_H / 2.0
 			_overlay.offset_bottom += DIRECTIVE_SLIP_H / 2.0
 	_overlay_text.text = txt
@@ -1718,6 +1779,8 @@ func finish_typing() -> void:
 
 
 func _directive_chosen(option_id: String) -> void:
+	if _late_stamp > 0.0:  # the last file just approved itself: this press was meant for it
+		return
 	sim.choose_directive(option_id)
 	sim.end_shift()
 	_show_summary()
