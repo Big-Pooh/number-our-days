@@ -116,6 +116,7 @@ const KEY_GLASS := KEY_G
 const KEY_SOUND := KEY_M
 const KEY_MOTION := KEY_R
 const KEY_TEXT := KEY_T
+const KEY_TIMER := KEY_C
 const NOTE_HOLD := 1.4  ## a settings key pressed mid-shift shows what it set this long,
 const NOTE_FADE := 0.4  ## then fades
 
@@ -302,6 +303,12 @@ func _toggle_text() -> void:
 	_show_note(_title_screen.text_button.text)
 
 
+func _next_timer_mode() -> void:
+	GameSettings.next_timer_mode()
+	_settings_changed()
+	_show_note(_title_screen.timer_button.text)
+
+
 ## Says what a settings key just set. Nothing on the start screen: its switches already say it.
 func _show_note(words: String) -> void:
 	if _title_screen.is_open:
@@ -419,9 +426,11 @@ func _apply_settings() -> void:
 		_stop_tilt()
 		if _rolling_up and _roll_tween:
 			_roll_tween.kill()  # stops where it is; a roll-up still in its pause keeps waiting (_roll_up decides then)
-	_title_screen.show_settings(GameSettings.muted, still, GameSettings.large_text)
+	sim.timer_mode = GameSettings.timer_mode  # also for the file on the desk: it keeps the share of time it has left
+	_title_screen.show_settings(GameSettings.muted, still, GameSettings.large_text, GameSettings.timer_mode)
 	_request_fit()
 	SmokeTrace.say("settings muted %s still %s large %s" % [GameSettings.muted, still, GameSettings.large_text])
+	SmokeTrace.say("timer %s" % GameSettings.timer_mode)
 
 
 ## Debug web builds only: where tools/web_smoke.py finds the switches to click and the drawn art to compare.
@@ -736,6 +745,7 @@ func _build_title_screen() -> void:
 	_title_screen.sound_pressed.connect(_toggle_sound)
 	_title_screen.motion_pressed.connect(_toggle_motion)
 	_title_screen.text_pressed.connect(_toggle_text)
+	_title_screen.timer_pressed.connect(_next_timer_mode)
 	add_child(_title_screen)
 
 
@@ -1269,7 +1279,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-## Maps a keycode to the button it presses (M, R and T: the settings switches). Returns true if a button was pressed.
+## Maps a keycode to the button it presses (M, R, T and C: the settings switches). Returns true if a button was pressed.
 ## Test hook: tests/run_tests.gd calls this directly.
 ## Note for tests: right after _ready the start screen is open, so the first Enter presses Begin
 ## (it reveals shift 1's intro card); call _show_intro or _begin_cases to skip it.
@@ -1282,6 +1292,9 @@ func handle_key(keycode: Key) -> bool:
 		return true
 	if keycode == KEY_TEXT:
 		_toggle_text()
+		return true
+	if keycode == KEY_TIMER:
+		_next_timer_mode()
 		return true
 	if _title_screen and _title_screen.is_open:
 		if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
@@ -1371,6 +1384,7 @@ func _show_intro() -> void:
 	_stop_empty()
 	_clear_file()
 	_late_stamp = 0.0
+	sim.timer_mode = GameSettings.timer_mode  # every new sim opens its first shift here
 	var shift := sim.start_shift()
 	_update_fuse()
 	case_index = 0

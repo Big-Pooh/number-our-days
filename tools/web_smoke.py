@@ -40,6 +40,10 @@ RE_ENDING = re.compile(r"\[smoke\] ending (\w+) dead (\d+) reveal ([\d.]+)")
 RE_REVEALED = re.compile(r"\[smoke\] ending revealed")
 RE_SETTINGS = re.compile(r"\[smoke\] settings muted (true|false) still (true|false) large (true|false)")
 RE_PLACE = re.compile(r"\[smoke\] place (\w+) (-?\d+) (-?\d+) (\d+) (\d+) viewport (\d+) (\d+)")
+RE_TIMER = re.compile(r"\[smoke\] timer (normal|x2|off)")
+RE_AUTO = re.compile(r"\[smoke\] file (\d+) approved itself")
+TIMER_KEY = "c"
+TIMER_WAIT_S = 240  # shift 1 gives a file 60 s; software rendering below 10 frames a second burns slower (desk.FUSE_STEP_MAX)
 SWITCHES = (("sound", "m"), ("motion", "r"), ("text", "t"))  # in the order of RE_SETTINGS
 PLACES = ("sound", "motion", "text", "city", "window", "lamp")  # desk._trace_places
 SAVE_S = 15  # give up waiting for settings.cfg to reach IndexedDB
@@ -117,6 +121,7 @@ def main() -> int:
             page.wait_for_timeout(3000)  # title fade-in
             title = page.screenshot(path=os.path.join(out_dir, "web_smoke_title.png"))
             settings = _settings_check(page, logs, problems, out_dir)  # reloads the page
+            _set_timer(page, logs, problems, "off")  # the checks below take their time; _timer_check turns it on again
             page.mouse.click(640, 360)  # a user gesture, so the AudioContext may start
             page.keyboard.press("Enter")  # Begin
             page.wait_for_timeout(2500)
@@ -146,10 +151,11 @@ def main() -> int:
             stamp = _stamp_check(logs[stamp_at:], problems)
             art = _art_check(page, places, art_before, problems, out_dir) if heart.startswith("heartbeat: shift") else "art: not checked"
             ending = _ending_check(page, logs, problems, out_dir) if heart.startswith("heartbeat: shift") else "ending: not checked"
+            timer = _timer_check(page, logs, problems, out_dir) if "Start over OK" in ending else "timer: not checked"
             browser.close()
     finally:
         server.shutdown()
-    return _report(logs, problems, ctx + "; " + settings + "; " + heart + "; " + stamp + "; " + lamp + "; " + art + "; " + ending, out_dir)
+    return _report(logs, problems, ctx + "; " + settings + "; " + heart + "; " + stamp + "; " + lamp + "; " + art + "; " + ending + "; " + timer, out_dir)
 
 
 def _boot(page, problems: list) -> bool:
@@ -224,6 +230,42 @@ def _settings_check(page, logs: list, problems: list, out_dir: str) -> str:
         if not step("key %s" % key.upper(), start, want):
             return "settings: FAILED"
     return "settings: 3 switches, kept after a reload (stored after %.1f s), 3 keys OK" % lag
+
+
+def _set_timer(page, logs: list, problems: list, want: str) -> bool:
+    """Presses the file timer's key until it is set to `want` (normal, x2, off, round again)."""
+    for _ in range(3):
+        start = len(logs)
+        page.keyboard.press(TIMER_KEY)
+        m = _wait_for(page, logs, RE_TIMER, start, 5)
+        if m and m.group(1) == want:
+            return True
+    problems.append("timer: key %s never set it to %s" % (TIMER_KEY.upper(), want))
+    return False
+
+
+def _timer_check(page, logs: list, problems: list, out_dir: str) -> str:
+    """On the new run's shift 1 intro (after _ending_check): the first file, left alone, must approve itself."""
+    if not _set_timer(page, logs, problems, "normal"):
+        return "timer: FAILED"
+    start = len(logs)
+    page.keyboard.press("Enter")  # Begin shift
+    if _wait_for(page, logs, RE_FILE, start, 10) is None:
+        problems.append("timer: Enter did not begin the new run's shift 1")
+        return "timer: FAILED"
+    began = time.time()
+    page.wait_for_timeout(5000)
+    page.screenshot(path=os.path.join(out_dir, "web_smoke_fuse.png"))
+    page.wait_for_timeout(52000)
+    page.screenshot(path=os.path.join(out_dir, "web_smoke_fuse_short.png"))
+    m = _wait_for(page, logs, RE_AUTO, start, TIMER_WAIT_S)
+    if m is None or m.group(1) != "1":
+        problems.append("timer: file 1, left alone, never approved itself in %d s" % (time.time() - began))
+        return "timer: FAILED"
+    took = time.time() - began
+    page.wait_for_timeout(1200)
+    page.screenshot(path=os.path.join(out_dir, "web_smoke_fuse_out.png"))
+    return "timer: file 1 approved itself after %.0f s" % took
 
 
 def _patch(page, city: tuple, part: tuple) -> list:

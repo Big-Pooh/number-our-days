@@ -181,6 +181,7 @@ func _run() -> void:
 	_test_timeout_sweep()
 	_test_auto_words()
 	await _test_desk_file_timer()
+	await _test_desk_timer_setting()
 	await _test_desk_empty_desk()
 	_test_desk_window_pure()
 	await _test_desk_window()
@@ -2316,6 +2317,10 @@ func _test_smoke_trace_settings() -> void:
 		OS.get_keycode_string(keys["KEY_MOTION"]).to_lower(), OS.get_keycode_string(keys["KEY_TEXT"]).to_lower()]), "smoke trace: web_smoke.py presses the settings keys")
 	check(py.contains("_settings_check(page, logs, problems, out_dir)") and py.contains("page.reload()"), "smoke trace: web_smoke.py checks the settings after a reload")
 	check(py.contains("_art_check(page, places, art_before, problems, out_dir)"), "smoke trace: web_smoke.py checks the drawn art")
+	# The file timer (Direction B1.3b): off while the smoke plays by keys, then one file left alone on a real browser's clock.
+	check(apply_fn.contains('SmokeTrace.say("timer %s" % GameSettings.timer_mode)') and py.contains("timer (normal|x2|off)"), "smoke trace: the timer setting is printed and parsed")
+	check(desk_src.contains('SmokeTrace.say("file %d approved itself" % (case_index + 1))') and py.contains("file (\\d+) approved itself"), "smoke trace: a file that approves itself is printed and parsed")
+	check(py.contains('TIMER_KEY = "%s"' % OS.get_keycode_string(keys["KEY_TIMER"]).to_lower()) and py.contains("_timer_check(page, logs, problems, out_dir)"), "smoke trace: web_smoke.py presses the timer key and waits a file out")
 
 
 # ---------- first-tester friction fixes, slice 1 (Playtest by 6 Dec) ----------
@@ -10682,6 +10687,58 @@ func _fuse_room(desk: Control) -> void:
 	check(words_ok, "desk timer: the warning stands clear of the file's number and the portrait, both text sizes")
 	check(slips_ok, "desk timer: the longest slip with the timer's words fits its reserved space")
 	check(cards_ok, "desk timer: the fullest directive card fits, buttons and all")
+
+
+## The relaxed timer switch: normal, double, off, round again; saved; handed to every new sim.
+func _test_desk_timer_setting() -> void:
+	DirAccess.remove_absolute(settings_test_path)
+	GameSettings.load_saved()
+	check(GameSettings.timer_mode == "normal", "timer setting: normal by default")
+	check(GameSettings.TIMER_MODES == (content["shifts"]["conveyor"]["modes"] as Dictionary).keys(), "timer setting: the switch knows exactly the modes in data")
+	var odd := ConfigFile.new()
+	for bad: Variant in ["never", 2, true, ""]:
+		odd.set_value(GameSettings.SECTION, "timer_mode", bad)
+		odd.save(settings_test_path)
+		GameSettings.timer_mode = "off"
+		GameSettings.load_saved()
+		check(GameSettings.timer_mode == "normal", "timer setting: a bad saved value (%s) means normal" % [bad])
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.set_process(false)
+	var ts: TitleScreen = desk._title_screen
+	var words: Dictionary = content["shifts"]["title_screen"]
+	var seen: Array[String] = []
+	for mode: String in ["x2", "off", "normal"]:
+		if mode == "off":
+			desk.handle_key(KEY_C)
+		else:
+			ts.timer_button.pressed.emit()
+		check(GameSettings.timer_mode == mode and desk.sim.timer_mode == mode and ts.timer_button.text == "%s  (C)" % words["timer_" + mode], "timer setting: the switch goes to %s and the desk has it" % mode)
+		check(ts.timer_button.get_combined_minimum_size().x <= ts.SETTING_SIZE.x and Rect2(Vector2.ZERO, desk.size).encloses(ts.timer_button.get_global_rect()) and not ts.timer_button.get_global_rect().intersects(ts.text_button.get_global_rect()), "timer setting: '%s' fits, on screen, clear of the next switch" % ts.timer_button.text)
+		seen.append(ts.timer_button.text)
+		GameSettings.timer_mode = "?"
+		GameSettings.load_saved()
+		check(GameSettings.timer_mode == mode, "timer setting: %s is saved" % mode)
+	check(seen[0] != seen[1] and seen[1] != seen[2] and seen[0] != seen[2], "timer setting: each mode has its own words")
+	desk._show_intro()
+	desk._begin_cases()
+	desk._card_tween.custom_step(5.0)
+	desk.handle_key(KEY_C)
+	desk._burn_fuse(desk.sim.file_seconds())
+	check(is_equal_approx(desk._fuse.left, 0.5) and desk._note.visible, "timer setting: C mid-file gives double the time and says what it set")
+	desk.handle_key(KEY_C)
+	desk._burn_fuse(9999.0)
+	check(desk.sim.history.is_empty() and not desk._fuse.visible, "timer setting: off, no fuse and no file ever approves itself")
+	desk._start_over()
+	check(desk.sim.timer_mode == "off", "timer setting: Start over's new sim has it too")
+	desk.sim = ShiftSim.new(content, 9)
+	desk._show_intro()
+	check(desk.sim.timer_mode == "off", "timer setting: so has any other new sim")
+	desk.queue_free()
+	await process_frame
+	DirAccess.remove_absolute(settings_test_path)
+	GameSettings.load_saved()
 
 
 ## Files that time out must not make a safer or impossible game (floors set by the 2026-12-23 panel, B1.3a).
