@@ -1497,6 +1497,9 @@ func _file_bb(c: Dictionary, level := "") -> String:
 	txt += "Requests: [b]%s[/b]\nPrice: %s%s" % [_bb_escape(String(req["label"])), price, _pip_legend(c, level)]
 	if note != "":
 		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)
+	var consent := sim.consent_note(c)
+	if consent != "":
+		txt += "\n%s" % _bb_escape(consent)
 	var hint := sim.hint_for(case_index)
 	if hint != "":
 		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), _bb_escape(sim.hint_label()), _bb_escape(hint)]

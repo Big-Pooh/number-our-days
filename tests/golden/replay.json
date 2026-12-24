@@ -3,7 +3,7 @@
         "ending": "rubber_stamp",
         "scores": {
             "clock": 30.55,
-            "compliance": -4,
+            "compliance": -10,
             "conscience": -14,
             "planet": 102,
             "truth": -1
@@ -12,10 +12,10 @@
     "kind_rebel": {
         "ending": "whistleblower",
         "scores": {
-            "clock": 4.55,
-            "compliance": 23,
+            "clock": 4.25,
+            "compliance": 17,
             "conscience": 11,
-            "planet": 35,
+            "planet": 32,
             "truth": 11
         }
     },
@@ -23,7 +23,7 @@
         "ending": "model_employee",
         "scores": {
             "clock": 15.25,
-            "compliance": 57,
+            "compliance": 51,
             "conscience": -9,
             "planet": 57,
             "truth": -1

@@ -180,6 +180,8 @@ func _run() -> void:
 	_test_file_timer_sim()
 	_test_timeout_sweep()
 	_test_auto_words()
+	_test_consent()
+	await _test_desk_consent()
 	await _test_desk_file_timer()
 	await _test_desk_timer_setting()
 	await _test_desk_empty_desk()
@@ -3019,6 +3021,9 @@ func _test_consequence_lines() -> void:
 				# a DENY that saved a stranger's life reads that shift's spared line, if any; still an exact match.
 				if v == "deny" and would_kill and String(c.get("cameo", "")) == "":
 					raw = String(vg.get("spared", {}).get(str(sim.day), raw))
+				# MIGRATED (Direction B1.4, 2026-12-25, logged): a consent file has its own line per verdict; still an exact match.
+				if c.has("consent"):
+					raw = String(content["citizens"]["consent"]["after"][v])
 				want = raw.replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
 				all_ok = _check_soft(got.contains(String(c["name"])), "day %d: unnamed consequence names %s" % [sim.day, c["name"]]) and all_ok
 			all_ok = _check_soft(got != "" and got == want and not got.contains("{"), "day %d %s %s: consequence line '%s'" % [sim.day, c["id"], v, got.left(40)]) and all_ok
@@ -3114,11 +3119,13 @@ func _test_spared_lines() -> void:
 				if bool(c["named"]):
 					continue
 				var everyday := String(vg["denied"]).replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
-				ok = _check_soft(twin.consequence_line(te) == everyday, "spared: without the data the everyday line shows") and ok
+				# MIGRATED (Direction B1.4, 2026-12-25, logged): the line under a consent file's stamp is its own; the Glass line is unchanged.
+				var plain := String(content["citizens"]["consent"]["after"]["deny"]).replace("{name}", String(c["name"])) if c.has("consent") else everyday
+				ok = _check_soft(twin.consequence_line(te) == plain, "spared: without the data the everyday line shows") and ok
 				glass_ok = _check_soft(sim.glass_denied_line() == everyday, "spared: the Glass keeps the everyday line (seed %d day %d)" % [sd, sim.day]) and glass_ok
 				last_spared = lethal and stranger
 				last_name = String(c["name"])
-				var want := everyday
+				var want := plain
 				if lethal and stranger and texts.has(sim.day):
 					want = String(texts[sim.day]).replace("{name}", String(c["name"]))
 					hits[sim.day] = int(hits.get(sim.day, 0)) + 1
@@ -4046,7 +4053,9 @@ func _test_shift_summary() -> void:
 	sim.start_shift()
 	_play_shift(sim, "", true, "refuse")
 	lines = sim.shift_summary()
-	check(lines[1] == "%s: %d" % [content["shifts"]["citation_slip"]["summary_label"], sim.cases.size()], "every file wrong: every file cited")
+	# MIGRATED (Direction B1.4, 2026-12-25, logged): no stamp is wrong on a consent file: every OTHER file is cited, exactly.
+	var ruled := sim.cases.filter(func(c: Dictionary) -> bool: return not c.has("consent")).size()
+	check(ruled >= sim.cases.size() - 1 and lines[1] == "%s: %d" % [content["shifts"]["citation_slip"]["summary_label"], ruled], "every file wrong: every file the rules cover is cited")
 	check(lines[2] == String(bands.back()["text"]), "a shift of wrong stamps and a refusal disappoints the Board")
 	sim.start_shift()
 	_play_shift(sim, "", false, "comply")
@@ -5617,12 +5626,17 @@ func _test_unnamed_death_dealing() -> void:
 	CaseGen._deal_doomed(a, [], 1)
 	check(float(a[1]["years_left"]) in [3.5, 4.0] and float(a[0]["years_left"]) == 2.0, "unnamed deaths: doomed=1 sets the unnamed file's years to cost or cost - 0.5 (got %s)" % a[1]["years_left"])
 	# No extra rng draws: later shifts deal exactly as with doomed removed from the data.
-	var no_doom := content.duplicate(true)
+	# MIGRATED (Direction B1.4, 2026-12-25, logged): which file is the consent file depends on which is doomed, so both sides
+	# are compared without consent files (_test_consent has their own "no extra rng" check).
+	var plain := content.duplicate(true)
+	for sh: Dictionary in plain["shifts"]["shifts"]:
+		sh.erase("consent")
+	var no_doom := plain.duplicate(true)
 	for sh: Dictionary in no_doom["shifts"]["shifts"]:
 		sh.erase("doomed")
 	var names_same := true
 	for sd in 50:
-		var x := ShiftSim.new(content, sd)
+		var x := ShiftSim.new(plain, sd)
 		var y := ShiftSim.new(no_doom, sd)
 		for d in SLICE_DAYS:
 			x.start_shift()
@@ -5640,7 +5654,7 @@ func _test_unnamed_death_dealing() -> void:
 	var obedient_same := 0
 	var ending_same := 0
 	for sd in 200:
-		var r1 := _sweep_run_content(content, sd)
+		var r1 := _sweep_run_content(plain, sd)
 		var r2 := _sweep_run_content(no_doom, sd)
 		obedient_same += 1 if r1 == r2 else 0
 		ending_same += 1 if r1["ending"] == r2["ending"] else 0
@@ -5979,7 +5993,8 @@ func _test_visible_years_mira() -> void:
 					else:
 						others_well = others_well and int(c["wellness"]) >= 45
 				else:
-					unnamed_quiet = unnamed_quiet and sim.request_note(c) == ""
+					# MIGRATED (Direction B1.4, 2026-12-25, logged): only a consent file speaks, and it always does.
+					unnamed_quiet = unnamed_quiet and (sim.request_note(c) != "") == c.has("consent")
 				sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
 			sim.choose_directive("comply")
 			sim.end_shift()
@@ -5988,7 +6003,7 @@ func _test_visible_years_mira() -> void:
 	check(accessor, "years: ShiftSim.years_left(case) matches the file's years_left")
 	check(mira_req, "years: Mira's request each day is the authored one (data/citizens.json requests_by_day)")
 	check(notes, "years: request_note returns Mira's authored words for the day")
-	check(unnamed_quiet, "years: unnamed files have no note")
+	check(unnamed_quiet, "years: unnamed files have no note, except the consent files")
 	check(day4_deny, "years: on day 4 Mira's Wellness is below 40, so the rule says DENY when she needs help")
 	check(others_well, "years: on her other days Mira keeps a dealt Wellness of 45+ (only the authored day dips)")
 	var wellness_day := -1
@@ -6166,6 +6181,11 @@ func _test_vitality_pips_sim() -> void:
 				var red := sim.pips_red(c)
 				var entry := sim.decide(c, "approve")
 				var fired := int(entry["delta"].get("conscience", 0)) < 0
+				# MIGRATED (Direction B1.4, 2026-12-25, logged): a consent file's pips warn the same way, but its approval costs no
+				# conscience: red is then exactly the threshold itself.
+				if c.has("consent"):
+					red_ok = red_ok and not fired
+					fired = float(c["years_left"]) - float(c["request"]["years_cost"]) < ShiftSim.PROTECT_THRESHOLD_YEARS
 				if red != fired:
 					red_ok = false
 					detail = "seed %d day %d %s red=%s conscience=%s" % [sd, sim.day, c["name"], red, fired]
@@ -9378,6 +9398,7 @@ func _test_desk_sealed_room() -> void:
 	root.add_child(desk)
 	await process_frame
 	var pastel: StyleBoxFlat = desk._overlay.get_theme_stylebox("panel")
+	desk.sim = ShiftSim.new(content, 7)  # MIGRATED (Direction B1.4): shift 1 of a fixed seed (was shift 2 of a clock-made one, whose last file may now be a consent file)
 	desk._show_intro()
 	check(not desk._sealed_room.visible and desk._overlay_text.get_theme_color("default_color") == desk.C_INK, "sealed room: the intro card is the pastel card")
 	desk._begin_cases()
@@ -10471,6 +10492,161 @@ func _without_pay(entry: Dictionary) -> Dictionary:
 	return out
 
 
+## Consent files (Direction B1.4): strangers who know the price and ask anyway. They are the ONLY files without exactly
+## one right verdict; every other file still has one, on the desk's own terms (cited when wrong, paid in compliance).
+func _test_consent() -> void:
+	const SEEDS := 100
+	var data: Dictionary = content["citizens"]["consent"]
+	var twist := RegEx.create_from_string("(?i)\\b(years?|life|lives|lifetime|dies?|died|dying|dead|deaths?|numbers?|consent)\\b")
+	for id: String in ["none", "retired", "years", "truth"]:
+		var said: Array = data["lines"][id]
+		check(said.size() >= 2 and said.all(func(l: String) -> bool: return l != "" and not l.contains("{")), "consent: level %s has two lines of their own" % id)
+		if id in ["none", "retired"]:
+			check(said.all(func(l: String) -> bool: return twist.search(l) == null), "consent: no line at %s gives the twist away" % id)
+	for l: String in [data["on_file"], data["after"]["approve"], data["after"]["deny"]]:
+		check(twist.search(l) == null, "consent: words shown from shift 2 on do not give the twist away (%s)" % l)
+	var without := content.duplicate(true)
+	for sh: Dictionary in without["shifts"]["shifts"]:
+		sh.erase("consent")
+	var requests_before := JSON.stringify(content["requests"])
+	var dealt := 0
+	var other_ok := true
+	var free_ok := true
+	var deal_ok := true
+	var pay_ok := true
+	var words_ok := true
+	var few := 0
+	for sd in SEEDS:
+		var sim := ShiftSim.new(content, sd)
+		var bare := ShiftSim.new(without, sd)
+		var last_note := ""
+		for d in SLICE_DAYS:
+			sim.start_shift()
+			bare.start_shift()
+			var flagged := sim.cases.filter(func(c: Dictionary) -> bool: return c.has("consent"))
+			dealt += flagged.size()
+			deal_ok = deal_ok and flagged.size() <= (0 if d == 0 else 1) and sim.rng.state == bare.rng.state and sim.cases.size() == bare.cases.size()
+			for i in sim.cases.size():
+				var c: Dictionary = sim.cases[i]
+				var b: Dictionary = bare.cases[i]
+				if not c.has("consent"):
+					deal_ok = deal_ok and JSON.stringify(c) == JSON.stringify(b)
+					if not sim.is_concluded(c):
+						# Exactly one verdict goes uncited and earns compliance_right; judged on throwaway sims.
+						var right := 0
+						for v: String in ["approve", "deny"]:
+							var probe := ShiftSim.new(content, sd)
+							probe.shift = sim.shift
+							probe.day = sim.day
+							var pe := probe.decide(c, v)
+							right += 1 if not bool(pe["cited"]) and int(pe["delta"]["compliance"]) == 1 else 0
+						other_ok = other_ok and right == 1
+						sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]))
+						bare.decide(b, Rules.correct_verdict(b, bare.shift["rules"]))
+					else:
+						sim.conclude(c)
+						bare.conclude(b)
+					continue
+				var after := sim.years_after(c, "approve")
+				few += 1 if after < ShiftSim.PROTECT_THRESHOLD_YEARS else 0
+				deal_ok = deal_ok and i > 0 and not bool(c["named"]) and not c.has("cameo") and not sim.approval_kills(c) and after >= 2.0 \
+					and float(c["years_left"]) <= float(b["years_left"]) and float(c["request"]["years_cost"]) <= 2.0 \
+					and Rules.broken_rules(c, sim.shift["rules"]).is_empty() and String(c["request"]["id"]) == String(b["request"]["id"]) and String(c["name"]) == String(b["name"])
+				words_ok = words_ok and sim.request_note(c) in data["lines"][sim.calibration_id()] and sim.request_note(c) != last_note and sim.consent_note(c) == String(data["on_file"])
+				last_note = sim.request_note(c)
+				var verdict := "approve" if sd % 2 == 0 else "deny"
+				var auto := sd % 4 == 0
+				var was := sim.scores.duplicate()
+				var e := sim.decide(c, verdict, auto)
+				bare.decide(b, "approve")
+				free_ok = free_ok and bool(e["consent"]) and not bool(e["cited"]) and not bool(e["spared"]) and sim.citation(e).is_empty() \
+					and sim.scores["compliance"] == was["compliance"] and sim.scores["conscience"] == was["conscience"]
+				var pay: float = 0.0 if verdict == "deny" or auto else sim.commission_for(c)
+				pay_ok = pay_ok and is_equal_approx(float(sim.scores["clock"]) - float(was["clock"]), pay) and (int(sim.scores["planet"]) > int(was["planet"])) == (verdict == "approve") \
+					and sim.consequence_line(e) == String(data["after"][verdict]).replace("{name}", String(c["name"]))
+			sim.choose_directive("comply")
+			bare.choose_directive("comply")
+			sim.scores["clock"] = 10.0  # kept alive: this run is about the files
+			bare.scores["clock"] = 10.0
+			sim.end_shift()
+			bare.end_shift()
+	print("  measured: %d consent files on %d shifts (shift 2 on), %d leave under 10 years" % [dealt, SEEDS * (SLICE_DAYS - 1), few])
+	check(dealt >= SEEDS * (SLICE_DAYS - 1) * 85 / 100, "consent: shift 2 on, at least 85%% of shifts deal one (%d)" % dealt)
+	check(few * 3 >= dealt and few < dealt, "consent: an approval often, not always, leaves them under the threshold (%d of %d)" % [few, dealt])
+	check(deal_ok, "consent: at most one, none on shift 1; never file 1, Mira, a cameo, a doomed or a rule-DENY file; the rest of the deal and the rng are untouched")
+	check(other_ok, "consent: every other file has exactly one right verdict")
+	check(free_ok, "consent: neither stamp is cited or moves compliance or conscience")
+	check(pay_ok, "consent: only an APPROVE by hand pays; every approval costs the planet; each verdict says its own line")
+	check(words_ok, "consent: their words fit the calibration level and change from shift to shift")
+	check(JSON.stringify(content["requests"]) == requests_before, "consent: the content's requests are never written to")
+	# A perfect shift with a consent file on it still pleases the Board, whichever stamp it got.
+	for verdict: String in ["approve", "deny"]:
+		var sim := ShiftSim.new(content, 7)
+		sim.start_shift()
+		_play_shift(sim, "", false, "comply")
+		sim.start_shift()
+		check(sim.cases.any(func(c: Dictionary) -> bool: return c.has("consent")), "consent: seed 7's shift 2 has one (the mood check needs it)")
+		for c: Dictionary in sim.cases:
+			sim.decide(c, verdict if c.has("consent") else Rules.correct_verdict(c, sim.shift["rules"]))
+		check(sim.board_mood_line(int(sim.scores["compliance"]) - sim.shift_start_compliance, 0, sim.cases.size() - 1) == String(content["shifts"]["summary"]["board_mood"][0]["text"]) \
+			and sim.shift_summary()[2] == String(content["shifts"]["summary"]["board_mood"][0]["text"]), "consent: a clean shift pleases the Board after a consent %s" % verdict)
+
+
+## The consent file on the desk: their words, the line about the rules, no slip after either stamp, and it fits at both text sizes.
+func _test_desk_consent() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.set_process(false)
+	var data: Dictionary = content["citizens"]["consent"]
+	desk.sim = ShiftSim.new(content, 7)
+	var met := 0
+	var shown_ok := true
+	var fit_ok := true
+	var quiet_ok := true
+	for d in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		_keep_clerk_alive(desk.sim)
+		while desk.case_index < desk.sim.cases.size():
+			var c: Dictionary = desk.sim.cases[desk.case_index]
+			if desk.sim.is_concluded(c):
+				desk._conclude_current()
+				continue
+			shown_ok = shown_ok and desk.shown_file().contains(String(data["on_file"])) == c.has("consent")
+			if not c.has("consent"):
+				desk._stamp(Rules.correct_verdict(c, desk.sim.shift["rules"]))
+				continue
+			met += 1
+			shown_ok = shown_ok and desk.shown_file().contains(desk.sim.request_note(c))
+			for note: String in data["lines"][desk.sim.calibration_id()]:
+				c["request"]["note"] = note
+				for large in 2:
+					desk._show_case()
+					await process_frame
+					await process_frame
+					fit_ok = fit_ok and _check_soft(desk._file_text.get_content_height() <= desk._file_text.size.y, "consent: day %d '%s' fits (%s of %s px)" % [desk.sim.day, note, desk._file_text.get_content_height(), desk._file_text.size.y])
+					desk.handle_key(KEY_T)
+			desk._stamp("approve" if met % 2 == 0 else "deny")
+			quiet_ok = quiet_ok and not desk._citation.visible and desk.shown_consequence() == String(data["after"]["approve" if met % 2 == 0 else "deny"]).replace("{name}", String(c["name"]))
+		desk._directive_chosen("comply")
+		if d < SLICE_DAYS - 1:
+			desk.sim.scores["clock"] = 10.0
+	check(met >= 4, "desk consent: a run meets several (%d)" % met)
+	check(shown_ok, "desk consent: their words and the line about the rules show on their file, and that line on no other")
+	check(fit_ok, "desk consent: every line fits the file at both text sizes")
+	check(quiet_ok, "desk consent: no slip after either stamp, and the line under it is theirs")
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
 ## Every line a file that approved itself can lead to is true: nobody signed, stamped or chose it (Direction B1.3b).
 func _test_auto_words() -> void:
 	var lines: Array[String] = []
@@ -10481,6 +10657,7 @@ func _test_auto_words() -> void:
 	for who: Dictionary in content["citizens"]["named"]:
 		for l: String in who["glass_after_approval"] + who["summary_approved"] + [who["glass_death"], who["summary_death"]]:
 			lines.append(l)
+	lines.append(String(content["citizens"]["consent"]["after"]["approve"]))
 	var e: Dictionary = content["endings"]
 	lines.append(String(e["recap"]["files"]))
 	lines.append(String(e["recap"]["late_change"]["line"]))
