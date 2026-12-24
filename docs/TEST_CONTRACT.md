@@ -119,6 +119,12 @@ Allowed by the backlog item (text checks that pin the reworded lines) and the Di
 New: the reveal line pins the paid amount; no old file behind any intro card (shifts 1-7 and Start over).
 No golden change.
 
+## Direction B1.3b: migrated checks (2026-12-24)
+Allowed by the backlog item ("words that are untrue for an unstamped approval") and the Direction B rule. A file can now approve itself, so the Empty Tray recap line counts approvals, not stamps:
+- Three checks (late change line, Empty Tray line verbatim, its 0 and 1 forms): "Stamps on record" -> "Approvals on record"; same `==` / `begins_with`, none looser. Each carries a MIGRATED comment.
+New: `_test_auto_words` scans every line a self-approved file can reach for "you signed / your stamp ..."; `_test_desk_file_timer` burns the fuse by hand (the desk's `_process` off).
+No golden change.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.

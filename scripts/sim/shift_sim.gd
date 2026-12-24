@@ -42,6 +42,7 @@ var timer_mode := "normal":
 		timer_mode = mode
 		_fuse_stretch = float(modes[mode])
 var _fuse_stretch := 1.0  ## how many times longer timer_mode makes a fuse last; 0 = it never burns
+var _soon_seconds := 0.0  ## conveyor.soon_seconds, read when a fuse is lit (fuse_short is asked every frame)
 var _open_case := {}  ## the file whose fuse burns; {} between files, under a stamp and on an untimed shift
 var history: Array = []  ## one entry per decision, for summaries and tests
 var directive_log: Array[Dictionary] = []  ## one {"day", "directive", "option"} per answered directive, for the ending recap
@@ -879,6 +880,7 @@ func open_file(case: Dictionary) -> void:
 	if file_seconds() > 0.0 and not is_concluded(case) and not clock_empty():
 		_open_case = case
 		file_time_left = file_seconds()
+		_soon_seconds = float(content["shifts"].get("conveyor", {}).get("soon_seconds", 0.0))
 
 
 ## Burns the open file's fuse by `delta` seconds: the caller's step, never the wall clock, so a paused desk just does
@@ -900,11 +902,22 @@ func fuse_left() -> float:
 	return 0.0 if _open_case.is_empty() or clock_empty() else clampf(file_time_left / file_seconds(), 0.0, 1.0)
 
 
-## What the desk says when a file approves itself (data/shifts.json conveyor.line, {name}). Pure.
-func auto_line(entry: Dictionary) -> String:
+## True while a fuse burns: a file lies open, the clerk lives and the timer is not off. Pure.
+func fuse_burning() -> bool:
+	return not _open_case.is_empty() and not clock_empty() and _fuse_stretch > 0.0
+
+
+## True near the end of a burning fuse (data/shifts.json conveyor.soon_seconds at normal speed; x2 warns for twice as long). Pure.
+func fuse_short() -> bool:
+	return fuse_burning() and file_time_left <= _soon_seconds
+
+
+## What the desk says when a file approves itself (data/shifts.json conveyor.line, {name}); beside_slip: the shorter
+## line_cited, next to a citation that already names the file. Pure.
+func auto_line(entry: Dictionary, beside_slip := false) -> String:
 	if not bool(entry.get("auto", false)):
 		return ""
-	return String(content["shifts"].get("conveyor", {}).get("line", "")).replace("{name}", String(entry.get("name", "")))
+	return String(content["shifts"].get("conveyor", {}).get("line_cited" if beside_slip else "line", "")).replace("{name}", String(entry.get("name", "")))
 
 
 func _close_file() -> void:

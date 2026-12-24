@@ -179,6 +179,8 @@ func _run() -> void:
 	_test_empty_desk_sim()
 	_test_file_timer_sim()
 	_test_timeout_sweep()
+	_test_auto_words()
+	await _test_desk_file_timer()
 	await _test_desk_empty_desk()
 	_test_desk_window_pure()
 	await _test_desk_window()
@@ -1072,7 +1074,8 @@ func _test_late_change() -> void:
 	# The exact conditions, one at a time, on one run that has the line.
 	var run := _late_change_run(_late_change_seed(), 5)
 	var lines := run.recap()
-	check(lines.size() == 4 and lines[2] == run.late_change_line() and lines[3].begins_with("Stamps on record"), "late change: the line comes before the stamps on record, which stay last: %s" % [lines])
+	# MIGRATED (Direction B1.3b, logged): files may approve themselves, so the count is of approvals, not stamps.
+	check(lines.size() == 4 and lines[2] == run.late_change_line() and lines[3].begins_with("Approvals on record"), "late change: the line comes before the stamps on record, which stay last: %s" % [lines])
 	var whole := run.history.duplicate(true)
 	for d in range(1, 5):
 		run.history = whole.filter(func(h: Dictionary) -> bool: return int(h["day"]) != d)
@@ -8272,7 +8275,8 @@ func _test_ending_card_words() -> void:
 	var tray := String(rc.get("ending_lines", {}).get("empty_tray", ""))
 	# INTENT CHANGE (Playtest #2 copy (b), 2026-12-11, allowed by the item): the narrative's line, which never reads
 	# "1 files"; still an exact verbatim comparison.
-	check(tray == "Stamps on record: {approved}. Plus one.", "card words: Empty Tray recap line verbatim")
+	# MIGRATED (Direction B1.3b, logged): files may approve themselves, so the count is of approvals, not stamps.
+	check(tray == "Approvals on record: {approved}. Plus one.", "card words: Empty Tray recap line verbatim")
 	check(not tray.to_lower().contains("planet") and not tray.to_lower().contains("plant") and not tray.to_lower().contains("dead"), "card words: Empty Tray recap line makes no planet claim")
 	# A run that ends Empty Tray gets the line, filled in, right after the directives line; any other ending does not.
 	var vents_late := ["comply", "comply", "comply", "comply", "comply", "comply", "fudge"]
@@ -8308,7 +8312,8 @@ func _test_playtest2_copy() -> void:
 	for n: int in [0, 1, 2, 7]:
 		var line := tray.replace("{approved}", str(n))
 		check(not line.contains("{") and not line.contains(" files"), "copy: Empty Tray line reads cleanly for %d: %s" % [n, line])
-	check(tray.replace("{approved}", "0") == "Stamps on record: 0. Plus one." and tray.replace("{approved}", "1") == "Stamps on record: 1. Plus one.", "copy: Empty Tray line for 0 and 1 approvals, exact")
+	# MIGRATED (Direction B1.3b, logged): files may approve themselves, so the count is of approvals, not stamps.
+	check(tray.replace("{approved}", "0") == "Approvals on record: 0. Plus one." and tray.replace("{approved}", "1") == "Approvals on record: 1. Plus one.", "copy: Empty Tray line for 0 and 1 approvals, exact")
 	var mira: Dictionary = content["citizens"]["named"][0]
 	var notes: Array = mira["requests_by_day"]
 	check(String(mira["id"]) == "mira" and String(notes[1]["note"]) == "Same desk as last time. Good. I keep dreaming of the old river. Something kinder, please." and String(notes[1]["request"]) == "dream_sleep", "copy: Mira's day-2 note verbatim, still on the dream request")
@@ -10459,6 +10464,224 @@ func _without_pay(entry: Dictionary) -> Dictionary:
 	out.erase("auto")
 	(out["delta"] as Dictionary).erase("clock")
 	return out
+
+
+## Every line a file that approved itself can lead to is true: nobody signed, stamped or chose it (Direction B1.3b).
+func _test_auto_words() -> void:
+	var lines: Array[String] = []
+	for lv: Dictionary in (content["glass"]["levels"] as Dictionary).values():
+		for l: String in (lv["approved"] as Dictionary).values():
+			lines.append(l)
+		lines.append(String(lv["died"]))
+	for who: Dictionary in content["citizens"]["named"]:
+		for l: String in who["glass_after_approval"] + who["summary_approved"] + [who["glass_death"], who["summary_death"]]:
+			lines.append(l)
+	var e: Dictionary = content["endings"]
+	lines.append(String(e["recap"]["files"]))
+	lines.append(String(e["recap"]["late_change"]["line"]))
+	for l: String in (e["recap"]["ending_lines"] as Dictionary).values():
+		lines.append(l)
+	for l: String in e["recap"]["named_fate"]["by_wear"] + [e["recap"]["named_fate"]["gone"]]:
+		lines.append(l)
+	lines.append(String(content["shifts"]["summary"]["files"]))
+	var claims := RegEx.create_from_string("(?i)\\byou (signed|stamp|stamped|approve|approved|chose|let|gave)\\b|\\byour (stamp|signature|approval)\\b|\\bstamps on record\\b")
+	var untrue: Array[String] = []
+	for l in lines:
+		if claims.search(l) != null:
+			untrue.append(l)
+	check(lines.size() > 45 and untrue.is_empty(), "file timer: no line after an approval says the clerk made it (%d lines, untrue: %s)" % [lines.size(), untrue])
+	for en: Dictionary in e["endings"]:
+		check(not String(en["text"]).contains("Every approval buys"), "file timer: ending %s: only an approval you stamp buys time" % en["id"])
+
+
+## Direction B1.3b: the fuse on the desk. It starts when the file has landed, waits under every card, warns without
+## colour or motion, and an unstamped file goes down the same path as a stamped one, with its own words.
+func _test_desk_file_timer() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.set_process(false)  # this test burns the fuse itself, never the machine's speed
+	desk.sim = ShiftSim.new(Content.load_all(), 7)
+	desk._show_intro()
+	var limit: float = desk.sim.file_seconds()
+	check(desk.shown_card().contains("A file left too long approves itself."), "desk timer: shift 1's welcome says so")
+	desk._burn_fuse(9999.0)
+	check(desk.sim.history.is_empty() and not desk._fuse.visible, "desk timer: nothing burns under the intro card")
+	desk._begin_cases()
+	desk._burn_fuse(9999.0)
+	check(desk.sim.history.is_empty() and not desk._fuse.visible, "desk timer: nothing burns while the file slides in")
+	desk._card_tween.custom_step(5.0)
+	desk._burn_fuse(0.0)
+	check(desk._fuse.visible and desk._fuse.left == 1.0 and not desk._fuse.words.visible, "desk timer: a landed file has its whole fuse, no warning yet")
+	desk._peek()
+	desk._burn_fuse(limit * 0.5)
+	check(is_equal_approx(desk._fuse.left, 0.5) and not desk._fuse.short, "desk timer: it burns on during a look into the Glass")
+	# The guard's own test (under the real cards no file is open). A card over the file: no time passes, and what was left is still there afterwards.
+	desk._overlay.visible = true
+	desk._burn_fuse(9999.0)
+	desk._overlay.visible = false
+	desk._burn_fuse(0.0)
+	check(desk.sim.history.is_empty() and is_equal_approx(desk._fuse.left, 0.5), "desk timer: a card over the file stops it")
+	var soon := float(content["shifts"]["conveyor"]["soon_seconds"])
+	desk._burn_fuse(limit * 0.5 - soon)
+	await process_frame
+	var words: Label = desk._fuse.words
+	check(words.is_visible_in_tree() and words.text != "" and not RegEx.create_from_string("[0-9]").search(words.text), "desk timer: the last %d s say so in words, without counting ('%s')" % [soon, words.text])
+	check(desk._fuse.LINE_SHORT > desk._fuse.LINE * 1.5 and desk._fuse.RISE + desk._fuse.LINE_SHORT / 2.0 <= GameSkin.PAD, "desk timer: the line grows thick, inside the card's padding")
+	# It runs out: the same consequence as a hand-made approval on a twin run, except the pay.
+	var twin := ShiftSim.new(Content.load_all(), 7)
+	twin.start_shift()
+	twin.peek_glass()
+	var by_hand := twin.decide(twin.cases[0], "approve")
+	var clock: String = desk.shown_clock()
+	desk._hide_clock_tick()  # the look's own price
+	desk._burn_fuse(soon)
+	var e: Dictionary = desk.sim.history[-1]
+	check(desk.sim.history.size() == 1 and bool(e["auto"]) and _without_pay(e) == _without_pay(by_hand) and desk.case_index == 1, "desk timer: a file past its time approves itself and the next one comes")
+	check(desk.shown_clock() == clock and desk.shown_clock_tick() == "", "desk timer: no pay and no pay tick")
+	check(desk._file_ghost.visible and desk._stamp_mark.text == desk.sim.stamp_mark("approve") and desk._approve.scale == Vector2.ONE, "desk timer: the file inks itself, no button is pressed")
+	check(desk._citation.visible and desk._citation_text.get_parsed_text().contains(desk.sim.auto_line(e, bool(e["cited"]))), "desk timer: the slip says what happened (%s)" % desk._citation_text.get_parsed_text())
+	check(not desk._fuse.visible, "desk timer: the next file has no fuse yet")
+	# A key meant for the old file must not stamp the new one.
+	check(desk.handle_key(KEY_D) and desk.sim.history.size() == 1, "desk timer: a late D does not stamp the next, unread file")
+	desk._burn_fuse(desk.LATE_STAMP + 0.01)
+	desk.handle_key(KEY_D)
+	check(desk.sim.history.size() == 2 and not bool(desk.sim.history[1]["auto"]) and not desk._citation_text.get_parsed_text().contains("approved itself"), "desk timer: half a second later the stamps work, and the slip is the stamp's own")
+	# The last file: the directive card says it, and a late press chooses nothing.
+	while desk.case_index < desk.sim.cases.size() - 1:
+		desk._stamp("approve")
+	desk._card_tween.custom_step(5.0)
+	desk._burn_fuse(9999.0)
+	var line: String = desk.sim.auto_line(desk.sim.history[-1], bool(desk.sim.history[-1]["cited"]))
+	check(line != "" and desk._overlay.visible and desk.shown_card().contains(line), "desk timer: the last file's words are on the directive card too")
+	var log_size: int = desk.sim.directive_log.size()
+	desk.finish_typing()
+	desk.handle_key(KEY_1)
+	check(desk.sim.directive_log.size() == log_size, "desk timer: a late press chooses no option")
+	desk._burn_fuse(9999.0)
+	check(desk.sim.history.size() == desk.sim.cases.size(), "desk timer: nothing burns under the directive card")
+	desk.handle_key(KEY_1)
+	desk._burn_fuse(9999.0)
+	check(desk.sim.directive_log.size() == log_size + 1 and desk.sim.history.size() == 4, "desk timer: then the options work, and nothing burns under the summary")
+	# Start over with a file open: no fuse, no lock and no old time in the new run.
+	desk._show_intro()
+	desk._begin_cases()
+	desk._card_tween.custom_step(5.0)
+	desk._burn_fuse(desk.sim.file_seconds() - 1.0)
+	check(desk._fuse.short, "desk timer: near the end again on shift 2")
+	desk._start_over()
+	desk._burn_fuse(9999.0)
+	check(not desk._fuse.visible and desk.sim.history.is_empty() and desk._late_stamp == 0.0, "desk timer: Start over begins with no fuse burning")
+	# A stamp button held down since the old file stamps nothing when it is let go, however late (QA).
+	desk._begin_cases()
+	desk._card_tween.custom_step(5.0)
+	await process_frame
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.position = desk._deny.get_global_rect().get_center()
+	press.global_position = press.position
+	press.pressed = true
+	root.push_input(press, true)
+	var held: bool = desk._deny.button_pressed or desk._deny.is_pressed() or desk._deny.get_draw_mode() == BaseButton.DRAW_PRESSED
+	desk._burn_fuse(9999.0)
+	desk._burn_fuse(desk.LATE_STAMP + 0.01)
+	var release: InputEventMouseButton = press.duplicate()
+	release.pressed = false
+	root.push_input(release, true)
+	check(held and not desk._deny.disabled and desk.sim.history.size() == 1, "desk timer: a held DENY let go late does not stamp the next file (held %s, %d stamped)" % [held, desk.sim.history.size()])
+	desk._start_over()
+	# An idle clerk's whole run ends on an ending card: no soft-lock, whatever the desk shows.
+	var guard := 0
+	while not desk._ending_sky.visible and guard < 400:
+		guard += 1
+		if desk._overlay.visible:
+			desk.finish_typing()
+			desk._burn_fuse(1.0)
+			desk.handle_key(KEY_1 if desk._overlay_buttons.get_child_count() > 1 else KEY_ENTER)
+		elif desk._conclude_tween != null:
+			desk._conclude_current()
+		else:
+			desk._card_tween.custom_step(5.0)
+			desk._burn_fuse(9999.0)
+	check(desk._ending_sky.visible and String(desk.sim.ending()["id"]) == "empty_desk", "desk timer: a clerk who never stamps reaches the Empty Desk (%d steps)" % guard)
+	# A dead clerk's desk burns nothing in the hold before the ending.
+	desk._start_over()
+	desk._begin_cases()
+	desk._card_tween.custom_step(5.0)
+	desk.sim.scores["clock"] = 0.5
+	desk._peek()
+	desk._burn_fuse(9999.0)
+	check(desk.sim.clock_empty() and desk.sim.history.is_empty() and not desk._fuse.visible, "desk timer: no file approves itself once the clerk is dead")
+	# On a real frame: the clamp keeps a long hitch (a hidden tab) from eating a file.
+	desk._start_over()
+	desk._begin_cases()
+	desk._card_tween.custom_step(5.0)
+	desk._process(9999.0)
+	check(desk.sim.history.is_empty() and is_equal_approx(desk.sim.file_time_left, limit - desk.FUSE_STEP_MAX), "desk timer: one long frame burns only %.1f s" % desk.FUSE_STEP_MAX)
+	await _fuse_room(desk)
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	frame.queue_free()
+	await process_frame
+	DirAccess.remove_absolute(settings_test_path)
+	GameSettings.load_saved()
+
+
+## The warning beside the file's number, the worst slip under the stamps and the fullest directive card fit at
+## 1280x720, at both text sizes, on every shift.
+func _fuse_room(desk: Control) -> void:
+	var worst := _worst_case_file(String(content["citizens"]["named"][0]["id"]), desk._file_text.get_theme_font("bold_font"), GameSkin.FILE_FONT)
+	var words_ok := true
+	var slips_ok := true
+	var cards_ok := true
+	desk.sim = ShiftSim.new(content, 7)
+	desk.sim.flags["code_copied"] = true
+	for day in SLICE_DAYS:
+		desk._show_intro()
+		desk._begin_cases()
+		_keep_clerk_alive(desk.sim)
+		var rules: Array = desk.sim.shift["rules"]
+		var entry := {"day": desk.sim.day, "verdict": "approve", "cited": true, "auto": true, "broken": rules.map(func(r: Dictionary) -> String: return String(r["id"])), "name": worst["name"]}
+		desk.sim.cases[0] = worst
+		for large: bool in [false, true]:
+			GameSettings.large_text = large
+			desk._show_case()
+			desk._card_tween.custom_step(5.0)
+			desk.sim.file_time_left = 5.0
+			desk._update_fuse()
+			for cited: bool in [true, false]:
+				desk._show_citation(desk.sim.citation(entry) if cited else {}, 12, desk.sim.auto_line(entry, cited))
+				await process_frame
+				await process_frame
+				var h: float = desk._citation.get_combined_minimum_size().y
+				slips_ok = _check_soft(h <= desk._citation_holder.size.y, "auto slip: day %d %s %s (%.0f px of %.0f)" % [desk.sim.day, "cited" if cited else "plain", "large" if large else "normal", h, desk._citation_holder.size.y]) and slips_ok
+			var t: RichTextLabel = desk._file_text
+			var number_w := t.get_theme_font("bold_font").get_string_size("FILE 8 / 8", HORIZONTAL_ALIGNMENT_LEFT, -1, t.get_theme_font_size("bold_font_size")).x
+			var w: Rect2 = desk._fuse.words.get_rect()
+			words_ok = _check_soft(desk._fuse.short and w.position.x > number_w + 8.0 and w.end.x <= t.size.x + 0.5 and w.end.y <= 2.0 * t.get_line_offset(1), "fuse words: day %d %s (%s, file text %.0f px)" % [desk.sim.day, "large" if large else "normal", w, t.size.x]) and words_ok
+		desk.case_index = desk.sim.cases.size()
+		desk.sim.history.append(entry)
+		for doomed: bool in [false, true]:
+			desk.sim.scores["clock"] = 1.0 if doomed else 50.0
+			for large: bool in [false, true]:
+				GameSettings.large_text = large
+				desk._show_directive()
+				await process_frame
+				await process_frame
+				var ct: RichTextLabel = desk._overlay_text
+				var card: Rect2 = desk._overlay.get_global_rect()
+				var ok := ct.get_content_height() <= ct.size.y and Rect2(Vector2.ZERO, Vector2(1280, 720)).encloses(card)
+				for b: Button in desk._overlay_buttons.get_children():
+					ok = ok and card.encloses(b.get_global_rect())
+				cards_ok = _check_soft(ok, "auto directive card: day %d doomed %s %s (%.0f px of %.0f, card %s)" % [desk.sim.day, doomed, "large" if large else "normal", ct.get_content_height(), ct.size.y, card]) and cards_ok
+		GameSettings.large_text = false
+		desk.sim.history.pop_back()
+	check(words_ok, "desk timer: the warning stands clear of the file's number and the portrait, both text sizes")
+	check(slips_ok, "desk timer: the longest slip with the timer's words fits its reserved space")
+	check(cards_ok, "desk timer: the fullest directive card fits, buttons and all")
 
 
 ## Files that time out must not make a safer or impossible game (floors set by the 2026-12-23 panel, B1.3a).
