@@ -3917,8 +3917,6 @@ func _test_desk_stamp_sound() -> void:
 	await process_frame
 
 
-## 2D art pass slice 1: the stamp mark lands squashed and the file area shakes, on FIXED offsets, without ever
-## moving or disabling the stamp buttons; Start over (_show_intro, the button's last step) stops it at rest.
 ## Direction B1.5: the stamp lands. Hit-pause and shake grow with the years moved; a named face ages on the approved
 ## file while the next one waits; a stamp input in that time only brings the next file.
 func _test_desk_slam() -> void:
@@ -3975,8 +3973,8 @@ func _slam_ageing(desk: Control, dies: bool) -> void:
 		desk._begin_cases()
 		while not bool(desk.sim.cases[desk.case_index]["named"]):
 			desk._stamp("deny")
+		var hers: Dictionary = desk.sim.cases[desk.case_index]
 		if dies:
-			var hers: Dictionary = desk.sim.cases[desk.case_index]
 			desk.sim.named_years["mira"] = 0.1
 			hers["years_left"] = 0.1
 		desk._show_case()
@@ -3986,12 +3984,21 @@ func _slam_ageing(desk: Control, dies: bool) -> void:
 		var glass: CitizenPortrait = desk._glass_portrait
 		desk._stamp("approve")
 		var n: int = desk.sim.history.size()
+		var left: String = desk.sim.years_line(hers, desk.sim.years_after(hers, "approve"))
 		check(ghost.dead == dies and desk._ageing and ghost.is_ageing() and glass.is_ageing() and is_equal_approx(glass.shown, before) and is_equal_approx(ghost.wear, desk.sim.named_wear("mira")), "%s: her face starts to age on the file and in the Glass" % at)
 		desk._card_tween.custom_step(desk.SLAM_TIME + desk.AGE_TIME * 0.9)
 		check(desk._file_card.modulate.a == 0.0, "%s: the next file waits for her" % at)
 		if hurry:
+			desk._late_stamp = 0.1  # as after her file approved itself
+			var other := press.duplicate()
+			other.ctrl_pressed = true
+			for e: InputEvent in [press.duplicate(), other]:
+				desk._input(e)
+				check(desk._ageing and desk.sim.history.size() == n, "%s: neither a late press nor Ctrl+A cuts the ageing short" % at)
+				desk._late_stamp = 0.0
 			Input.parse_input_event(press.duplicate())
 			Input.flush_buffered_events()
+			check(desk.ghost_years()["line"] == left, "%s: and her years are down to what is left" % at)
 			check(desk.sim.history.size() == n and not desk._ageing and not ghost.is_ageing(), "%s: a stamp key ends the ageing and stamps nothing" % at)
 			desk._card_tween.custom_step(desk.SLIDE_TIME + 0.01)
 			check(desk._file_card.modulate.a == 1.0, "%s: and the next file is there at once" % at)
@@ -4043,6 +4050,8 @@ func _test_desk_away() -> void:
 	await process_frame
 
 
+## 2D art pass slice 1: the stamp mark lands squashed and the file area shakes, on FIXED offsets, without ever
+## moving or disabling the stamp buttons; Start over (_show_intro, the button's last step) stops it at rest.
 func _test_desk_shake() -> void:
 	var rand_free := true
 	for f in DirAccess.get_files_at("res://scripts/ui"):
@@ -7160,6 +7169,7 @@ func _test_desk_clock_live() -> void:
 	check(desk.shown_clock() == desk.sim.clock_label() and desk.shown_clock() != "Your account: 200 CC", "desk clock: an APPROVE pays into the number (%s)" % desk.shown_clock())
 	check(desk.shown_clock_tick() == "+" + desk.sim.clock_amount(pay), "desk clock: an APPROVE ticks its pay (%s)" % desk.shown_clock_tick())
 	await process_frame
+	desk._clock_tween.custom_step(0.25)  # MIGRATED (Direction B1.5, 2026-12-25): where it comes to rest; it rises 6 px, so a fast first frame failed here
 	var tick: Rect2 = desk._clock_tick.get_global_rect()
 	check(tick.end.y <= desk._rules_text.get_parent().get_global_rect().position.y + 0.5 and absf(tick.end.x - desk._clock.get_global_rect().end.x) < 1.0, "desk clock: the tick sits under the number, above the rules (%s)" % tick)
 	desk._clock_tween.custom_step(10.0)
@@ -7187,6 +7197,7 @@ func _test_desk_clock_live() -> void:
 	# Shift 5: yesterday's words until the first touch, then the account turns out to be years.
 	_desk_to_day(desk, 42, 5)
 	desk._begin_cases()
+	desk._roll_clock_tween.custom_step(10.0)  # MIGRATED (Direction B1.5, 2026-12-25): read at the end of its count
 	var was: String = desk.shown_clock()
 	check(was.begins_with("Your account: ") and desk._glass_btn.text.contains("-20 CC"), "desk clock: shift 5 opens in yesterday's credits (%s)" % was)
 	desk._touch_file()
@@ -7194,9 +7205,25 @@ func _test_desk_clock_live() -> void:
 	desk._show_intro()
 	_desk_to_day(desk, 42, 5)
 	desk._begin_cases()
+	desk._roll_clock_tween.custom_step(10.0)  # MIGRATED, as above
 	was = desk.shown_clock()
 	desk._stamp("approve")
 	check(desk.shown_clock_tick().begins_with(was) and desk.shown_clock_tick().contains("+") and desk.shown_clock_tick().ends_with("years"), "desk clock: a stamp hotkey on the untouched file keeps the old words beside the pay (%s)" % desk.shown_clock_tick())
+	# Touched while the number still counts: the old words show the true number, not one on the way.
+	desk._show_intro()
+	_desk_to_day(desk, 42, 5)
+	desk._begin_cases()
+	desk._peek()
+	desk._roll_clock_tween.custom_step(0.1)
+	was = desk.sim.clock_label(desk._file_level())
+	check(desk.shown_clock() != was, "desk clock: mid-count (the next check is not vacuous)")
+	desk._touch_file()
+	check(desk.shown_clock_tick() == was, "desk clock: a touch mid-count keeps the true old number (%s / %s)" % [desk.shown_clock_tick(), was])
+	desk._show_intro()
+	_desk_to_day(desk, 42, 5)
+	desk._begin_cases()
+	was = desk.sim.clock_label(desk._file_level())
+	desk._stamp("approve")
 	# The look that kills right after the relabel: no "Your account: 16 CC" left beside "0.0" (simulated playtest 2026-12-23).
 	var left: float = desk.sim.scores["clock"]
 	desk.sim.scores["clock"] = 0.8

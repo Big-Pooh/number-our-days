@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The stamp lands. The more years an approval takes, the longer the mark holds still and the harder the desk shakes. Mira's portrait is bigger, and when you approve her request you watch her face age on the file, over a second, before the next file comes (a stamp key or click skips ahead without stamping anything). Your account now counts to its new number instead of jumping. On desktop, the fuse waits while the game's window is not in front.
 - Some citizens now know the price and ask anyway. From shift 2, most shifts bring one file that says "Today's rules do not cover this file.", with the citizen's own words. Neither stamp is right or wrong, nobody cites you, and they do not have many years to spend. Approve and you are paid; deny and the desk reminds you that they had said yes.
 - You choose how long a file waits: "File timer: on / slow / off" on the start screen, or press C at any time. Slow gives twice the time; off means no file ever approves itself. The choice is kept, and shift 1's welcome says what is true for it.
 - Files no longer wait for ever. A fuse burns along the top of each file (a minute on shift 1, less later); near the end it grows thick and warns you, and when it runs out the file approves itself: everything an approval does, but no pay for you. It stops under every card, and a late key or click never stamps the next file. Shift 1's welcome says so.

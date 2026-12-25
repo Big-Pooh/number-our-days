@@ -136,6 +136,15 @@ Allowed by the backlog item and the Direction B rule: a consent file (case key "
 New: `_test_consent` (every other file has exactly one right verdict; no extra rng; words per level), `_test_desk_consent`.
 Golden (allowed): compliance -6 on all three plans (one consent file on each of six shifts earns none); kind_rebel also denies more of them, so clock 4.55 -> 2.15 and planet lower. Endings unchanged.
 
+## Direction B1.5: migrated checks (2026-12-25)
+Under the owner's Direction B rule (checks that pin the old loop may be migrated, intent kept). Each carries a MIGRATED comment; none compares less than before:
+- The clock number now counts for 0.6 s: checks that read it end the count first (`_roll_clock_tween.custom_step`), then compare as before (`==`). Added: right after the stamp it still shows the old number.
+- Mira's stamped file: "keeps her pre-stamp face" reads `shown` (the drawn wear) as the stamp comes down; `wear` is already the sim's.
+- Her years tick down over her ageing (SLAM_TIME + AGE_TIME), and her file leaves AGE_TIME later: two waits are longer on her file only.
+- Shake strength: the source check now names the years-scaled strength, plus SHAKE_LIVING < SHAKE_DEAD. The behaviour is tested in `_test_desk_slam`.
+- The pay tick's place is measured at rest (it rises 6 px; a fast first frame failed the old check, on dev too).
+New: `_test_desk_slam`, `_test_desk_away`. No golden change.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.

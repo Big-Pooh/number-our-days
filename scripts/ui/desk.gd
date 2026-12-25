@@ -296,14 +296,16 @@ func _input(event: InputEvent) -> void:
 	if not _ageing or _overlay.visible:
 		return
 	var aimed := false
-	if event is InputEventKey:
-		aimed = (event as InputEventKey).keycode in [KEY_APPROVE, KEY_DENY]
-	else:
-		var at := (event as InputEventMouseButton).position
+	var k := event as InputEventKey
+	var m := event as InputEventMouseButton
+	if k:
+		aimed = k.keycode in [KEY_APPROVE, KEY_DENY] and not (k.ctrl_pressed or k.meta_pressed or k.alt_pressed)
+	elif m.button_index == MOUSE_BUTTON_LEFT:
+		var at := m.position
 		aimed = _approve.get_global_rect().has_point(at) or _deny.get_global_rect().has_point(at)
 	if aimed:
 		get_viewport().set_input_as_handled()
-		if not event.is_echo():
+		if not event.is_echo() and _late_stamp <= 0.0:  # a press just after the file approved itself was meant for that file
 			_end_ageing()
 
 
@@ -975,6 +977,8 @@ func _end_ageing() -> void:
 	_ageing = false
 	_ghost_portrait.finish_ageing()
 	_glass_portrait.finish_ageing()
+	if _tick_tween and _tick_tween.is_valid():
+		_tick_tween.custom_step(SLAM_TIME + AGE_TIME)  # her years are down too
 	_stamp_mark.scale = Vector2.ONE
 	_stamp_mark.modulate.a = 1.0
 	_ghost_tween.kill()
@@ -1599,7 +1603,7 @@ func _touch_file() -> void:
 	if was != "" and case_index < sim.cases.size():
 		var before := _file_text.get_parsed_text()
 		_file_text.text = _file_bb(sim.cases[case_index])
-		var old_clock := _clock.text
+		var old_clock := sim.clock_label(was)  # the true number, even while the shown one still counts
 		_update_status()
 		if not sim.clock_in_years(was) and sim.clock_in_years():  # their own account was years all along
 			_show_clock_note(old_clock, C_RECAP, CLOCK_RELABEL_HOLD)
