@@ -151,6 +151,13 @@ Under the owner's Direction B rule; none compares less than before:
 - "The directive card silences the heartbeat": a flatline still sounding from that shift is played out first (the card now lets it end); a heartbeat must still be silent.
 New: `_test_desk_last_beat`. No golden change.
 
+## Direction B1.2b: migrated checks (2026-12-25)
+Allowed by the Direction B rule; intent kept, none looser (code reviewer and QA agree):
+- Denied lines (consequence sweep, spared, Glass denials, carry-over): one line per level became five in turn on shifts 1-4, so the expected line comes from `_denied_want`, which counts the run's earlier denials itself; still an exact match. Consent files and Nell have their own exact line.
+- Fit checks (the longest Glass line with a denied line, three tests; the stamp line's width): now use every or the longest denied line.
+New: `_test_denied_lines_vary`, `_test_clerk_death_words`; the large-text ending test also covers the fullest Empty Desk card; `_test_auto_words` scans its vents line.
+No golden change.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.

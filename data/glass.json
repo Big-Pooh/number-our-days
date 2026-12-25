@@ -1,5 +1,5 @@
 {
-  "_doc": "Glass vignettes, by calibration level id (data/calibration.json). When the clerk peeks: if they approved an unnamed citizen's file earlier this shift, the Glass shows the latest such file's outcome from approved[<request id>] ({name} = that citizen). Otherwise it shows idle line (day - 1) % count, where the idle lines are the level's calibration.json glass_peek followed by idle[] here. No randomness: the golden replay is unaffected. {name} and {glass} (the Glass's current label) are filled in. Lines at 'none' and 'retired' hint; they never state the twist. denied: one line per level (denied_more: more of them, taken in turn over the run's denials so the same line does not follow every DENY; consent files skipped; missing = denied every time; no years, life or death wording at 'none' and 'retired'), denied_consent: the same line for a citizen who knew the price and asked anyway (missing = denied), shown UNDER the peek line when the latest unnamed decision (this shift, else the previous one) was a denial ({name} = that citizen); never replaces the peek line. died: one line per level for the consequence of an approval that spent an unnamed citizen's last years (ShiftSim.consequence_line), worded no further than that level's stamp mark (Retired / Concluded / Dead); at 'none' and 'retired' it never states the twist. spared: from level years on, replaces denied in the line under the stamp (ShiftSim.consequence_line) when the denied file's approval would have spent that unnamed citizen's last years; keyed by shift number (a shift without a key keeps denied); stamp only, never in the Glass, and never for a cameo such as Nell Lark. yesterday_cue: put in front of a peek or denied line that is about a citizen decided on the PREVIOUS shift (the first peek of a shift), so the player knows it is yesterday's stamp. button: the Glass button's words ({glass} = the Glass noun, {left} = the count below; ShiftSim.glass_button_label; missing or empty, or no count = 'Look into the {glass}  (G)'). peeks_left: the count while a look is left ({n} = looks left this shift, always 1 before the one peek: the wording does not pluralise, reword it if a shift ever gets more looks; ShiftSim.glass_peeks_left_label; missing or empty = no count). peeks_spent: the count once the shift's look is spent, e.g. \"seen today\" (missing or empty = peeks_left with {n} = 0). Worded as an invitation, not a resource to hoard (daily panel 2026-12-12).",
+  "_doc": "Glass vignettes, by calibration level id (data/calibration.json). When the clerk peeks: if they approved an unnamed citizen's file earlier this shift, the Glass shows the latest such file's outcome from approved[<request id>] ({name} = that citizen). Otherwise it shows idle line (day - 1) % count, where the idle lines are the level's calibration.json glass_peek followed by idle[] here. No randomness: the golden replay is unaffected. {name} and {glass} (the Glass's current label) are filled in. Lines at 'none' and 'retired' hint; they never state the twist. denied: one line per level (denied_more: more of them, taken in turn over the run's denials so the same line does not follow every DENY; consent files skipped; missing = denied every time; no years, life or death wording at 'none' and 'retired'), denied_consent: the same line for a citizen who knew the price and asked anyway (missing = denied), denied_cameo: instead of a drawn line for a recurring cameo (Nell is nine: no Garden lines), shown UNDER the peek line when the latest unnamed decision (this shift, else the previous one) was a denial ({name} = that citizen); never replaces the peek line. died: one line per level for the consequence of an approval that spent an unnamed citizen's last years (ShiftSim.consequence_line), worded no further than that level's stamp mark (Retired / Concluded / Dead); at 'none' and 'retired' it never states the twist. spared: from level years on, replaces denied in the line under the stamp (ShiftSim.consequence_line) when the denied file's approval would have spent that unnamed citizen's last years; keyed by shift number (a shift without a key keeps denied); stamp only, never in the Glass, and never for a cameo such as Nell Lark. yesterday_cue: put in front of a peek or denied line that is about a citizen decided on the PREVIOUS shift (the first peek of a shift), so the player knows it is yesterday's stamp. button: the Glass button's words ({glass} = the Glass noun, {left} = the count below; ShiftSim.glass_button_label; missing or empty, or no count = 'Look into the {glass}  (G)'). peeks_left: the count while a look is left ({n} = looks left this shift, always 1 before the one peek: the wording does not pluralise, reword it if a shift ever gets more looks; ShiftSim.glass_peeks_left_label; missing or empty = no count). peeks_spent: the count once the shift's look is spent, e.g. \"seen today\" (missing or empty = peeks_left with {n} = 0). Worded as an invitation, not a resource to hoard (daily panel 2026-12-12).",
   "yesterday_cue": "Yesterday: ",
   "button": "Look into the {glass}: {left}  (G)",
   "peeks_left": "{n} look today",
@@ -25,10 +25,10 @@
       "denied_more": [
         "{name} folds the form very small and buys an ice cream instead.",
         "{name} waves at the shop window, and at what is still in it.",
-        "{name} tells the tram driver all about you. The driver rings the bell.",
-        "{name} sits by the fountains and starts on a new form. Nobody minds."
+        "{name} tells the tram driver about you. The driver rings the bell.",
+        "{name} sits by the fountains and starts on a new form, whistling."
       ],
-      "denied_consent": "{name} stands at the shop window, the form still in one hand. The dome hums. They do not.",
+      "denied_consent": "{name} stands at the shop window, form in hand. The dome hums. They do not.",
       "died": "{name} boards the Garden tram in a Retirement ribbon, waving goodbye to the shop windows."
     },
     "retired": {
@@ -47,12 +47,13 @@
       },
       "denied": "{name} goes home without, and skips the Garden tram one more day.",
       "denied_more": [
-        "{name} goes home without. Somebody has kept their place at the table.",
+        "{name} goes home to supper. Somebody kept their place at the table.",
         "{name} gets off two stops before the Garden, grumbling.",
-        "{name} goes home without, and is asked twice whether they are feeling well.",
-        "A Garden attendant moves {name} from today's list to tomorrow's."
+        "{name} goes home without, and is asked twice if they are well.",
+        "{name} waves at a Garden attendant, who turns the page."
       ],
       "denied_consent": "{name} sits at the Garden tram stop and lets three trams go by.",
+      "denied_cameo": "{name} goes home without, and does not look back.",
       "died": "{name}'s file is Concluded. They ride the Garden tram before the purchase is even unwrapped."
     },
     "years": {

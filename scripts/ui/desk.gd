@@ -84,6 +84,7 @@ const EMBLEM_LINE_FONT := 28  ## the ending text's blank line under the title, w
 const ROLL_MIN_H := 120.0  ## the ending card's roll call takes the room the ending text leaves, at least this
 const ROLL_ROOM_LARGE := 160.0  ## at large text the words around a longer roll call leave it this much (title and ~5 rows)
 const ROLL_FONT := GameSkin.ROLL_FONT
+const OPENING_FONT := 26  ## the clerk's own death (roll_call.by_ending opening): the biggest words on its card, at either text size
 const NAMED_FONT := GameSkin.NAMED_FONT
 const ROLL_COLUMNS := 2  ## 2 since Ending polish (d): "Name of District 7  -  55.0 Years of Life taken  -  Dead" wrapped in 3
 const ROLL_COLUMN_GAP := 40  ## px kept free right of every column but the last, so two names in a row never read as one
@@ -2179,7 +2180,7 @@ func _show_roll_call(rc: Dictionary) -> void:
 		_roll_named.visible = false
 		return
 	var opening := String(rc.get("opening", ""))
-	var txt := "[center][b]%s[/b]\n[/center]" % _bb_escape(opening) if opening != "" else ""
+	var txt := "[center][b][font_size=%d]%s[/font_size][/b]\n[/center]" % [OPENING_FONT, _bb_escape(opening)] if opening != "" else ""
 	txt += "[center][b]%s[/b][/center]\n" % _bb_escape(String(rc["title"]))
 	var lines: Array = rc["lines"]
 	var dead: Array = rc.get("dead", [])

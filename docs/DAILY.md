@@ -2,6 +2,21 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-25 — merged dev → main (3435 checks passing; web version played automatically to an ending, no errors)
+
+### The stamp lands, and someone asks you to say yes
+- From shift 2, most shifts bring one citizen who knows the price and asks anyway. No rule covers them; neither stamp is right.
+- An approval now lands with weight: the more years it takes, the harder it hits, Mira's face ages on her file, and your account counts instead of jumping. The last stamp of a shift is no longer hidden by the Board's directive.
+- New tonight: if your own clock runs out, the ending says so first, in its biggest words: "You died at your desk, on shift N." People you turn down no longer all go home "humming anyway".
+- The planned change to the clock numbers was dropped: every setting tried broke a safeguard, for a gain a player would not notice.
+- Sound has still not been judged by ears.
+
+### Panel summary (full notes: docs/panel/2026-12-25.md)
+- SIMULATED playtest (one computer-played run, not a human verdict): shift 2 bored, 3 confused, 4 moved and tense, 5 tense. Death was seen coming, and "already stamped" hit.
+- Still weak: saying no to someone who asked knowingly costs you only words, and those files are hard to tell from ordinary ones.
+- Decided for you: in the next milestone such a "no" will earn the resistance's trust; a night at home will never make you safe.
+- Next: the B1.6 gate, a simulated run that judges whether the stamp now has stakes.
+
 ## 2026-12-24 — merged dev → main (3294 checks passing; web version played automatically to an ending, no errors)
 
 ### Files no longer wait for you (B1.3, the conveyor timer, complete)

@@ -485,7 +485,7 @@ func glass_peek_line() -> String:
 ## its consequence). entry = a decide() history entry of TODAY. Named: her Glass line after an approval
 ## (named_glass_line; her death line once the approval spent her last years), her denial line
 ## (_named_denied_line) after a denial. Unnamed: data/glass.json levels.<today>.approved[request] after an approval, .died when
-## that approval spent their last years (entry.killed; worded no further than the stamp mark), .denied
+## that approval spent their last years (entry.killed; worded no further than the stamp mark), _denied_text
 ## after a denial, or .spared[<the entry's day>] when that denial saved their life (entry.spared; shift 5 on;
 ## here only, never in the Glass). A consent file: data/citizens.json consent.after[verdict]. "" for a concluded file or missing data. Pure, no rng. Reads today's level and her
 ## current wear, so call it right after decide() (as the desk does).
@@ -526,7 +526,7 @@ func glass_denied_line() -> String:
 
 ## An unnamed citizen's raw line after a DENY, at TODAY's level (data/glass.json): denied and denied_more in turn,
 ## by how many such denials came before this one in the run, so one line does not follow every DENY; a consent file
-## has denied_consent and takes no turn. "" when the level has no denied line. Pure, no rng.
+## has denied_consent and takes no turn; a cameo takes her turn but reads denied_cameo where there is one. "" when the level has no denied line. Pure, no rng.
 func _denied_text(entry: Dictionary) -> String:
 	var vg: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {})
 	var first := String(vg.get("denied", ""))
@@ -541,7 +541,8 @@ func _denied_text(entry: Dictionary) -> String:
 			break
 		if h["verdict"] == "deny" and not bool(h.get("named", false)) and not bool(h.get("consent", false)):
 			before += 1
-	return String(pool[before % pool.size()])
+	var drawn := String(pool[before % pool.size()])
+	return String(vg.get("denied_cameo", drawn)) if String(entry.get("cameo", "")) != "" else drawn
 
 
 ## data/glass.json yesterday_cue (e.g. "Yesterday: ") when the Glass line of `kind` ("approved" = the peek
@@ -1176,7 +1177,14 @@ func recap() -> Array[String]:
 	var extra := String(by_end.get(end_id, ""))
 	if extra != "":
 		out.append(extra.replace("{approved}", str(approved)).replace("{denied}", str(denied)))
-	var by_flag: Dictionary = rc.get("ending_flag_lines", {}).get(end_id, {})
+	out.append_array(_ending_flag_lines())
+	return out
+
+
+## This ending's own story-flag lines (data/endings.json recap.ending_flag_lines), in data order.
+func _ending_flag_lines() -> Array[String]:
+	var out: Array[String] = []
+	var by_flag: Dictionary = content["endings"].get("recap", {}).get("ending_flag_lines", {}).get(String(ending().get("id", "")), {})
 	for f: String in by_flag:
 		if bool(flags.get(f, false)):
 			out.append(String(by_flag[f]))
@@ -1235,9 +1243,12 @@ func doomed_line() -> String:
 
 
 ## Story-flag lines under the recap (data/endings.json recap.flag_lines), one per flag set, in data order.
+## None when the ending has its own flag line: the opened vents say what became of the code.
 ## Text only: these flags never decide an ending.
 func flag_recap() -> Array[String]:
 	var out: Array[String] = []
+	if not _ending_flag_lines().is_empty():
+		return out
 	var fl: Dictionary = content["endings"].get("recap", {}).get("flag_lines", {})
 	for f: String in fl:
 		if bool(flags.get(f, false)) and String(fl[f]) != "":
