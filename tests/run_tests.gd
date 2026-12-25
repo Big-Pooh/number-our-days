@@ -112,6 +112,8 @@ func _run() -> void:
 	_test_sealed_room_pure()
 	await _test_desk_sealed_room()
 	await _test_desk_shake()
+	await _test_desk_slam()
+	await _test_desk_away()
 	await _test_desk_hover_tilt()
 	await _test_desk_file_outline()
 	await _test_glass_button_contrast()
@@ -1554,6 +1556,8 @@ func _test_desk_polish() -> void:
 	check(not String(desk.sim.cases[1]["name"]).contains("["), "test data: case name holds no '[' (so the displayed-text match below is never looser than the raw one)")
 	check(desk.shown_file().contains(String(desk.sim.cases[1]["name"])), "next file is ready at once (sim is not delayed)")
 	check(desk._file_card.position.x > 0.0, "next file slides in after a stamp")
+	if desk._ageing:  # MIGRATED (Direction B1.5, 2026-12-25): a named citizen's file rests while her face ages
+		await create_timer(desk.AGE_TIME).timeout
 	await _settle()
 	check(not desk._file_ghost.visible, "ghost is gone after the stamp animation")
 	check(desk._file_card.position == Vector2.ZERO and is_equal_approx(desk._file_card.modulate.a, 1.0), "next file rests in place after the stamp animation")
@@ -1796,7 +1800,8 @@ func _test_desk_mira() -> void:
 			check(not pr.intersects(desk._file_text.get_global_rect()), "her portrait does not cover the file text")
 			var before: float = desk._file_portrait.wear
 			desk._stamp("approve")
-			check(desk._ghost_portrait.visible and is_equal_approx(desk._ghost_portrait.wear, before), "stamped Mira file keeps her (pre-stamp) face as it slides away")
+			# MIGRATED (Direction B1.5, 2026-12-25): the face on the file is the pre-stamp one as the stamp comes down, then ages (was: never).
+			check(desk._ghost_portrait.visible and is_equal_approx(desk._ghost_portrait.shown, before), "stamped Mira file shows her pre-stamp face as the stamp comes down")
 			check(desk._glass_portrait.visible and is_equal_approx(desk._glass_portrait.wear, desk.sim.named_wear("mira")) and desk.sim.named_wear("mira") > before, "after approval the Glass shows her, more worn")
 			# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
 			check(desk.shown_glass() == desk.sim.named_glass_line("mira"), "Glass text after approving her comes from data")
@@ -3914,6 +3919,130 @@ func _test_desk_stamp_sound() -> void:
 
 ## 2D art pass slice 1: the stamp mark lands squashed and the file area shakes, on FIXED offsets, without ever
 ## moving or disabling the stamp buttons; Start over (_show_intro, the button's last step) stops it at rest.
+## Direction B1.5: the stamp lands. Hit-pause and shake grow with the years moved; a named face ages on the approved
+## file while the next one waits; a stamp input in that time only brings the next file.
+func _test_desk_slam() -> void:
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = ShiftSim.new(Content.load_all(), 7)
+	desk._show_intro()
+	desk._begin_cases()
+	desk._card_tween.custom_step(5.0)
+	var far := {}
+	var rest := {}
+	for years: float in [0.0, 1.0, 5.0, 9.0]:
+		desk._play_stamp("approve", "x", -1.0, false, false, years)
+		rest[years] = desk._ghost_extra
+		desk._shake_tween.custom_step(desk.SLAM_TIME + desk.SHAKE_STEP)
+		far[years] = desk._shake.position.length()
+	desk._play_stamp("approve", "x", -1.0, true, false, 0.5)
+	desk._shake_tween.custom_step(desk.SLAM_TIME + desk.SHAKE_STEP)
+	check(rest[0.0] == 0.0 and rest[1.0] > 0.0 and rest[5.0] > rest[1.0] and is_equal_approx(rest[9.0], desk.PAUSE_MAX) and is_equal_approx(desk._ghost_extra, desk.PAUSE_MAX), "slam: the hit-pause grows with the years moved, up to a cap; a death takes it all (%s)" % rest)
+	check(far[0.0] > 0.0 and far[1.0] > far[0.0] and far[5.0] > far[1.0] and is_equal_approx(far[9.0], far[5.0]) and desk._shake.position.length() > far[9.0], "slam: so does the shake, always short of a death's (%s)" % far)
+	desk._play_stamp("approve", "x", -1.0, false, false, 5.0)
+	desk._ghost_tween.custom_step(desk.SLAM_TIME + 0.001)
+	desk._ghost_tween.custom_step(desk.PAUSE_MAX * 0.5)
+	check(desk._stamp_mark.scale.is_equal_approx(desk._squash_to) and desk._squash_to != Vector2.ONE and desk._file_ghost.position == Vector2.ZERO, "slam: in the pause the mark holds still where it landed")
+	GameSettings.reduced_motion = true
+	desk._play_stamp("approve", "x", -1.0, true, false, 5.0)
+	check(desk._ghost_extra == 0.0, "slam: no hit-pause with reduced motion")
+	GameSettings.reduced_motion = false
+	desk._clear_file()
+	# The real stamp hands over the years it moved, and the next file waits for the pause.
+	desk._show_case()
+	desk._card_tween.custom_step(5.0)
+	while bool(desk.sim.cases[desk.case_index]["named"]):
+		desk._stamp("deny")
+	var c: Dictionary = desk.sim.cases[desk.case_index]
+	var moved: float = desk.sim.years_left(c) - desk.sim.years_after(c, "approve")
+	desk._stamp("approve")
+	check(moved > 0.0 and is_equal_approx(desk._ghost_extra, minf(moved * GameSkin.PAUSE_PER_YEAR, desk.PAUSE_MAX)) and not desk._ageing, "slam: a stranger's approval pauses for its own years (%s)" % moved)
+	for dies: bool in [false, true]:
+		await _slam_ageing(desk, dies)
+	desk.queue_free()
+	await process_frame
+
+
+func _slam_ageing(desk: Control, dies: bool) -> void:
+	var at := "slam, she %s" % ("dies" if dies else "lives")
+	var press := InputEventKey.new()
+	press.keycode = KEY_A
+	press.pressed = true
+	for hurry: bool in [false, true]:
+		desk.sim = ShiftSim.new(Content.load_all(), 4242)
+		desk._show_intro()
+		desk._begin_cases()
+		while not bool(desk.sim.cases[desk.case_index]["named"]):
+			desk._stamp("deny")
+		if dies:
+			var hers: Dictionary = desk.sim.cases[desk.case_index]
+			desk.sim.named_years["mira"] = 0.1
+			hers["years_left"] = 0.1
+		desk._show_case()
+		desk._card_tween.custom_step(5.0)
+		var before: float = desk._file_portrait.shown
+		var ghost: CitizenPortrait = desk._ghost_portrait
+		var glass: CitizenPortrait = desk._glass_portrait
+		desk._stamp("approve")
+		var n: int = desk.sim.history.size()
+		check(ghost.dead == dies and desk._ageing and ghost.is_ageing() and glass.is_ageing() and is_equal_approx(glass.shown, before) and is_equal_approx(ghost.wear, desk.sim.named_wear("mira")), "%s: her face starts to age on the file and in the Glass" % at)
+		desk._card_tween.custom_step(desk.SLAM_TIME + desk.AGE_TIME * 0.9)
+		check(desk._file_card.modulate.a == 0.0, "%s: the next file waits for her" % at)
+		if hurry:
+			Input.parse_input_event(press.duplicate())
+			Input.flush_buffered_events()
+			check(desk.sim.history.size() == n and not desk._ageing and not ghost.is_ageing(), "%s: a stamp key ends the ageing and stamps nothing" % at)
+			desk._card_tween.custom_step(desk.SLIDE_TIME + 0.01)
+			check(desk._file_card.modulate.a == 1.0, "%s: and the next file is there at once" % at)
+			Input.parse_input_event(press.duplicate())
+			Input.flush_buffered_events()
+			check(desk.sim.history.size() == n + 1, "%s: the next press stamps it" % at)
+		else:
+			ghost._age_tween.custom_step(desk.SLAM_TIME)
+			ghost._age_tween.custom_step(desk.AGE_TIME * 0.4)
+			check(ghost.shown > before and ghost.shown < ghost.wear and (not dies or ghost.grey < 0.1), "%s: half way she is between the two, still in colour (%.2f)" % [at, ghost.shown])
+			ghost._age_tween.custom_step(desk.AGE_TIME)
+			check(is_equal_approx(ghost.shown, ghost.wear) and is_equal_approx(ghost.grey, 1.0), "%s: at the end she is as old as the sim says" % at)
+			desk._ghost_tween.custom_step(5.0)
+			check(not desk._ageing and not desk._file_ghost.visible, "%s: then the file leaves" % at)
+			var colour: Color = ghost._polys[4].color
+			check(dies == (is_equal_approx(colour.r, colour.g) and is_equal_approx(colour.g, colour.b)), "%s: her face has its colours only if she lives" % at)
+	desk._start_over()
+	check(not desk._ageing and not desk._glass_portrait.is_ageing(), "%s: Start over stops it" % at)
+	await process_frame
+
+
+## Direction B1.5: the fuse waits while the desktop window has no focus, and any key or click ends that wait too.
+func _test_desk_away() -> void:
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.set_process(false)
+	desk.sim = ShiftSim.new(Content.load_all(), 7)
+	desk._show_intro()
+	desk._begin_cases()
+	desk._card_tween.custom_step(5.0)
+	desk._notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+	check(not desk._away, "desk away: never on a headless run (nor on the web), which has no window to leave")
+	var key := InputEventKey.new()
+	key.keycode = KEY_X
+	key.pressed = true
+	for back: String in ["focus", "key"]:
+		var left: float = desk.sim.fuse_left()
+		desk._away = true
+		desk._burn_fuse(9999.0)
+		check(desk.sim.history.is_empty() and desk.sim.fuse_left() == left and desk._fuse.visible, "desk away: the fuse waits (%s)" % back)
+		if back == "focus":
+			desk._notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
+		else:
+			desk._input(key)
+		desk._burn_fuse(1.0)
+		check(desk.sim.fuse_left() < left, "desk away: it burns on after the %s" % back)
+	desk.queue_free()
+	await process_frame
+
+
 func _test_desk_shake() -> void:
 	var rand_free := true
 	for f in DirAccess.get_files_at("res://scripts/ui"):
@@ -3972,7 +4101,8 @@ func _test_desk_shake() -> void:
 		dead_max = maxf(dead_max, absf(desk._shake.position.x))
 	check(dead_max > normal_max + 0.5, "desk shake: a death shakes further (%s px) than a normal stamp's largest offset (%s px)" % [dead_max, normal_max])
 	var ps_src := FileAccess.get_file_as_string("res://scripts/ui/desk.gd")
-	check(ps_src.contains("_shake_desk(SLAM_TIME, SHAKE_DEAD if dead else 1.0)"), "desk shake: _play_stamp passes the death flag to the shake")
+	# MIGRATED (Direction B1.5, 2026-12-25): a living stamp shakes by the years it moved, always less than a death.
+	check(ps_src.contains("_shake_desk(SLAM_TIME, SHAKE_DEAD if dead else minf(1.0 + moved * GameSkin.SHAKE_PER_YEAR, SHAKE_LIVING))") and GameSkin.SHAKE_LIVING < GameSkin.SHAKE_DEAD, "desk shake: _play_stamp passes the death flag and the years to the shake")
 	desk._stop_shake()
 	desk.queue_free()
 	await process_frame
@@ -6442,7 +6572,8 @@ func _test_desk_visible_years() -> void:
 			var verdict := "approve" if desk.case_index % 2 == 0 else "deny"
 			var want: String = desk.sim.years_line(c, desk.sim.years_after(c, verdict))
 			desk._stamp(verdict)
-			await create_timer(desk.TICK_TIME + 0.05).timeout
+			# MIGRATED (Direction B1.5, 2026-12-25): on a named citizen's file the years go down beside her ageing face, over AGE_TIME.
+			await create_timer((desk.SLAM_TIME + desk.AGE_TIME if desk._ageing else desk.TICK_TIME) + 0.05).timeout
 			await process_frame  # timers fire before tweens: after one slow frame (building a music phrase takes ~70 ms) the tick is still a step behind
 			var ghost: String = desk.ghost_years()["line"]  # INTENT CHANGE (slice 1): exact, via the contract
 			if verdict == "approve":
@@ -7023,6 +7154,9 @@ func _test_desk_clock_live() -> void:
 	var pay: float = desk.sim.commission_for(desk.sim.cases[0])
 	var calm: float = heart.bpm
 	desk._stamp("approve")
+	# MIGRATED (Direction B1.5, 2026-12-25): the number counts there, so it is read at the end of its count.
+	check(desk.shown_clock() == "Your account: 200 CC", "desk clock: the number counts, it never jumps (%s)" % desk.shown_clock())
+	desk._roll_clock_tween.custom_step(10.0)
 	check(desk.shown_clock() == desk.sim.clock_label() and desk.shown_clock() != "Your account: 200 CC", "desk clock: an APPROVE pays into the number (%s)" % desk.shown_clock())
 	check(desk.shown_clock_tick() == "+" + desk.sim.clock_amount(pay), "desk clock: an APPROVE ticks its pay (%s)" % desk.shown_clock_tick())
 	await process_frame
@@ -11092,6 +11226,7 @@ func _test_desk_your_clock() -> void:
 	check(lamp_rect.position.x > title_rect.position.x + title_w + 200.0, "desk clock: the lamp is clear of the title words")
 	check(desk.shown_clock() == "Your account: 200 CC" and is_zero_approx(desk.shown_lamp_flicker()), "desk clock: shift 1 starts with a full account in credits and a steady lamp (%s)" % desk.shown_clock())  # MIGRATED (Direction B1.2, 2026-12-23, logged)
 	desk._peek()
+	desk._roll_clock_tween.custom_step(10.0)  # MIGRATED (Direction B1.5, 2026-12-25): the number counts there; read at the end of its count
 	await process_frame
 	check(desk.shown_lamp_flicker() > 0.0 and is_equal_approx(desk.shown_lamp_flicker(), desk.sim.lamp_flicker()) and desk.shown_clock() == "Your account: 180 CC", "desk clock: a Glass peek makes the lamp flicker and costs credits (%s)" % desk.shown_clock())  # MIGRATED (Direction B1.2, 2026-12-23, logged)
 	check(desk._lamp.is_processing(), "desk clock: a flickering lamp animates")
@@ -11101,6 +11236,8 @@ func _test_desk_your_clock() -> void:
 	check(desk.shown_lamp_flicker() >= before_dir and is_equal_approx(desk.shown_lamp_flicker(), desk.sim.lamp_flicker()), "desk clock: after the directive the lamp follows the clock (%.2f)" % desk.shown_lamp_flicker())
 	_desk_to_day(desk, 7, 7)
 	desk._begin_cases()
+	if desk._roll_clock_tween:
+		desk._roll_clock_tween.custom_step(10.0)  # MIGRATED (Direction B1.5, 2026-12-25), as above
 	await process_frame
 	check(desk.sim.calibration_id() == "truth", "desk clock: reached the truth shift")
 	check(desk.shown_clock() == desk.sim.clock_label() and desk.shown_clock().contains("%.1f" % (ceili(snappedf(float(desk.sim.scores["clock"]) * 10.0, 0.001)) / 10.0)), "desk clock: on the truth shift the number shows (%s)" % desk.shown_clock())
