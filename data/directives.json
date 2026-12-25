@@ -9,7 +9,7 @@
       {"id": "refuse", "label": "Ask what Comfort Credits are made of", "deltas": {"compliance": -1, "truth": 1}},
       {"id": "fudge", "label": "Nod and say nothing", "deltas": {}}
     ]},
-    {"id": "d_quota", "text": "The Bureau's approval quota is 90%. Hesitation is a symptom. Please see Wellness if symptoms persist.", "options": [
+    {"id": "d_quota", "text": "The Bureau's approval quota is 90%. Your predecessor has Retired. Hesitation is a symptom. Please see Wellness.", "options": [
       {"id": "comply", "label": "Meet the quota", "deltas": {"compliance": 1, "planet": 2}},
       {"id": "refuse", "label": "Decide each file on its merits", "deltas": {"compliance": -1, "conscience": 1}},
       {"id": "fudge", "label": "Log approvals you didn't make", "deltas": {"truth": 1, "clock": -1}}
