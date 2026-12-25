@@ -81,6 +81,8 @@ func _run() -> void:
 	_test_friction_slice2()
 	_test_glass_vignettes()
 	_test_glass_denials()
+	_test_denied_lines_vary()
+	await _test_clerk_death_words()
 	_test_consequence_lines()
 	_test_spared_lines()
 	await _test_desk_spared()
@@ -3019,6 +3021,7 @@ func _test_consequence_lines() -> void:
 	var all_ok := true
 	var unnamed_seen := 0
 	var mira_denials := 0
+	var strangers_denied := 0
 	for d in SLICE_DAYS:
 		sim.start_shift()
 		var vg: Dictionary = levels[sim.calibration_id()]
@@ -3040,7 +3043,7 @@ func _test_consequence_lines() -> void:
 				want = sim.named_glass_line("mira") if v == "approve" else String(denied_lines[mini(mira_denials, denied_lines.size()) - 1]).replace("{name}", String(mira["name"]))
 			else:
 				unnamed_seen += 1
-				var raw := String(vg["died"]) if bool(e["killed"]) else (String(vg["approved"][e["request"]]) if v == "approve" else String(vg["denied"]))
+				var raw := String(vg["died"]) if bool(e["killed"]) else (String(vg["approved"][e["request"]]) if v == "approve" else _denied_want(vg, strangers_denied, c))
 				# INTENT CHANGE (2026-12-17, backlog "A line for a stranger saved by a DENY"; QA and code reviewer signed):
 				# a DENY that saved a stranger's life reads that shift's spared line, if any; still an exact match.
 				if v == "deny" and would_kill and String(c.get("cameo", "")) == "":
@@ -3048,6 +3051,9 @@ func _test_consequence_lines() -> void:
 				# MIGRATED (Direction B1.4, 2026-12-25, logged): a consent file has its own line per verdict; still an exact match.
 				if c.has("consent"):
 					raw = String(content["citizens"]["consent"]["after"][v])
+				# MIGRATED (Direction B1.2b, 2026-12-25, logged): denied lines take turns; still an exact match, counted here.
+				elif v == "deny":
+					strangers_denied += 1
 				want = raw.replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
 				all_ok = _check_soft(got.contains(String(c["name"])), "day %d: unnamed consequence names %s" % [sim.day, c["name"]]) and all_ok
 			all_ok = _check_soft(got != "" and got == want and not got.contains("{"), "day %d %s %s: consequence line '%s'" % [sim.day, c["id"], v, got.left(40)]) and all_ok
@@ -3123,13 +3129,15 @@ func _test_spared_lines() -> void:
 		var twin := ShiftSim.new(bare, sd)  # without the lines: same verdicts, scores, slips and deal
 		var last_spared := false
 		var last_name := ""
+		var last_case := {}
+		var strangers_denied := 0
 		for d in SLICE_DAYS:
 			sim.start_shift()
 			twin.start_shift()
 			var vg: Dictionary = levels[sim.calibration_id()]
 			if sim.day == 5 and last_spared:
 				carried += 1
-				glass_ok = _check_soft(sim.glass_denied_line() == String(vg["denied"]).replace("{name}", last_name), "spared: seed %d, shift 5's first Glass keeps the everyday line" % sd) and glass_ok
+				glass_ok = _check_soft(sim.glass_denied_line() == _denied_want(vg, strangers_denied - 1, last_case).replace("{name}", last_name), "spared: seed %d, shift 5's first Glass keeps the everyday line" % sd) and glass_ok
 			for i in sim.cases.size():
 				var c: Dictionary = sim.cases[i]
 				var lethal := sim.years_left(c) > 0.0 and sim.years_after(c, "approve") <= 0.0
@@ -3142,13 +3150,16 @@ func _test_spared_lines() -> void:
 				same_ok = same_ok and e == te and sim.citation(e) == twin.citation(te)
 				if bool(c["named"]):
 					continue
-				var everyday := String(vg["denied"]).replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
+				# MIGRATED (Direction B1.2b, 2026-12-25, logged): denied lines take turns; still an exact match, counted here.
+				var everyday := _denied_want(vg, strangers_denied, c).replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
+				strangers_denied += 0 if c.has("consent") else 1
 				# MIGRATED (Direction B1.4, 2026-12-25, logged): the line under a consent file's stamp is its own; the Glass line is unchanged.
 				var plain := String(content["citizens"]["consent"]["after"]["deny"]).replace("{name}", String(c["name"])) if c.has("consent") else everyday
 				ok = _check_soft(twin.consequence_line(te) == plain, "spared: without the data the everyday line shows") and ok
 				glass_ok = _check_soft(sim.glass_denied_line() == everyday, "spared: the Glass keeps the everyday line (seed %d day %d)" % [sd, sim.day]) and glass_ok
 				last_spared = lethal and stranger
 				last_name = String(c["name"])
+				last_case = c
 				var want := plain
 				if lethal and stranger and texts.has(sim.day):
 					want = String(texts[sim.day]).replace("{name}", String(c["name"]))
@@ -3314,7 +3325,8 @@ func _test_desk_consequence() -> void:
 		var vg: Dictionary = content["glass"]["levels"][lv]
 		for r: String in vg["approved"]:
 			lines.append(String(vg["approved"][r]).replace("{name}", long_name))
-		lines.append(String(vg["denied"]).replace("{name}", long_name))
+		for dn: String in _denied_lines(vg):
+			lines.append(dn.replace("{name}", long_name))
 		for sp: Variant in (vg.get("spared", {}) as Dictionary).values():
 			lines.append(String(sp).replace("{name}", long_name))
 		lines.append(String(vg["died"]).replace("{name}", long_name))
@@ -3377,6 +3389,7 @@ func _test_consequence_under_file() -> void:
 func _test_glass_denials() -> void:
 	var levels: Dictionary = content["glass"]["levels"]
 	var twist := RegEx.create_from_string("\\b(dead|die[sd]?|comes? back|never return|returns?|empty)\\b")
+	var early_words := RegEx.create_from_string("\\b(dead|die[sd]?|death|years?|life|lives|numbers?|comes? back|never return|returns?|empty)\\b")
 	for lv: Dictionary in content["calibration"]["levels"]:
 		var id := String(lv["id"])
 		var line := String(levels.get(id, {}).get("denied", ""))
@@ -3384,15 +3397,21 @@ func _test_glass_denials() -> void:
 		check(not line.replace("{name}", "").replace("{glass}", "").contains("{"), "level %s denied line has only known placeholders" % id)
 		if id == "none" or id == "retired":
 			check(twist.search(line.to_lower()) == null, "level %s denied line does not state the twist: %s" % [id, line])
+			check((levels[id].get("denied_more", []) as Array).size() >= 4, "level %s has at least 4 more denied lines (shifts 1-4)" % id)
+		check(String(levels[id].get("denied_consent", "")) != "", "level %s has its own Glass line for a denied consent file" % id)
+		for more: String in _denied_lines(levels[id]):
+			check(more.contains("{name}") and not more.replace("{name}", "").contains("{"), "level %s denied line names the citizen: %s" % [id, more])
+			if id == "none" or id == "retired":
+				check(early_words.search(more.to_lower()) == null, "level %s denied line has no years, life or death: %s" % [id, more])
 	# Every shift, seed 42: deny-then-approve per file. After each unnamed deny the denied line names that
 	# citizen; after an unnamed approve it is gone; Mira's verdict never changes it; the peek line is untouched.
 	var sim := ShiftSim.new(content, 42)
 	var twin := ShiftSim.new(content, 42)
 	var shown := 0
+	var strangers_denied := 0
 	for d in SLICE_DAYS:
 		sim.start_shift()
 		twin.start_shift()
-		var want := String(levels[sim.calibration_id()]["denied"])
 		for i in sim.cases.size():
 			var c: Dictionary = sim.cases[i]
 			var before := sim.glass_denied_line()
@@ -3403,8 +3422,10 @@ func _test_glass_denials() -> void:
 			if c["named"]:
 				check(sim.glass_denied_line() == before, "day %d: Mira's verdict leaves the denied line as it was" % sim.day)
 			elif verdict == "deny":
-				var w := want.replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
+				# MIGRATED (Direction B1.2b, 2026-12-25, logged): denied lines take turns; still an exact match, counted here.
+				var w := _denied_want(levels[sim.calibration_id()], strangers_denied, c).replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
 				check(sim.glass_denied_line() == w, "day %d: denying %s shows their denied line" % [sim.day, c["name"]])
+				strangers_denied += 0 if c.has("consent") else 1
 				shown += 1
 			else:
 				check(sim.glass_denied_line() == "", "day %d: approving %s clears the denied line" % [sim.day, c["name"]])
@@ -3419,13 +3440,16 @@ func _test_glass_denials() -> void:
 	c1.start_shift()
 	check(c1.glass_denied_line() == "", "denied carry: day 1 starts with no denied line")
 	var last := {}
+	var nth := -1
 	for c: Dictionary in c1.cases:
 		c1.decide(c, "deny")
 		if not c["named"]:
 			last = c
+			nth += 1
 	_finish_shift(c1)
 	c1.start_shift()
-	var carry := String(levels[c1.calibration_id()]["denied"]).replace("{name}", String(last["name"])).replace("{glass}", c1.glass_noun())
+	# MIGRATED (Direction B1.2b, 2026-12-25, logged): denied lines take turns; still an exact match, counted here.
+	var carry := _denied_want(levels[c1.calibration_id()], nth, last).replace("{name}", String(last["name"])).replace("{glass}", c1.glass_noun())
 	check(c1.glass_denied_line() == carry, "denied carry: yesterday's last unnamed denial shows on the first peek")
 	var c2 := ShiftSim.new(content, 7)
 	c2.start_shift()
@@ -3447,6 +3471,117 @@ func _test_glass_denials() -> void:
 	b.start_shift()
 	b.decide(b.cases[0], "deny")
 	check(b.glass_denied_line() == "", "no denied line in data: nothing extra shows")
+
+
+## The raw denied line expected after n earlier ordinary stranger denials in the run (data/glass.json denied, then
+## denied_more in turn; a consent file has denied_consent, a cameo denied_cameo where there is one).
+func _denied_want(vg: Dictionary, n: int, c: Dictionary) -> String:
+	if c.has("consent"):
+		return String(vg["denied_consent"])
+	if String(c.get("cameo", "")) != "" and vg.has("denied_cameo"):
+		return String(vg["denied_cameo"])
+	var pool: Array = [vg["denied"]] + (vg.get("denied_more", []) as Array)
+	return String(pool[n % pool.size()])
+
+
+## Every denied line of a level (data/glass.json).
+func _denied_lines(vg: Dictionary) -> Array[String]:
+	var out: Array[String] = [String(vg["denied"]), String(vg["denied_consent"])]
+	for l: String in (vg.get("denied_more", []) as Array) + ([vg["denied_cameo"]] if vg.has("denied_cameo") else []):
+		out.append(l)
+	return out
+
+
+func _longest_denied(vg: Dictionary) -> String:
+	var out := ""
+	for l: String in _denied_lines(vg):
+		if l.length() > out.length():
+			out = l
+	return out
+
+
+## Deny every stranger on shifts 1-4: no line comes twice within any four ordinary denials in a row, and a
+## denied consent file never reads as an ordinary one ("humming anyway", QA 2026-12-25).
+func _test_denied_lines_vary() -> void:
+	var fresh := true
+	var consent_ok := true
+	var consents := 0
+	var nell_ok := true
+	var nells := 0
+	for sd in 40:
+		var sim := ShiftSim.new(content, sd)
+		for d in 4:
+			sim.start_shift()
+			var recent: Array[String] = []
+			for c: Dictionary in sim.cases:
+				if bool(c["named"]) or sim.is_concluded(c):
+					continue
+				sim.decide(c, "deny")
+				var raw := sim.glass_denied_line().replace(String(c["name"]), "{name}")
+				if String(c.get("cameo", "")) != "":
+					nells += 1
+					nell_ok = nell_ok and not raw.contains("Garden")
+				if c.has("consent"):
+					consents += 1
+					consent_ok = consent_ok and raw == String(content["glass"]["levels"][sim.calibration_id()]["denied_consent"])
+					continue
+				fresh = _check_soft(not recent.has(raw), "denied lines: seed %d day %d repeats '%s'" % [sd, sim.day, raw]) and fresh
+				recent.append(raw)
+				if recent.size() > 3:
+					recent.pop_front()
+			_finish_shift(sim)
+	check(fresh, "denied lines: shifts 1-4 never repeat one within four denials")
+	check(consent_ok and consents > 0, "denied lines: a denied consent file has its own Glass line (%d)" % consents)
+	check(nell_ok and nells > 0, "denied lines: Nell is nine, no Garden line for her (%d)" % nells)
+
+
+## B1.2b: the Empty Desk card tells the clerk's own death first, on the right shift; every other ending keeps the
+## shared title; the vents line shows only for a clerk who opened them and died at the desk.
+func _test_clerk_death_words() -> void:
+	var rcd: Dictionary = content["endings"]["roll_call"]
+	var own: Dictionary = rcd["by_ending"]["empty_desk"]
+	check(String(own["opening"]) == "You died at your desk, on shift {day}." and String(own["title_none"]) == "No stranger did.", "clerk death: narrative's words verbatim")
+	var vents := String(content["endings"]["recap"]["ending_flag_lines"]["empty_desk"]["vents_opened"])
+	var sim := ShiftSim.new(content, 5)
+	sim.start_shift()
+	sim.decide(sim.cases[0], "deny")
+	var alive := sim.roll_call()
+	check(String(alive["opening"]) == "" and String(alive["title"]) == String(rcd["title_none"]), "clerk death: a living clerk's card keeps the shared title")
+	sim.flags["vents_opened"] = true
+	check(not sim.recap().has(vents), "clerk death: a living clerk who opened the vents has no empty chair")
+	sim.scores["conscience"] = -20  # past the Caretaker's floor
+	sim.scores["clock"] = 0.0
+	var rc := sim.roll_call()
+	check(String(sim.ending()["id"]) == "empty_desk" and String(rc["opening"]) == "You died at your desk, on shift 1." and String(rc["title"]) == "No stranger did.", "clerk death: the clerk first, then the strangers: %s / %s" % [rc["opening"], rc["title"]])
+	sim.flags["code_copied"] = true
+	check(sim.recap()[-1] == vents and sim.flag_recap().is_empty(), "clerk death: opened vents close the record, in place of the code's line")
+	sim.flags.erase("vents_opened")
+	check(not sim.recap().has(vents) and sim.flag_recap().size() == 1, "clerk death: no vents, no vents line, the code keeps its own")
+	var stranger: Dictionary = sim.history[0]
+	stranger["verdict"] = "approve"
+	stranger["named"] = false
+	stranger["cameo"] = ""
+	stranger["years_before"] = 1.0
+	stranger["years_after"] = 0.0
+	check(String(sim.roll_call()["title"]) == String(rcd["title"]), "clerk death: with a dead stranger the names keep their title")
+	# The real card: the clerk's line is the first text on it, in view from the first beat of the reveal.
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	root.add_child(desk)
+	await process_frame
+	desk.sim = sim
+	desk._show_ending()
+	await process_frame
+	var parsed: String = desk.shown_roll_call()
+	var first := parsed.strip_edges().get_slice("\n", 0)
+	check(first == String(rc["opening"]), "clerk death: the card opens with the clerk: '%s'" % first)
+	check(desk._roll_text.visible_characters >= parsed.find(String(rcd["title"])) + String(rcd["title"]).length(), "clerk death: opening and title show before the first name")
+	check(desk._roll_text.text.contains("[font_size=%d]%s" % [desk.OPENING_FONT, rc["opening"]]) and desk.OPENING_FONT > GameSkin.CARD_FONT, "clerk death: the biggest words on the card")
+	check(desk._reveal_marks.size() == 1, "clerk death: the dead stranger still has a beat")
+	desk._finish_reveal()
+	desk._start_over()
+	check(String(desk.sim.roll_call()["opening"]) == "", "clerk death: Start over clears it")
+	desk.queue_free()
+	await process_frame
 
 
 ## The desk: deny an unnamed file, press G: the peek line stays as it was and the denied line shows under it;
@@ -3510,7 +3645,7 @@ func _test_desk_glass_denial() -> void:
 		for line: Variant in lv["approved"].values() + lv["idle"]:
 			if String(line).length() > longest.length():
 				longest = String(line)
-		desk._refresh_glass(longest.replace("{name}", long_name), -1.0, String(lv["denied"]).replace("{name}", long_name))
+		desk._refresh_glass(longest.replace("{name}", long_name), -1.0, _longest_denied(lv).replace("{name}", long_name))
 		await process_frame
 		var lbl: Label = desk._glass_text
 		var dl: Label = desk._glass_denied
@@ -4828,7 +4963,7 @@ func _test_desk_glass_yesterday() -> void:
 			var filled := cue + String(line).replace("{name}", long_name)
 			if filled.length() > longest.length():
 				longest = filled
-		desk._refresh_glass(longest, -1.0, cue + String(lv["denied"]).replace("{name}", long_name))
+		desk._refresh_glass(longest, -1.0, cue + _longest_denied(lv).replace("{name}", long_name))
 		await process_frame
 		var lbl: Label = desk._glass_text
 		var dl: Label = desk._glass_denied
@@ -10947,6 +11082,8 @@ func _test_auto_words() -> void:
 	lines.append(String(e["recap"]["late_change"]["line"]))
 	for l: String in (e["recap"]["ending_lines"] as Dictionary).values():
 		lines.append(l)
+	for by_flag: Dictionary in (e["recap"]["ending_flag_lines"] as Dictionary).values():
+		lines.append_array(by_flag.values())
 	for l: String in e["recap"]["named_fate"]["by_wear"] + [e["recap"]["named_fate"]["gone"]]:
 		lines.append(l)
 	lines.append(String(content["shifts"]["summary"]["files"]))
@@ -11773,7 +11910,7 @@ func _test_desk_large_text() -> void:
 		var lv: Dictionary = content["glass"]["levels"][id]
 		for line: Variant in lv["approved"].values() + lv["idle"]:
 			for wear: float in [-1.0, 0.5]:
-				desk._refresh_glass(String(line).replace("{name}", worst["name"]), wear, String(lv["denied"]).replace("{name}", worst["name"]))
+				desk._refresh_glass(String(line).replace("{name}", worst["name"]), wear, _longest_denied(lv).replace("{name}", worst["name"]))
 				await process_frame
 				var gl: Label = desk._glass_text
 				var dl: Label = desk._glass_denied
@@ -11859,11 +11996,16 @@ func _test_large_text_ending() -> void:
 	var fits := true
 	var grows := true
 	var orderly := true
-	for policy: String in ["approve_all", "rules", "kind"]:
+	for policy: String in ["approve_all", "rules", "kind", "empty_desk"]:
 		for option: String in ["comply", "refuse", "fudge"]:
-			var sim := play(9, policy, _all(option), true)
+			var sim := play(9, "approve_all" if policy == "empty_desk" else policy, _all(option), true)
 			if option != "comply":
 				sim.flags = {"robot_has_code": true, "code_copied": true}  # both flag lines: the longest recap
+			if policy == "empty_desk":  # B1.2b: the clerk's own line on top and the vents line below (a run sets one code flag)
+				sim.flags = {"code_copied": true, "vents_opened": true}
+				sim.scores["conscience"] = -20
+				sim.scores["clock"] = 0.0
+				normal_ok = _check_soft(String(sim.ending()["id"]) == "empty_desk", "ending at normal size: the Empty Desk is reached") and normal_ok
 			desk.sim = sim
 			GameSettings.large_text = false
 			desk._show_ending()
