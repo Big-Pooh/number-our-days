@@ -71,6 +71,7 @@ func start_shift() -> Dictionary:
 	_named_pips_left.clear()
 	shift = Content.shift_for_day(content, day)
 	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)), bool(shift.get("deny_under_tips", false)), int(shift.get("doomed", 0)), used_names)
+	CaseGen.deal_consent(content, cases, shift.get("rules", []), int(shift.get("consent", 0)), calibration_id(), seed_value + day)
 	peeked_this_shift = false
 	directive_done = false
 	_close_file()
@@ -213,7 +214,7 @@ func conclude(case: Dictionary) -> Dictionary:
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": "concluded", "correct": "concluded", "delta": {},
 		"request": String(req.get("id", "")), "named": true, "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": "",  # same keys as decide()'s entry
-		"cited": false, "broken": [], "killed": false, "spared": false, "auto": false,
+		"cited": false, "broken": [], "killed": false, "spared": false, "auto": false, "consent": false,
 	}
 	history.append(entry)
 	return entry
@@ -282,16 +283,18 @@ func shift_summary() -> Array[String]:
 	var sm: Dictionary = content["shifts"].get("summary", {})
 	var approved := 0
 	var total := 0
+	var ruled := 0  # files the rules cover: a consent file earns no compliance, so a perfect shift cannot owe it
 	for h: Dictionary in history:
 		if int(h["day"]) == day and h["verdict"] != "concluded":
 			total += 1
+			ruled += 0 if bool(h.get("consent", false)) else 1
 			if h["verdict"] == "approve":
 				approved += 1
 	var files := String(sm.get("files", "Approved {approved} of {total} files."))
 	out.append(files.replace("{approved}", str(approved)).replace("{total}", str(total)).replace("{denied}", str(total - approved)))
 	var cite_label := String(content["shifts"].get("citation_slip", {}).get("summary_label", "Citations"))
 	out.append("%s: %d" % [cite_label, citations_on_day(day)])
-	var mood := board_mood_line(int(scores["compliance"]) - shift_start_compliance, citations_on_day(day), total)
+	var mood := board_mood_line(int(scores["compliance"]) - shift_start_compliance, citations_on_day(day), ruled)
 	if mood != "":
 		out.append(mood)
 	return out
@@ -370,7 +373,7 @@ func summary_title() -> String:
 ## The Board's mood for a shift's compliance change and citations: the first data/shifts.json
 ## summary.board_mood band whose at_least the change reaches and whose max_citations (if any) the
 ## citations do not exceed; a band without at_least is the floor. "" when no band matches.
-## A band with at_least_files true needs max(at_least, files): files = the shift's file count, so a
+## A band with at_least_files true needs max(at_least, files): files = the shift's files that the rules cover (no consent file), so a
 ## perfect shift (+1 per file) pleases only if the directive was not refused.
 func board_mood_line(change: int, citations: int = 0, files: int = 0) -> String:
 	for band: Dictionary in content["shifts"].get("summary", {}).get("board_mood", []):
@@ -484,7 +487,7 @@ func glass_peek_line() -> String:
 ## (_named_denied_line) after a denial. Unnamed: data/glass.json levels.<today>.approved[request] after an approval, .died when
 ## that approval spent their last years (entry.killed; worded no further than the stamp mark), .denied
 ## after a denial, or .spared[<the entry's day>] when that denial saved their life (entry.spared; shift 5 on;
-## here only, never in the Glass). "" for a concluded file or missing data. Pure, no rng. Reads today's level and her
+## here only, never in the Glass). A consent file: data/citizens.json consent.after[verdict]. "" for a concluded file or missing data. Pure, no rng. Reads today's level and her
 ## current wear, so call it right after decide() (as the desk does).
 func consequence_line(entry: Dictionary) -> String:
 	var verdict := String(entry.get("verdict", ""))
@@ -500,7 +503,9 @@ func consequence_line(entry: Dictionary) -> String:
 		return ""
 	var vg: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {})
 	var line := ""
-	if verdict == "approve":
+	if bool(entry.get("consent", false)):
+		line = String(_consent_data().get("after", {}).get(verdict, ""))
+	elif verdict == "approve":
 		line = String(vg.get("died", "")) if bool(entry.get("killed", false)) else String(vg.get("approved", {}).get(String(entry.get("request", "")), ""))
 	elif verdict == "deny":
 		line = String(vg.get("denied", ""))
@@ -691,6 +696,16 @@ func years_after(case: Dictionary, verdict: String) -> float:
 ## (data/citizens.json requests_by_day). Pure.
 func request_note(case: Dictionary) -> String:
 	return String(case.get("request", {}).get("note", ""))
+
+
+## The line under a consent file's own words that says today's rules leave it to the clerk (data/citizens.json
+## consent.on_file); "" on every other file. Pure.
+func consent_note(case: Dictionary) -> String:
+	return String(_consent_data().get("on_file", "")) if bool(case.get("consent", false)) else ""
+
+
+func _consent_data() -> Dictionary:
+	return content["citizens"].get("consent", {})
 
 
 ## The heartbeat's speed for a request's hidden years_cost; 0 when the heartbeat is not active yet.
@@ -934,16 +949,18 @@ func _close_file() -> void:
 
 
 ## Stamps a file. `auto`: nobody did, its time ran out (tick_file was true): an APPROVE like any other, except for the pay
-## (commission_for).
+## (commission_for). A consent file (CaseGen.deal_consent) has no right verdict: either stamp counts as correct, moves no
+## compliance or conscience, and it is never cited. What is left to weigh: their few years against their wish and the pay.
 func decide(case: Dictionary, verdict: String, auto := false) -> Dictionary:
 	assert(verdict == "approve" or (verdict == "deny" and not auto))
 	_close_file()
 	var rules: Array = shift.get("rules", [])
-	var correct := Rules.correct_verdict(case, rules)
+	var consent := bool(case.get("consent", false))
+	var correct := verdict if consent else Rules.correct_verdict(case, rules)
 	var req: Dictionary = case["request"]
 	var cost := float(req["years_cost"])
 	var after := float(case["years_left"]) - cost
-	var delta := {"compliance": compliance_delta(verdict, correct)}
+	var delta := {"compliance": 0 if consent else compliance_delta(verdict, correct)}
 	var kills := approval_kills(case)  # read before named_years drops
 	var killed := verdict == "approve" and kills
 	# A stranger whose approval would have killed them, saved by this DENY (never Mira, never a cameo).
@@ -952,19 +969,19 @@ func decide(case: Dictionary, verdict: String, auto := false) -> Dictionary:
 		delta["planet"] = int(req["pollution"])
 		delta["clock"] = commission_for(case, auto)  # read before named_years drops
 		commission_earned = snappedf(commission_earned + float(delta["clock"]), CLOCK_STEP)
-		if after < PROTECT_THRESHOLD_YEARS:
+		if after < PROTECT_THRESHOLD_YEARS and not consent:
 			delta["conscience"] = -1
 		if case.get("named", false):
 			named_years[case["citizen"]] = max(0.0, float(named_years[case["citizen"]]) - cost)
 			_named_pips_left[case["citizen"]] = vitality_pips(case, years_after(case, "approve"))
-	elif correct == "approve" and after < PROTECT_THRESHOLD_YEARS:
+	elif correct == "approve" and after < PROTECT_THRESHOLD_YEARS and not consent:
 		delta["conscience"] = 1
 	_apply(delta)
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
 		"request": String(req.get("id", "")), "named": bool(case.get("named", false)), "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": String(case.get("cameo", "")),
-		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed, "spared": spared, "auto": auto,
+		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed, "spared": spared, "auto": auto, "consent": consent,
 		"years_before": years_left(case), "years_after": years_after(case, verdict),
 	}
 	history.append(entry)
