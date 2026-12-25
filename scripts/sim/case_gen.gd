@@ -161,7 +161,7 @@ static func _cameo_pick(cases: Array, rules: Array, cam: Dictionary, taken: Dict
 ## rule-following clerk unchanged), else any unnamed file (the only case that costs the rule-follower
 ## a conscience point; 8 of 200 seeds, pinned by _test_unnamed_death_dealing). The pick and the half-year come from the
 ## seeded deal itself (the unnamed files' wellness), with NO extra rng draws, so every later shift deals exactly
-## as before. Runs last, after the re-deals; years drive no rule, so no verdict changes.
+## as before. Runs last in make_cases, after the re-deals; years drive no rule, so no verdict changes.
 static func _deal_doomed(cases: Array, rules: Array, doomed: int) -> void:
 	for c: Dictionary in cases:
 		if not bool(c["named"]) and doomed_years(c):
@@ -194,7 +194,7 @@ static func _deal_doomed(cases: Array, rules: Array, doomed: int) -> void:
 ## "consent" and its request carries the citizen's own words as a note; ShiftSim.decide() has no right verdict for it.
 ## The pick: never named, a cameo or doomed, never file 1 (it may still show yesterday's words, or a tip), only a file
 ## no rule touches (so its numbers never contradict "today's rules do not cover this file") and only a request of at
-## most consent.max_years; a shift without such a file (about 1 in 11) deals none. Requests are never swapped: a
+## most consent.max_years by someone with years enough for it; a shift without such a file (about 1 in 11) deals none. Requests are never swapped: a
 ## rule-follower's pay stays what it was, and the clerks who live on a hair do not die of it. Of those files, the one
 ## with the MOST years left; it is then dealt few (what an approval leaves: consent.left_min + 0..left_steps - 1 half
 ## years), so the wish weighs something. The words are for calibration `level`; `turn` (seed + day) picks the line:
@@ -209,7 +209,7 @@ static func deal_consent(content: Dictionary, cases: Array, rules: Array, count:
 		for i in range(1, cases.size()):
 			var c: Dictionary = cases[i]
 			if bool(c["named"]) or String(c.get("cameo", "")) != "" or c.has("consent") or doomed_years(c) \
-				or cost_of(c) > float(data["max_years"]) or Rules.correct_verdict(c, rules) == "deny":
+				or cost_of(c) > float(data["max_years"]) or float(c["years_left"]) < cost_of(c) + float(data["left_min"]) or Rules.correct_verdict(c, rules) == "deny":
 				continue
 			if pick.is_empty() or float(c["years_left"]) > float(pick["years_left"]):
 				pick = c

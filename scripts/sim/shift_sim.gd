@@ -373,7 +373,7 @@ func summary_title() -> String:
 ## The Board's mood for a shift's compliance change and citations: the first data/shifts.json
 ## summary.board_mood band whose at_least the change reaches and whose max_citations (if any) the
 ## citations do not exceed; a band without at_least is the floor. "" when no band matches.
-## A band with at_least_files true needs max(at_least, files): files = the shift's file count, so a
+## A band with at_least_files true needs max(at_least, files): files = the shift's files that the rules cover (no consent file), so a
 ## perfect shift (+1 per file) pleases only if the directive was not refused.
 func board_mood_line(change: int, citations: int = 0, files: int = 0) -> String:
 	for band: Dictionary in content["shifts"].get("summary", {}).get("board_mood", []):

@@ -12,10 +12,10 @@
     "kind_rebel": {
         "ending": "whistleblower",
         "scores": {
-            "clock": 4.25,
+            "clock": 2.15,
             "compliance": 17,
             "conscience": 11,
-            "planet": 32,
+            "planet": 26,
             "truth": 11
         }
     },

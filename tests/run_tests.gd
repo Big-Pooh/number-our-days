@@ -3294,6 +3294,8 @@ func _test_desk_consequence() -> void:
 		for sp: Variant in (vg.get("spared", {}) as Dictionary).values():
 			lines.append(String(sp).replace("{name}", long_name))
 		lines.append(String(vg["died"]).replace("{name}", long_name))
+	for l: String in (content["citizens"]["consent"]["after"] as Dictionary).values():
+		lines.append(l.replace("{name}", long_name))
 	var mira: Dictionary = content["citizens"]["named"][0]
 	for l: Variant in (mira["glass_after_approval"] as Array) + [mira["summary_denied"], mira["glass_death"]]:
 		lines.append(String(l).replace("{name}", String(mira["name"])))
@@ -5659,6 +5661,14 @@ func _test_unnamed_death_dealing() -> void:
 		obedient_same += 1 if r1 == r2 else 0
 		ending_same += 1 if r1["ending"] == r2["ending"] else 0
 	print("  unnamed deaths: obedient clerk scores unchanged on %d of 200 seeds" % obedient_same)
+	# The same on the shipped data, consent files included (scores may differ there: another file is the consent file).
+	var no_doom_real := content.duplicate(true)
+	for sh: Dictionary in no_doom_real["shifts"]["shifts"]:
+		sh.erase("doomed")
+	var real_same := 0
+	for sd in 200:
+		real_same += 1 if _sweep_run_content(content, sd)["ending"] == _sweep_run_content(no_doom_real, sd)["ending"] else 0
+	check(real_same == 200, "unnamed deaths: the obedient clerk's ending is the same on the shipped data too (got %d)" % real_same)
 	check(ending_same == 200, "unnamed deaths: the obedient clerk's ending is the same with and without doomed on all 200 seeds (got %d)" % ending_same)
 	check(obedient_same >= 188, "unnamed deaths: the obedient clerk's final scores are unchanged by doomed on >= 188 of 200 seeds (got %d)" % obedient_same)
 
@@ -10549,7 +10559,7 @@ func _test_consent() -> void:
 					continue
 				var after := sim.years_after(c, "approve")
 				few += 1 if after < ShiftSim.PROTECT_THRESHOLD_YEARS else 0
-				deal_ok = deal_ok and i > 0 and not bool(c["named"]) and not c.has("cameo") and not sim.approval_kills(c) and after >= 2.0 \
+				deal_ok = deal_ok and i > 0 and not bool(c["named"]) and not c.has("cameo") and not sim.approval_kills(c) and after >= float(data["left_min"]) \
 					and float(c["years_left"]) <= float(b["years_left"]) and float(c["request"]["years_cost"]) <= 2.0 \
 					and Rules.broken_rules(c, sim.shift["rules"]).is_empty() and String(c["request"]["id"]) == String(b["request"]["id"]) and String(c["name"]) == String(b["name"])
 				words_ok = words_ok and sim.request_note(c) in data["lines"][sim.calibration_id()] and sim.request_note(c) != last_note and sim.consent_note(c) == String(data["on_file"])

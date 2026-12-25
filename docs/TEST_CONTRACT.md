@@ -125,6 +125,17 @@ Allowed by the backlog item ("words that are untrue for an unstamped approval") 
 New: `_test_auto_words` scans every line a self-approved file can reach for "you signed / your stamp ..."; `_test_desk_file_timer` burns the fuse by hand (the desk's `_process` off).
 No golden change.
 
+## Direction B1.4: migrated checks (2026-12-25)
+Allowed by the backlog item and the Direction B rule: a consent file (case key "consent") is the only file without exactly one right verdict. Each carries a MIGRATED comment:
+- Consequence lines, spared lines: a consent file's expected line is its own (citizens.json consent.after); still exact.
+- Every file wrong: every file the rules cover is cited (exact count).
+- Unnamed files have no note: now "a note exactly on the consent files".
+- Red pips: on a consent file red is compared with the threshold itself, and its approval must cost no conscience.
+- Doomed dealing: its on/off comparison runs without consent files on both sides (which file is the consent file depends on the doomed one; with them the obedient clerk's scores matched on 172 of 200, floor 188). Added: the ending is the same on the shipped data on 200 of 200.
+- Sealed room: a fixed seed and shift 1 (was shift 2 of a clock-made seed, whose last file may be a consent file).
+New: `_test_consent` (every other file has exactly one right verdict; no extra rng; words per level), `_test_desk_consent`.
+Golden (allowed): compliance -6 on all three plans (one consent file on each of six shifts earns none); kind_rebel also denies more of them, so clock 4.55 -> 2.15 and planet lower. Endings unchanged.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.
