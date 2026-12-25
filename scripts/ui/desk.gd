@@ -963,7 +963,8 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 		_shake_desk(SLAM_TIME, SHAKE_DEAD if dead else minf(1.0 + moved * GameSkin.SHAKE_PER_YEAR, SHAKE_LIVING))
 
 
-## The rest of _ghost_tween: the stamped file slides away, or only fades with reduced motion.
+## The rest of _ghost_tween: the stamped file slides away, or only fades with reduced motion. Then,
+## after LAST_BEAT, _last_file_gone: whoever rebuilds this tween must end on it, or a shift never ends.
 func _ghost_leaves() -> void:
 	var away := Vector2.ZERO if GameSettings.reduced_motion else Vector2(-_file_slot.size.x * 0.35, 30.0)  # reduced: it only fades
 	_ghost_tween.tween_property(_file_ghost, "position", away, GHOST_TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
@@ -1811,7 +1812,8 @@ func _empty_desk() -> void:
 func _show_directive() -> void:
 	_set_overlay_full(false)
 	_empty_desk()
-	_heartbeat.stop()
+	if not _heartbeat.is_flatlining():
+		_heartbeat.stop()  # the last file's price; a last death's flatline plays out over the card
 	var d := Content.directive_by_id(sim.content, String(sim.shift.get("directive", "")))
 	var txt := "[center][b]Directive from the Board[/b]\n\n%s[/center]" % _bb_escape(String(d.get("text", "")))
 	var doomed := sim.doomed_line()

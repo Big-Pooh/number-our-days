@@ -145,6 +145,12 @@ Under the owner's Direction B rule (checks that pin the old loop may be migrated
 - The pay tick's place is measured at rest (it rises 6 px; a fast first frame failed the old check, on dev too).
 New: `_test_desk_slam`, `_test_desk_away`. No golden change.
 
+## Direction B1.5c: migrated checks (2026-12-25)
+Under the owner's Direction B rule; none compares less than before:
+- The directive card comes after the last stamped file has left, not in the same frame. Checks that read the card (or what is behind it) first call `_last_beat(desk)`, which runs the desk's own tween to its end; the comparisons are unchanged. The keyboard run adds: no card, and 1 and Enter do nothing, before it.
+- "The directive card silences the heartbeat": a flatline still sounding from that shift is played out first (the card now lets it end); a heartbeat must still be silent.
+New: `_test_desk_last_beat`. No golden change.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.

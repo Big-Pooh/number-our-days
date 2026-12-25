@@ -1335,7 +1335,6 @@ func _test_desk_citation() -> void:
 	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
 	check(desk.shown_card().contains(title), "last file's citation is repeated on the directive card")
 	var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
-	_last_beat(desk)
 	desk._directive_chosen(d["options"][0]["id"])
 	# INTENT CHANGE (Test contract slice 4, 2026-12-11): read through desk.shown_card() (the displayed card text: BBCode stripped, escapes undone; the needle holds no BBCode, so "shows" now means the player can read it); same comparison.
 	check(desk.shown_card().contains("%s: 2" % content["shifts"]["citation_slip"]["summary_label"]), "shift summary counts citations")
@@ -1590,10 +1589,10 @@ func _test_desk_polish() -> void:
 			# Stamp wrongly so the citation slip shows and squeezes the next card (worst case).
 			var right := Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"])
 			desk._stamp("deny" if right == "approve" else "approve")
+		_last_beat(desk)  # MIGRATED (Direction B1.5c)
 		if day == 0:
 			check(is_equal_approx(desk._file_card.modulate.a, 0.0), "desk is empty behind the directive card")
 		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
-		_last_beat(desk)
 		desk._directive_chosen(d["options"][0]["id"])
 		if not desk.sim.is_finished():
 			desk._show_intro()
@@ -1918,8 +1917,8 @@ func _test_desk_recalibration() -> void:
 		ok = ok and _check_soft(desk.handle_key(KEY_ENTER) and not desk._overlay.visible and not desk._recal_box.visible, "day %d: Enter begins the shift and hides the block" % desk.sim.day)
 		while desk.case_index < desk.sim.cases.size():
 			desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+		_last_beat(desk)  # MIGRATED (Direction B1.5c)
 		ok = ok and _check_soft(not desk._recal_box.visible, "day %d: no recalibration block on the directive card" % desk.sim.day)
-		_last_beat(desk)
 		desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
 		ok = ok and _check_soft(not desk._recal_box.visible, "day %d: no recalibration block on the summary" % desk.sim.day)
 	check(ok, "intro card recalibration: shows, animates, fits and hides on every shift")
@@ -2029,10 +2028,11 @@ func _test_desk_heartbeat() -> void:
 			ok = ok and _check_soft(hbeat.plays == before and not desk._inspect_price("price"), "day %d: no heartbeat before calibration" % desk.sim.day)
 		while desk.case_index < desk.sim.cases.size():
 			desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+		if hbeat.is_flatlining():
+			hbeat._process(60.0)  # MIGRATED (Direction B1.5c): the card lets a last death's flatline end by itself
 		_last_beat(desk)  # MIGRATED (Direction B1.5c)
 		ok = ok and _check_soft(not desk._inspect_price("price"), "day %d: no heartbeat once the files are done" % desk.sim.day)
 		ok = ok and _check_soft(not hbeat.is_beating(), "day %d: the directive card silences the heartbeat" % desk.sim.day)
-		_last_beat(desk)
 		desk._directive_chosen(Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))["options"][0]["id"])
 	check(ok, "desk heartbeat: price link, hover and click, no stacking, silent before calibration")
 	check(heard_days > 0, "the heartbeat was heard on at least one shift")
@@ -4109,6 +4109,13 @@ func _test_desk_last_beat() -> void:
 	desk._begin_cases()
 	await create_timer(leaves + desk.LAST_BEAT + 0.2).timeout
 	check(desk.sim.day == 1 and desk.case_index == 0 and not desk._overlay.visible, "last beat: Start over during it brings no card")
+	# A last file that kills: the flatline plays on over the card.
+	desk._heartbeat.flatline(440.0, 1.6, 0.35)
+	desk._show_directive()
+	check(desk._heartbeat.is_flatlining() and desk._overlay.visible, "last beat: the card does not cut a flatline")
+	desk._start_over()
+	desk._begin_cases()
+	check(not desk._heartbeat.is_flatlining(), "last beat: Start over does")
 	# Real time, no hand on the tween: the card comes by itself, with motion reduced too.
 	GameSettings.reduced_motion = true
 	while desk.case_index < desk.sim.cases.size():
@@ -7359,7 +7366,6 @@ func _test_desk_clock_live() -> void:
 		await process_frame
 		await process_frame
 		check(desk.shown_card().contains("You will not last the night.") and desk._overlay_text.get_content_height() <= desk._overlay_text.size.y, "desk clock: the directive card warns a doomed clerk, without scrolling (large %s, %.0f of %.0f)" % [large, desk._overlay_text.get_content_height(), desk._overlay_text.size.y])
-	_last_beat(desk)
 	desk._directive_chosen("comply")
 	check(desk.shown_card().contains("You die at your desk.") and desk._overlay_text.text.contains("[b]You have no years left.") and not heart.looping, "desk clock: a drain death is said plainly on the summary")
 	desk._show_ending()
@@ -10094,7 +10100,6 @@ func _test_desk_interlude() -> void:
 	_last_beat(desk)  # MIGRATED (Direction B1.5c)
 	check(not il.visible, "desk interlude: not behind the directive card")
 	var dir := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
-	_last_beat(desk)
 	desk._directive_chosen(dir["options"][0]["id"])
 	# INTENT CHANGE (Panel polish 12-13 run 3, 2026-12-14; PROTECTED CHECK MIGRATION ALLOWED by the 12-14 daily panel:
 	# designer + QA + code reviewer): was progress == 0.0 "the robot at the left"; the robot now opens mid-sweep at the
@@ -10266,7 +10271,6 @@ func _test_desk_lounge_duck() -> void:
 	_last_beat(desk)  # MIGRATED (Direction B1.5c)
 	check(not lounge.ducked, "desk duck: not ducked behind the directive card")
 	var dir := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
-	_last_beat(desk)
 	desk._directive_chosen(dir["options"][0]["id"])
 	check(desk._interlude.is_open and lounge.ducked and lounge.looping, "desk duck: the summary with the interlude ducks the music (still looping)")
 	lounge._duck_tween.custom_step(LoungeMusic.DUCK_FALL_S + 0.05)
@@ -11017,7 +11021,7 @@ func _test_desk_file_timer() -> void:
 		desk._stamp("approve")
 	desk._card_tween.custom_step(5.0)
 	desk._burn_fuse(9999.0)
-	_last_beat(desk)  # MIGRATED (Direction B1.5c); no fuse time passes in it, so the late-press lock below is still on
+	_last_beat(desk)  # MIGRATED (Direction B1.5c); no fuse time passes in it, so the lock below is still on (in play the beat outlasts it, and itself takes no press)
 	var line: String = desk.sim.auto_line(desk.sim.history[-1], bool(desk.sim.history[-1]["cited"]))
 	check(line != "" and desk._overlay.visible and desk.shown_card().contains(line), "desk timer: the last file's words are on the directive card too")
 	var log_size: int = desk.sim.directive_log.size()
@@ -11371,7 +11375,6 @@ func _test_desk_your_clock() -> void:
 	check(desk.shown_lamp_flicker() > 0.0 and is_equal_approx(desk.shown_lamp_flicker(), desk.sim.lamp_flicker()) and desk.shown_clock() == "Your account: 180 CC", "desk clock: a Glass peek makes the lamp flicker and costs credits (%s)" % desk.shown_clock())  # MIGRATED (Direction B1.2, 2026-12-23, logged)
 	check(desk._lamp.is_processing(), "desk clock: a flickering lamp animates")
 	var before_dir: float = desk.shown_lamp_flicker()
-	_last_beat(desk)
 	desk._directive_chosen("comply")
 	await process_frame
 	check(desk.shown_lamp_flicker() >= before_dir and is_equal_approx(desk.shown_lamp_flicker(), desk.sim.lamp_flicker()), "desk clock: after the directive the lamp follows the clock (%.2f)" % desk.shown_lamp_flicker())
@@ -11746,7 +11749,6 @@ func _test_desk_large_text() -> void:
 		await process_frame
 		cards_ok = _large_card_ok(desk, "directive") and cards_ok
 		var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
-		_last_beat(desk)
 		desk._directive_chosen(d["options"][0]["id"])
 		await process_frame
 		cards_ok = _large_card_ok(desk, "summary") and cards_ok
@@ -12053,7 +12055,6 @@ func _test_directive_card_slip() -> void:
 		desk.sim.history.append({"day": desk.sim.day, "verdict": "approve", "cited": true, "broken": all_broken, "name": longest, "correct": "deny", "delta": {}, "named": false, "citizen": "", "district": 1, "cameo": "", "killed": false, "case": 99, "request": "", "years_before": 9.0, "years_after": 8.0})
 		desk._show_directive()
 		await process_frame
-		_last_beat(desk)
 		desk._directive_chosen(d["options"][0]["id"])
 		await process_frame
 		# MIGRATED (Direction B1.2, logged): "usual" for a summary is SUMMARY_EXTRA_H taller, exactly; the next intro is not.
