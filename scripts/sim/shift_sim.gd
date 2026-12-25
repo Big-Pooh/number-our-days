@@ -487,7 +487,7 @@ func glass_peek_line() -> String:
 ## (_named_denied_line) after a denial. Unnamed: data/glass.json levels.<today>.approved[request] after an approval, .died when
 ## that approval spent their last years (entry.killed; worded no further than the stamp mark), _denied_text
 ## after a denial, or .spared[<the entry's day>] when that denial saved their life (entry.spared; shift 5 on;
-## here only, never in the Glass). A consent file: data/citizens.json consent.after[verdict]. "" for a concluded file or missing data. Pure, no rng. Reads today's level and her
+## here only, never in the Glass). A consent file: _consent_text. "" for a concluded file or missing data. Pure, no rng. Reads today's level and her
 ## current wear, so call it right after decide() (as the desk does).
 func consequence_line(entry: Dictionary) -> String:
 	var verdict := String(entry.get("verdict", ""))
@@ -504,7 +504,7 @@ func consequence_line(entry: Dictionary) -> String:
 	var vg: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {})
 	var line := ""
 	if bool(entry.get("consent", false)):
-		line = String(_consent_data().get("after", {}).get(verdict, ""))
+		line = _consent_text(entry)
 	elif verdict == "approve":
 		line = String(vg.get("died", "")) if bool(entry.get("killed", false)) else String(vg.get("approved", {}).get(String(entry.get("request", "")), ""))
 	elif verdict == "deny":
@@ -512,6 +512,22 @@ func consequence_line(entry: Dictionary) -> String:
 		if bool(entry.get("spared", false)):
 			line = String(vg.get("spared", {}).get(str(int(entry.get("day", day))), line))
 	return line.replace("{name}", who_name).replace("{glass}", glass_noun())
+
+
+## A consent file's raw line after a stamp (data/citizens.json consent.after): after[verdict], but a DENY takes turns with
+## deny_again, by how many consent files were denied before this one in the run. `entry` must be the history entry itself. Pure.
+func _consent_text(entry: Dictionary) -> String:
+	var after: Dictionary = _consent_data().get("after", {})
+	var line := String(after.get(String(entry["verdict"]), ""))
+	if entry["verdict"] != "deny":
+		return line
+	var before := 0
+	for h: Dictionary in history:
+		if is_same(h, entry):
+			break
+		if h["verdict"] == "deny" and bool(h.get("consent", false)):
+			before += 1
+	return line if before % 2 == 0 else String(after.get("deny_again", line))
 
 
 ## The second Glass line (data/glass.json levels.<level>.denied): when the latest unnamed citizen decided this

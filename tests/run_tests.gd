@@ -186,6 +186,7 @@ func _run() -> void:
 	_test_timeout_sweep()
 	_test_auto_words()
 	_test_consent()
+	_test_consent_denied_turns()
 	await _test_desk_consent()
 	await _test_desk_file_timer()
 	await _test_desk_timer_setting()
@@ -3022,6 +3023,7 @@ func _test_consequence_lines() -> void:
 	var unnamed_seen := 0
 	var mira_denials := 0
 	var strangers_denied := 0
+	var consent_denied := 0
 	for d in SLICE_DAYS:
 		sim.start_shift()
 		var vg: Dictionary = levels[sim.calibration_id()]
@@ -3050,7 +3052,9 @@ func _test_consequence_lines() -> void:
 					raw = String(vg.get("spared", {}).get(str(sim.day), raw))
 				# MIGRATED (Direction B1.4, 2026-12-25, logged): a consent file has its own line per verdict; still an exact match.
 				if c.has("consent"):
-					raw = String(content["citizens"]["consent"]["after"][v])
+					# MIGRATED (Direction B1.6, 2026-12-26, logged): two consent denial lines take turns; still an exact match, counted here.
+					raw = _consent_want(v, consent_denied)
+					consent_denied += 1 if v == "deny" else 0
 				# MIGRATED (Direction B1.2b, 2026-12-25, logged): denied lines take turns; still an exact match, counted here.
 				elif v == "deny":
 					strangers_denied += 1
@@ -3131,6 +3135,7 @@ func _test_spared_lines() -> void:
 		var last_name := ""
 		var last_case := {}
 		var strangers_denied := 0
+		var consent_denied := 0
 		for d in SLICE_DAYS:
 			sim.start_shift()
 			twin.start_shift()
@@ -3154,7 +3159,9 @@ func _test_spared_lines() -> void:
 				var everyday := _denied_want(vg, strangers_denied, c).replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
 				strangers_denied += 0 if c.has("consent") else 1
 				# MIGRATED (Direction B1.4, 2026-12-25, logged): the line under a consent file's stamp is its own; the Glass line is unchanged.
-				var plain := String(content["citizens"]["consent"]["after"]["deny"]).replace("{name}", String(c["name"])) if c.has("consent") else everyday
+				var plain := _consent_want("deny", consent_denied).replace("{name}", String(c["name"])) if c.has("consent") else everyday
+				# MIGRATED (Direction B1.6, 2026-12-26, logged): two consent denial lines take turns; still an exact match, counted here.
+				consent_denied += 1 if c.has("consent") else 0
 				ok = _check_soft(twin.consequence_line(te) == plain, "spared: without the data the everyday line shows") and ok
 				glass_ok = _check_soft(sim.glass_denied_line() == everyday, "spared: the Glass keeps the everyday line (seed %d day %d)" % [sd, sim.day]) and glass_ok
 				last_spared = lethal and stranger
@@ -10902,6 +10909,12 @@ func _test_file_timer_sim() -> void:
 	check(u.fuse_left() == 0.0 and not u.tick_file(9999.0), "file timer: a shift without file_seconds has no limit")
 
 
+## The raw line a consent file's stamp must show, after `denied` earlier consent denials in the run (counted by the test).
+func _consent_want(verdict: String, denied: int) -> String:
+	var after: Dictionary = content["citizens"]["consent"]["after"]
+	return String(after["deny_again"] if verdict == "deny" and denied % 2 == 1 else after[verdict])
+
+
 ## A decide() entry without what the clerk was paid and who stamped it.
 func _without_pay(entry: Dictionary) -> Dictionary:
 	var out := entry.duplicate(true)
@@ -10921,7 +10934,7 @@ func _test_consent() -> void:
 		check(said.size() >= 2 and said.all(func(l: String) -> bool: return l != "" and not l.contains("{")), "consent: level %s has two lines of their own" % id)
 		if id in ["none", "retired"]:
 			check(said.all(func(l: String) -> bool: return twist.search(l) == null), "consent: no line at %s gives the twist away" % id)
-	for l: String in [data["on_file"], data["after"]["approve"], data["after"]["deny"]]:
+	for l: String in [data["on_file"]] + (data["after"] as Dictionary).values():
 		check(twist.search(l) == null, "consent: words shown from shift 2 on do not give the twist away (%s)" % l)
 	var without := content.duplicate(true)
 	for sh: Dictionary in without["shifts"]["shifts"]:
@@ -10938,6 +10951,7 @@ func _test_consent() -> void:
 		var sim := ShiftSim.new(content, sd)
 		var bare := ShiftSim.new(without, sd)
 		var last_note := ""
+		var denied := 0
 		for d in SLICE_DAYS:
 			sim.start_shift()
 			bare.start_shift()
@@ -10981,7 +10995,9 @@ func _test_consent() -> void:
 					and sim.scores["compliance"] == was["compliance"] and sim.scores["conscience"] == was["conscience"]
 				var pay: float = 0.0 if verdict == "deny" or auto else sim.commission_for(c)
 				pay_ok = pay_ok and is_equal_approx(float(sim.scores["clock"]) - float(was["clock"]), pay) and (int(sim.scores["planet"]) > int(was["planet"])) == (verdict == "approve") \
-					and sim.consequence_line(e) == String(data["after"][verdict]).replace("{name}", String(c["name"]))
+					and sim.consequence_line(e) == _consent_want(verdict, denied).replace("{name}", String(c["name"]))
+				# MIGRATED (Direction B1.6, 2026-12-26, logged): two consent denial lines take turns; still an exact match, counted here.
+				denied += 1 if verdict == "deny" else 0
 			sim.choose_directive("comply")
 			bare.choose_directive("comply")
 			sim.scores["clock"] = 10.0  # kept alive: this run is about the files
@@ -11008,6 +11024,28 @@ func _test_consent() -> void:
 			sim.decide(c, verdict if c.has("consent") else Rules.correct_verdict(c, sim.shift["rules"]))
 		check(sim.board_mood_line(int(sim.scores["compliance"]) - sim.shift_start_compliance, 0, sim.cases.size() - 1) == String(content["shifts"]["summary"]["board_mood"][0]["text"]) \
 			and sim.shift_summary()[2] == String(content["shifts"]["summary"]["board_mood"][0]["text"]), "consent: a clean shift pleases the Board after a consent %s" % verdict)
+
+
+## The two denial lines of consent files take turns over a run, whatever is stamped between them, and a new run starts again at the first.
+func _test_consent_denied_turns() -> void:
+	var after: Dictionary = content["citizens"]["consent"]["after"]
+	check(String(after["deny"]) != String(after["deny_again"]), "consent: the second denial has words of its own")
+	# Shift 3's card crosses out "Retired": the player must have read the word by then (simulated playtest 2026-12-25).
+	var quota: Array = content["directives"]["directives"].filter(func(d: Dictionary) -> bool: return d["id"] == content["shifts"]["shifts"][1]["directive"])
+	check(quota.size() == 1 and String(quota[0]["text"]).contains(String(content["calibration"]["levels"][0]["labels"]["retired"])), "words: shift 2's directive says Retired before shift 3 crosses it out")
+	var plain := {"name": "Ann Doe", "years_left": 30.0, "wellness": 80, "age": 40, "district": 1, "named": false, "citizen": "", "id": "t", "request": content["requests"]["requests"][0]}
+	var asked := plain.merged({"consent": true})
+	for run in 2:
+		var sim := ShiftSim.new(content, 7)
+		sim.start_shift()
+		var ok := true
+		for i in 4:
+			sim.decide(plain, "deny")
+			sim.decide(asked, "approve")
+			var e := sim.decide(asked, "deny")
+			var want := String(after["deny"] if i % 2 == 0 else after["deny_again"]).replace("{name}", "Ann Doe")
+			ok = ok and sim.consequence_line(e) == want and sim.consequence_line(e) == want
+		check(ok, "consent: denial lines take turns, only consent denials count, and asking twice says the same (run %d)" % (run + 1))
 
 
 ## The consent file on the desk: their words, the line about the rules, no slip after either stamp, and it fits at both text sizes.
@@ -11049,7 +11087,8 @@ func _test_desk_consent() -> void:
 					fit_ok = fit_ok and _check_soft(desk._file_text.get_content_height() <= desk._file_text.size.y, "consent: day %d '%s' fits (%s of %s px)" % [desk.sim.day, note, desk._file_text.get_content_height(), desk._file_text.size.y])
 					desk.handle_key(KEY_T)
 			desk._stamp("approve" if met % 2 == 0 else "deny")
-			quiet_ok = quiet_ok and not desk._citation.visible and desk.shown_consequence() == String(data["after"]["approve" if met % 2 == 0 else "deny"]).replace("{name}", String(c["name"]))
+			# MIGRATED (Direction B1.6, 2026-12-26, logged): the odd ones are denied, their two lines take turns; still an exact match.
+			quiet_ok = quiet_ok and not desk._citation.visible and desk.shown_consequence() == _consent_want("approve" if met % 2 == 0 else "deny", (met - 1) / 2).replace("{name}", String(c["name"]))
 		_last_beat(desk)
 		desk._directive_chosen("comply")
 		if d < SLICE_DAYS - 1:
