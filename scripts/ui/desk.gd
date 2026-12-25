@@ -51,6 +51,7 @@ const AGE_TIME := GameSkin.AGE_TIME
 const CLOCK_ROLL := GameSkin.CLOCK_ROLL
 const GHOST_TIME := GameSkin.GHOST_TIME
 const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves (later by _ghost_extra)
+const LAST_BEAT := GameSkin.LAST_BEAT
 const SLIDE_TIME := GameSkin.SLIDE_TIME
 ## Hover tilt: the file card leans TILT_DEG about its centre while the mouse is over it, and stands up when
 ## it leaves, a stamp lands or the run starts over. Fixed angle, no randomness. Only the card turns: the stamp
@@ -962,12 +963,22 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 		_shake_desk(SLAM_TIME, SHAKE_DEAD if dead else minf(1.0 + moved * GameSkin.SHAKE_PER_YEAR, SHAKE_LIVING))
 
 
-## The rest of _ghost_tween: the stamped file slides away, or only fades with reduced motion.
+## The rest of _ghost_tween: the stamped file slides away, or only fades with reduced motion. Then,
+## after LAST_BEAT, _last_file_gone: whoever rebuilds this tween must end on it, or a shift never ends.
 func _ghost_leaves() -> void:
 	var away := Vector2.ZERO if GameSettings.reduced_motion else Vector2(-_file_slot.size.x * 0.35, 30.0)  # reduced: it only fades
 	_ghost_tween.tween_property(_file_ghost, "position", away, GHOST_TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	_ghost_tween.parallel().tween_property(_file_ghost, "modulate:a", 0.0, GHOST_TIME)
 	_ghost_tween.tween_callback(func(): _file_ghost.visible = false)
+	_ghost_tween.tween_interval(LAST_BEAT)
+	_ghost_tween.tween_callback(_last_file_gone)
+
+
+## The shift's last stamped file has left and its pay is counted: only now does the Board's directive come. Until then
+## there is no card and nothing to press (_show_case). After any other file, or with a card already up, it does nothing.
+func _last_file_gone() -> void:
+	if case_index >= sim.cases.size() and not _overlay.visible:
+		_show_directive()
 
 
 ## The player does not wait for her face: it is as old as it will get, the file leaves and the next one comes.
@@ -1524,7 +1535,9 @@ func _begin_cases() -> void:
 
 func _show_case() -> void:
 	if case_index >= sim.cases.size():
-		_show_directive()
+		_empty_desk()
+		if not _file_ghost.visible:  # else the last file gets its beat first (_last_file_gone)
+			_show_directive()
 		return
 	var c: Dictionary = sim.cases[case_index]
 	var concluded := sim.is_concluded(c)
@@ -1788,14 +1801,19 @@ func _refresh_glass(text: String, portrait_wear := -1.0, denied := "", portrait_
 	_request_fit()
 
 
-func _show_directive() -> void:
-	_set_overlay_full(false)
+## No file left: nothing to press, and only the stamped file still sliding away.
+func _empty_desk() -> void:
 	_set_desk_enabled(false)
-	_heartbeat.stop()
-	# No file left: the desk behind the card is empty (the ghost still slides away).
 	if _card_tween:
 		_card_tween.kill()
 	_file_card.modulate.a = 0.0
+
+
+func _show_directive() -> void:
+	_set_overlay_full(false)
+	_empty_desk()
+	if not _heartbeat.is_flatlining():
+		_heartbeat.stop()  # the last file's price; a last death's flatline plays out over the card
 	var d := Content.directive_by_id(sim.content, String(sim.shift.get("directive", "")))
 	var txt := "[center][b]Directive from the Board[/b]\n\n%s[/center]" % _bb_escape(String(d.get("text", "")))
 	var doomed := sim.doomed_line()

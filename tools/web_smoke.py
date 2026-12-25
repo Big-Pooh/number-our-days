@@ -83,7 +83,7 @@ MEAN_JS = """async b64 => {
 LAMP_SHOTS = 250  # at most: one look wears the clock by a tenth, so dips are rare; stops at the first one
 MAX_END_KEYS = 300  # shifts 5-7 after the heartbeat check: ~25 files x 3 keys + cards; room to spare
 END_KEY_MS = 120  # same pace as the first leg: a stray Enter on the opening ending card skips the reveal, never starts over (12-09)
-MAX_KEYS = 200  # shift 5 is reached after ~100 keys (26 files x 3 keys + cards); room to spare
+MAX_KEYS = 200  # shift 5 is reached after ~100 keys (26 files x 3 keys + cards), perhaps 130 with the last-file beats (B1.5c, estimate); room to spare
 BAD = ("SCRIPT ERROR", "ERROR:", "Parse Error", "USER ERROR", "Uncaught", "RuntimeError")
 
 

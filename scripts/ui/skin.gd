@@ -105,6 +105,7 @@ const PAUSE_MAX := 0.2  ## this; a death always takes it all
 const AGE_TIME := 1.0  ## a named citizen's face ages on the approved file, and in the Glass, over this long
 const CLOCK_ROLL := 0.6  ## the clerk's clock counts to its new number over this long
 const GHOST_TIME := 0.3
+const LAST_BEAT := 0.3  ## the desk stays empty this long after a shift's last file, so its pay is seen before the directive
 const SLIDE_TIME := 0.25
 const TILT_DEG := 0.8  ## small: the corners move ~5 px (6 on a 1680 wide window), inside FILE_CLIP_REACH; the file card leans this far while the mouse is over it (art pass slice 2a)
 const TILT_TIME := 0.12
