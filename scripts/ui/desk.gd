@@ -2156,7 +2156,7 @@ func _ending_words() -> Array[Control]:
 	return [_roll_text, _roll_payoff, _roll_named, _overlay_text]
 
 
-## The roll call (ShiftSim.roll_call): title, the dead among the approved unnamed names in ROLL_COLUMNS
+## The roll call (ShiftSim.roll_call): the ending's own opening line if any, title, the dead among the approved unnamed names in ROLL_COLUMNS
 ## columns (scrolls when long), the living as one count line (roll_call.others), then the directives' payoff lines, then the named citizen alone underneath, so Mira is the
 ## last name read before the ending.
 func _show_roll_call(rc: Dictionary) -> void:
@@ -2178,7 +2178,9 @@ func _show_roll_call(rc: Dictionary) -> void:
 		_roll_payoff.visible = false
 		_roll_named.visible = false
 		return
-	var txt := "[center][b]%s[/b][/center]\n" % _bb_escape(String(rc["title"]))
+	var opening := String(rc.get("opening", ""))
+	var txt := "[center][b]%s[/b]\n[/center]" % _bb_escape(opening) if opening != "" else ""
+	txt += "[center][b]%s[/b][/center]\n" % _bb_escape(String(rc["title"]))
 	var lines: Array = rc["lines"]
 	var dead: Array = rc.get("dead", [])
 	# The dead each in full (ink), in desk order; the living are only counted (roll_call.others) since Ending polish (b).

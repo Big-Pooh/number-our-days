@@ -508,7 +508,7 @@ func consequence_line(entry: Dictionary) -> String:
 	elif verdict == "approve":
 		line = String(vg.get("died", "")) if bool(entry.get("killed", false)) else String(vg.get("approved", {}).get(String(entry.get("request", "")), ""))
 	elif verdict == "deny":
-		line = String(vg.get("denied", ""))
+		line = _denied_text(entry)
 		if bool(entry.get("spared", false)):
 			line = String(vg.get("spared", {}).get(str(int(entry.get("day", day))), line))
 	return line.replace("{name}", who_name).replace("{glass}", glass_noun())
@@ -518,11 +518,30 @@ func consequence_line(entry: Dictionary) -> String:
 ## shift or the previous one was DENIED, what became of them, at TODAY's level; "" otherwise. Shown under
 ## glass_peek_line, never instead of it. Named citizens are skipped (they have their own lines). No rng.
 func glass_denied_line() -> String:
-	var line := String(content.get("glass", {}).get("levels", {}).get(calibration_id(), {}).get("denied", ""))
 	var h := _glass_denied_entry()
-	if line == "" or h.is_empty():
+	if h.is_empty():
 		return ""
-	return line.replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
+	return _denied_text(h).replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
+
+
+## An unnamed citizen's raw line after a DENY, at TODAY's level (data/glass.json): denied and denied_more in turn,
+## by how many such denials came before this one in the run, so one line does not follow every DENY; a consent file
+## has denied_consent and takes no turn. "" when the level has no denied line. Pure, no rng.
+func _denied_text(entry: Dictionary) -> String:
+	var vg: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {})
+	var first := String(vg.get("denied", ""))
+	if first == "":
+		return ""
+	if bool(entry.get("consent", false)):
+		return String(vg.get("denied_consent", first))
+	var pool: Array = [first] + (vg.get("denied_more", []) as Array)
+	var before := 0
+	for h: Dictionary in history:
+		if is_same(h, entry):
+			break
+		if h["verdict"] == "deny" and not bool(h.get("named", false)) and not bool(h.get("consent", false)):
+			before += 1
+	return String(pool[before % pool.size()])
 
 
 ## data/glass.json yesterday_cue (e.g. "Yesterday: ") when the Glass line of `kind` ("approved" = the peek
@@ -1126,7 +1145,8 @@ func ending() -> Dictionary:
 ## The "your choices" recap under the ending (data/endings.json recap): one line for files approved and
 ## denied, one for answers that displeased the Board (any option that costs compliance: every "refuse",
 ## going home from the voluntary overtime included, and opening the vents), then recap.late_change if it
-## applies (late_change_line), then recap.ending_lines[<this run's ending id>] if any. Empty when the recap block is missing. A named citizen's fate (named_fate_line) is NOT here:
+## applies (late_change_line), then recap.ending_lines[<this run's ending id>] if any, then its ending_flag_lines
+## for the story flags set. Empty when the recap block is missing. A named citizen's fate (named_fate_line) is NOT here:
 ## the roll call carries it under her own line (roll_call()["fates"]), so the ending says it once
 ## (Playtest #2 roll call 2c-ii; first-time player 12-07: "recap repeats Mira's line").
 func recap() -> Array[String]:
@@ -1150,11 +1170,16 @@ func recap() -> Array[String]:
 	var late := late_change_line()
 	if late != "":
 		out.append(late)
-	# recap.ending_lines: one extra line for the ending this run reaches (e.g. Empty Tray), always last.
+	# recap.ending_lines, then ending_flag_lines: extra lines for the ending this run reaches, always last.
+	var end_id := String(ending().get("id", ""))
 	var by_end: Dictionary = rc.get("ending_lines", {})
-	var extra := String(by_end.get(String(ending().get("id", "")), ""))
+	var extra := String(by_end.get(end_id, ""))
 	if extra != "":
 		out.append(extra.replace("{approved}", str(approved)).replace("{denied}", str(denied)))
+	var by_flag: Dictionary = rc.get("ending_flag_lines", {}).get(end_id, {})
+	for f: String in by_flag:
+		if bool(flags.get(f, false)):
+			out.append(String(by_flag[f]))
 	return out
 
 
@@ -1244,7 +1269,8 @@ func named_fate_line(citizen_id: String) -> String:
 
 
 ## The roll call on the ending card (data/endings.json roll_call), always in the TRUTH labels (the last
-## calibration level: "Years of Life", "Dead"), whatever the day: {"title", "lines", "dead", "payoffs",
+## calibration level: "Years of Life", "Dead"), whatever the day: {"opening" (roll_call.by_ending: a line above the
+## title for this run's ending, "" for most), "title", "lines", "dead", "payoffs",
 ## "named", "named_dead", "fates"}. lines: one per approved unnamed file, in the order stamped (a name that
 ## appears on more than one line reads roll_call.same_name, "{name} of District {district}", on each of
 ## them; a name used once stays bare), except a recurring cameo (history "cameo" id, never the name): she is
@@ -1306,9 +1332,11 @@ func roll_call() -> Dictionary:
 		fates.append(named_fate_line(id))
 	# title_none when no approved unnamed citizen died (named citizens excluded: it never says everyone lived).
 	var title := String(rc.get("title", ""))
-	if not dead.has(true) and String(rc.get("title_none", "")) != "":
-		title = String(rc["title_none"])
-	return {"title": title, "lines": lines, "dead": dead, "payoffs": payoff_lines(), "named": named, "named_dead": named_dead, "fates": fates}
+	var own: Dictionary = rc.get("by_ending", {}).get(String(ending().get("id", "")), {})
+	var none := String(own.get("title_none", rc.get("title_none", "")))
+	if not dead.has(true) and none != "":
+		title = none
+	return {"opening": String(own.get("opening", "")).replace("{day}", str(day)), "title": title, "lines": lines, "dead": dead, "payoffs": payoff_lines(), "named": named, "named_dead": named_dead, "fates": fates}
 
 
 ## A roll-call line is "dead" when its years print as 0.0 (one rule for the text and the reveal).
