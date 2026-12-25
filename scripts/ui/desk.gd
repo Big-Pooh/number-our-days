@@ -24,8 +24,9 @@ const PAD := GameSkin.PAD
 const STAMP_SIZE := Vector2(240, 72)
 const STAMP_FONT := GameSkin.STAMP_FONT
 ## Named citizens' portraits: on their file card, and in the Glass after an approval.
-const PORTRAIT_SIZE := Vector2(110, 132)
-const GLASS_PORTRAIT_SIZE := Vector2(120, 144)
+const PORTRAIT_SIZE := Vector2(150, 180)
+const PORTRAIT_SIZE_LARGE := Vector2(125, 150)  ## on the file at large text: the words need the width
+const GLASS_PORTRAIT_SIZE := Vector2(150, 180)
 ## Height kept at the bottom of the Glass for the denied line (two lines of 15 px text plus padding).
 const GLASS_DENIED_H := 56.0
 const CONSEQUENCE_FONT := GameSkin.CONSEQUENCE_FONT  ## the consequence line; the largest size the 1280x720 one-line fit allows
@@ -44,8 +45,12 @@ const SQUASH := GameSkin.SQUASH
 const SHAKE_OFFSETS: Array[Vector2] = GameSkin.SHAKE_OFFSETS
 const SHAKE_STEP := GameSkin.SHAKE_STEP
 const SHAKE_DEAD := GameSkin.SHAKE_DEAD  ## a stamp that spends a citizen's last years lands harder
+const SHAKE_LIVING := GameSkin.SHAKE_LIVING
+const PAUSE_MAX := GameSkin.PAUSE_MAX
+const AGE_TIME := GameSkin.AGE_TIME
+const CLOCK_ROLL := GameSkin.CLOCK_ROLL
 const GHOST_TIME := GameSkin.GHOST_TIME
-const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves
+const SLIDE_DELAY := SLAM_TIME + GHOST_HOLD  # new file starts moving as the ghost leaves (later by _ghost_extra)
 const SLIDE_TIME := GameSkin.SLIDE_TIME
 ## Hover tilt: the file card leans TILT_DEG about its centre while the mouse is over it, and stands up when
 ## it leaves, a stamp lands or the run starts over. Fixed angle, no randomness. Only the card turns: the stamp
@@ -58,7 +63,7 @@ const CONCLUDE_HOLD := GameSkin.CONCLUDE_HOLD  ## a pre-stamped file (her years 
 const EMPTY_HOLD := 1.8  ## the desk stays, dead, this long after a Glass look took the clerk's last years
 const TICK_TIME := SLAM_TIME + GHOST_HOLD + GHOST_TIME * 0.5  ## the years count down while the stamped file is still readable
 const CLOCK_TICK_DROP := 14.0  ## px the clock's "+N CC" hangs below the title line, into the gap above the rules
-const CLOCK_TICK_HOLD := 1.1  ## and how long it stays
+const CLOCK_TICK_HOLD := 1.8  ## and how long it stays
 const CLOCK_RELABEL_HOLD := 3.0  ## the old "Your account" stays this long under the new "Your own years"
 const SUMMARY_EXTRA_H := 72.0  ## extra height of the end-of-shift card, for the clerk's own pay and costs
 const FUSE_STEP_MAX := 0.1  ## one frame never burns more of a fuse than this (a browser tab that was hidden, a hitch)
@@ -138,6 +143,11 @@ var _clock_tween: Tween
 var _clock_was := ""  ## the old "Your account" while it still shows after the relabel: a pay tick joins it, never wipes it
 var _clock_seen := 0.0  ## the clock _update_status last showed, and the run it belonged to
 var _clock_seen_sim: ShiftSim
+var _clock_shown := 0.0  ## the clock on screen while it counts to _clock_seen
+var _roll_clock_tween: Tween  ## that count (test hook)
+var _ghost_extra := 0.0  ## seconds the last stamped file rests beyond GHOST_HOLD: the hit-pause, or her ageing
+var _ageing := false  ## a named citizen's face is ageing on the approved file; a stamp input only brings the next file (_input)
+var _away := false  ## the desktop window has no focus: the fuse waits (_input ends it too, should the focus-in get lost)
 var _edge_dim: EdgeDim  ## the desk's edges darken as the clerk's clock runs out (ShiftSim.clock_danger)
 var _own_heart: OwnHeart  ## the clerk's own heartbeat, from the first Begin until the run ends (ShiftSim.own_heart)
 var _file_box: VBoxContainer
@@ -248,7 +258,7 @@ func _process(delta: float) -> void:
 ## in, on a pre-stamped file and once the clerk is dead. It does burn during a look into the Glass. Test hook.
 func _burn_fuse(delta: float) -> void:
 	_late_stamp = maxf(_late_stamp - delta, 0.0)
-	if not _overlay.visible and sim.tick_file(delta):
+	if not _overlay.visible and not _away and sim.tick_file(delta):
 		_stamp("approve", true)
 	_update_fuse()
 
@@ -258,7 +268,7 @@ func _update_fuse() -> void:
 	_fuse.left = sim.fuse_left()
 	var short := sim.fuse_short()
 	if short:
-		_fuse.place_words(PORTRAIT_SIZE.x + GAP if _file_portrait.visible else 0.0)
+		_fuse.place_words(_file_portrait.custom_minimum_size.x + GAP if _file_portrait.visible else 0.0)
 	_fuse.short = short
 
 
@@ -266,6 +276,37 @@ func _update_fuse() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		_quit_game()
+	elif what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_away = away_counts()
+	elif what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		_away = false
+
+
+## Only a desktop window can be left: a browser stops the frames of a hidden tab itself, and a test has no window.
+static func away_counts() -> bool:
+	return not OS.has_feature("web") and DisplayServer.get_name() != "headless"
+
+
+## Before any key or button gets it. While her face ages on the approved file the next one is not on the desk yet, so
+## a stamp now could only hit an unread file: it ends the ageing instead.
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventKey or event is InputEventMouseButton) or not event.is_pressed():
+		return
+	_away = false
+	if not _ageing or _overlay.visible:
+		return
+	var aimed := false
+	var k := event as InputEventKey
+	var m := event as InputEventMouseButton
+	if k:
+		aimed = k.keycode in [KEY_APPROVE, KEY_DENY] and not (k.ctrl_pressed or k.meta_pressed or k.alt_pressed)
+	elif m.button_index == MOUSE_BUTTON_LEFT:
+		var at := m.position
+		aimed = _approve.get_global_rect().has_point(at) or _deny.get_global_rect().has_point(at)
+	if aimed:
+		get_viewport().set_input_as_handled()
+		if not event.is_echo() and _late_stamp <= 0.0:  # a press just after the file approved itself was meant for that file
+			_end_ageing()
 
 
 ## The one way the game quits: never the SceneTree's quit directly (ToneVoice.prepare_quit says why).
@@ -418,6 +459,8 @@ func _settings_changed() -> void:
 func _apply_settings() -> void:
 	GameSettings.apply_audio()
 	var still := GameSettings.reduced_motion
+	for p: CitizenPortrait in [_file_portrait, _ghost_portrait]:
+		p.custom_minimum_size = PORTRAIT_SIZE_LARGE if GameSettings.large_text else PORTRAIT_SIZE
 	_lamp.still = still
 	_sealed_room.still = still
 	_interlude.still = still
@@ -867,8 +910,9 @@ func _portrait(sz: Vector2) -> CitizenPortrait:
 ## Inks the stamped file (old_text, and the face it showed, if any) with the verdict, then slides it off.
 ## Instant in the sim. old_wear < 0 means the file had no portrait. dead: the approval spent the last of
 ## the citizen's years, so the file is inked with stamp_mark("dead") in grey and the face greys out. auto: the file
-## stamped itself, so no button is pressed.
-func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := false, auto := false) -> void:
+## stamped itself, so no button is pressed. moved: the years it took; the more, the longer the landed mark holds still
+## (hit-pause) and the harder the desk shakes. new_wear > old_wear: her face ages on the file, which waits for it.
+func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := false, auto := false, moved := 0.0, new_wear := -1.0) -> void:
 	_stop_swap_type()  # the stamp never lands on half-typed words
 	_stop_tilt()  # the ghost is drawn upright, so the card under it stands up too (also for "concluded")
 	if _ghost_tween:
@@ -878,7 +922,10 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 	TextFit.copy_rich(_file_text, _ghost_text)
 	_ghost_portrait.visible = old_wear >= 0.0
 	_ghost_portrait.dead = dead
-	if old_wear >= 0.0:
+	_ageing = verdict == "approve" and old_wear >= 0.0 and new_wear > old_wear
+	if _ageing:
+		_ghost_portrait.age_to(old_wear, new_wear, dead, AGE_TIME, SLAM_TIME)
+	elif old_wear >= 0.0:
 		_ghost_portrait.set_wear(1.0 if dead else old_wear)
 	_stamp_mark.text = sim.stamp_mark("dead" if dead else verdict)
 	_stamp_mark.add_theme_color_override("font_color", col)
@@ -897,20 +944,48 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 	_squash_to = Vector2(clampf(_file_slot.size.x / maxf(_stamp_mark.size.x, 1.0), 1.0, SQUASH.x), SQUASH.y)
 	if flat:
 		_squash_to = Vector2.ONE
+	var pause := 0.0 if flat else (PAUSE_MAX if dead else minf(moved * GameSkin.PAUSE_PER_YEAR, PAUSE_MAX))
+	_ghost_extra = maxf(pause, AGE_TIME - GHOST_HOLD if _ageing else 0.0)
 	_stamp_mark.scale = Vector2(_slam_from, _slam_from)
 	_stamp_mark.modulate.a = 1.0 if verdict == "concluded" else 0.0  # a pre-inked mark never blinks
 	_ghost_tween = create_tween()
 	_ghost_tween.tween_property(_stamp_mark, "scale", _squash_to, SLAM_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	_ghost_tween.parallel().tween_property(_stamp_mark, "modulate:a", 1.0, SLAM_TIME * 0.6)
+	_ghost_tween.tween_interval(pause)
 	_ghost_tween.tween_property(_stamp_mark, "scale", Vector2.ONE, GHOST_HOLD).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_ghost_tween.tween_interval(_ghost_extra - pause)
+	_ghost_tween.tween_callback(func() -> void: _ageing = false)
+	_ghost_leaves()
+	if verdict != "concluded" and not GameSettings.reduced_motion:
+		if not auto:
+			_bump(_approve if verdict == "approve" else _deny)
+		_shake_desk(SLAM_TIME, SHAKE_DEAD if dead else minf(1.0 + moved * GameSkin.SHAKE_PER_YEAR, SHAKE_LIVING))
+
+
+## The rest of _ghost_tween: the stamped file slides away, or only fades with reduced motion.
+func _ghost_leaves() -> void:
 	var away := Vector2.ZERO if GameSettings.reduced_motion else Vector2(-_file_slot.size.x * 0.35, 30.0)  # reduced: it only fades
 	_ghost_tween.tween_property(_file_ghost, "position", away, GHOST_TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	_ghost_tween.parallel().tween_property(_file_ghost, "modulate:a", 0.0, GHOST_TIME)
 	_ghost_tween.tween_callback(func(): _file_ghost.visible = false)
-	if verdict != "concluded" and not GameSettings.reduced_motion:
-		if not auto:
-			_bump(_approve if verdict == "approve" else _deny)
-		_shake_desk(SLAM_TIME, SHAKE_DEAD if dead else 1.0)
+
+
+## The player does not wait for her face: it is as old as it will get, the file leaves and the next one comes.
+func _end_ageing() -> void:
+	if not _ageing:
+		return
+	_ageing = false
+	_ghost_portrait.finish_ageing()
+	_glass_portrait.finish_ageing()
+	if _tick_tween and _tick_tween.is_valid():
+		_tick_tween.custom_step(SLAM_TIME + AGE_TIME)  # her years are down too
+	_stamp_mark.scale = Vector2.ONE
+	_stamp_mark.modulate.a = 1.0
+	_ghost_tween.kill()
+	_ghost_tween = create_tween()
+	_ghost_leaves()
+	if case_index < sim.cases.size() and not sim.is_concluded(sim.cases[case_index]):  # a pre-stamped file's own hold is already counting
+		_slide_in_card(0.0)
 
 
 ## Screen shake as the mark lands: after `delay`, the file area steps through SHAKE_OFFSETS (x strength)
@@ -977,6 +1052,7 @@ func _tick_years(c: Dictionary, verdict: String, old_text: String) -> void:
 	# Pips drain in the stamp's beat: they hold until the mark lands (SLAM_TIME), then empty while it springs
 	# back, done by TICK_TIME like the number form (which counts down from the press).
 	var wait := 0.0 if s.years_as_number() else SLAM_TIME
+	var secs := SLAM_TIME + AGE_TIME if _ageing else TICK_TIME  # beside her ageing face they go together
 	if wait > 0.0:
 		_tick_tween.tween_interval(wait)
 	var last := [s.years_line(c)]  # re-build the ghost text only when the shown line changes (pips: ~10 times)
@@ -984,7 +1060,7 @@ func _tick_years(c: Dictionary, verdict: String, old_text: String) -> void:
 		var now := s.years_line(c, v)
 		if now != last[0]:
 			last[0] = now
-			_ghost_text.text = head + PipShapes.to_bb(_bb_escape(now), tint) + tail, from, to, TICK_TIME - wait).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			_ghost_text.text = head + PipShapes.to_bb(_bb_escape(now), tint) + tail, from, to, secs - wait).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 ## The file's years line as BBCode: escaped, and in citation red while sim.pips_red (before level "years",
@@ -1429,6 +1505,7 @@ func _show_intro() -> void:
 func _clear_file() -> void:
 	if _ghost_tween:
 		_ghost_tween.kill()
+	_ageing = false
 	_file_ghost.visible = false
 	_file_text.text = ""
 	_file_portrait.visible = false
@@ -1464,7 +1541,7 @@ func _show_case() -> void:
 		_file_mark.reset_size()
 		_file_mark.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
 		_file_mark.pivot_offset = _file_mark.size / 2.0
-	var delay := SLIDE_DELAY if _file_ghost.visible else 0.0
+	var delay := SLIDE_DELAY + _ghost_extra if _file_ghost.visible else 0.0
 	_slide_in_card(delay)
 	_set_desk_enabled(not concluded)
 	_stamps_row.modulate.a = 0.0 if concluded else 1.0  # no stamp buttons on a pre-stamped file
@@ -1526,7 +1603,7 @@ func _touch_file() -> void:
 	if was != "" and case_index < sim.cases.size():
 		var before := _file_text.get_parsed_text()
 		_file_text.text = _file_bb(sim.cases[case_index])
-		var old_clock := _clock.text
+		var old_clock := sim.clock_label(was)  # the true number, even while the shown one still counts
 		_update_status()
 		if not sim.clock_in_years(was) and sim.clock_in_years():  # their own account was years all along
 			_show_clock_note(old_clock, C_RECAP, CLOCK_RELABEL_HOLD)
@@ -1599,6 +1676,7 @@ func _stamp(verdict: String, auto := false) -> void:
 	_stop_swap_type()  # ...all of them, at once
 	var old_text := String(_file_text.text)
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
+	var moved := sim.years_left(c) - sim.years_after(c, verdict)
 	var entry := sim.decide(c, verdict, auto)
 	if auto:
 		_late_stamp = LATE_STAMP
@@ -1611,7 +1689,8 @@ func _stamp(verdict: String, auto := false) -> void:
 	_stamp_sound.play_stamp(verdict, 0.0 if dies else _chime_hz, _jingle_hz, StampSound.heart_blend(sim.day, _heart_full_day))
 	if dies and sim.heartbeat_active():
 		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
-	_play_stamp(verdict, old_text, old_wear, dies, auto)
+	var new_wear := sim.named_wear(String(c["citizen"])) if c["named"] else -1.0
+	_play_stamp(verdict, old_text, old_wear, dies, auto, moved, new_wear)
 	_tick_years(c, verdict, old_text)
 	_show_citation(sim.citation(entry), case_index + 1, sim.auto_line(entry, bool(entry["cited"])))
 	# Her approval's line goes to the Glass below (with her face), so the status bar does not repeat it.
@@ -1621,7 +1700,9 @@ func _stamp(verdict: String, auto := false) -> void:
 		var who := String(c["citizen"])
 		var line := sim.named_glass_line(who)
 		if line != "":
-			_refresh_glass(line, sim.named_wear(who), "", dies)
+			_refresh_glass(line, new_wear, "", dies)
+			if _ageing:
+				_glass_portrait.age_to(old_wear, new_wear, dies, AGE_TIME, SLAM_TIME)
 	case_index += 1
 	_update_status()
 	_update_concluded_slot()
@@ -2169,7 +2250,14 @@ func _update_status() -> void:
 func _update_clock() -> void:
 	var now := float(sim.scores["clock"])
 	var danger := sim.clock_danger()
-	_clock.text = sim.clock_label(_file_level())
+	if _clock_seen_sim != sim:
+		_stop_clock_roll()
+		_clock_shown = now
+	elif not is_equal_approx(now, _clock_seen):  # the number counts there, never jumps (_clock_seen moves below)
+		_stop_clock_roll()
+		_roll_clock_tween = create_tween()
+		_roll_clock_tween.tween_method(_show_clock_at, _clock_shown, now, CLOCK_ROLL).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_show_clock_at(_clock_shown)
 	_clock.visible = _clock.text != ""
 	GameSkin.ink_clock(_clock, C_CITATION if danger > 0.0 else C_INK)
 	if _clock_seen_sim != sim:  # another run: nothing moved, the desk only shows a new clerk
@@ -2183,6 +2271,17 @@ func _update_clock() -> void:
 	_own_heart.follow(sim.own_heart())
 	if sim.clock_empty():
 		_own_heart.stop()
+
+
+func _show_clock_at(years: float) -> void:
+	_clock_shown = years
+	_clock.text = sim.clock_label(_file_level(), years)
+
+
+func _stop_clock_roll() -> void:
+	if _roll_clock_tween:
+		_roll_clock_tween.kill()
+		_roll_clock_tween = null
 
 
 ## "+9 CC" (green) or "-20 CC" (red) under the clock for a moment; it rises a little unless motion is reduced.

@@ -755,12 +755,12 @@ func calibration_at_least(level_id: String, level := "") -> bool:
 ## The clerk's own clock as the desk shows it, always (data/calibration.json clock; Direction B1.2): an account in
 ## credits (clock.credits_label) until level clock.from_level, then clock.label in years. {n} is rounded UP, so it
 ## reads 0 only when the run is over (clock_empty). `level` as in labels(). "" when the block is missing. Pure, no rng.
-func clock_label(level := "") -> String:
+func clock_label(level := "", years := -1.0) -> String:
 	var c := _clock_data()
 	if c.is_empty():
 		return ""
 	var key := "label" if clock_in_years(level) else "credits_label"
-	return String(c.get(key, "{n}")).replace("{n}", _clock_number(float(scores["clock"]), level, true))
+	return String(c.get(key, "{n}")).replace("{n}", _clock_number(years if years >= 0.0 else float(scores["clock"]), level, true))
 
 
 ## Whether the clerk's clock is called years (from clock.from_level on) or still credits. Pure.

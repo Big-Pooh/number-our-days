@@ -3,7 +3,8 @@ extends Control
 ## A small wordless portrait of a named citizen, drawn with Polygon2D shapes (no assets).
 ## wear runs 0..1 (ShiftSim.named_wear): 0 = as she arrived, 1 = every year spent. Hair greys and
 ## thins, eyes and smile soften, the blush fades and lines appear. No numbers are ever shown.
-## Test hooks: wear, art, portrait_shapes().
+## age_to plays the change on screen (Direction B1.5): `wear` and `dead` are true at once, `shown` and `grey` catch up.
+## Test hooks: wear, shown, grey, art, portrait_shapes().
 
 ## Palette lives in scripts/ui/skin.gd (GameSkin, "Skin layer" slice 2a); these names stay.
 const BACKDROP := GameSkin.PORTRAIT_BACKDROP
@@ -22,8 +23,13 @@ const LINES: Array[Array] = [
 	[0.0, -0.55, 0.28, 0.4], [-0.4, 0.42, 0.1, 0.55], [0.4, 0.42, 0.1, 0.55], [0.0, -0.42, 0.22, 0.75],
 ]
 
+const GREY_FROM := 0.6  ## a dying face ages first and loses its colours in the last part of the time
+
 var wear := 0.0
+var shown := 0.0  ## the wear being drawn
 var dead := false  ## greyed: every shape drawn in its own grey (a death on the desk)
+var grey := 1.0  ## how far a dead face has lost its colours
+var _age_tween: Tween
 var art: Node2D
 var _polys: Array[Polygon2D] = []
 
@@ -41,21 +47,55 @@ func _init() -> void:
 
 
 func set_wear(w: float) -> void:
+	_stop_ageing()
 	wear = clampf(w, 0.0, 1.0)
+	shown = wear
 	_layout()
+
+
+## The face ages from `from` to `to` over `secs`, after `delay`, and greys at the end if the citizen dies of it.
+func age_to(from: float, to: float, dies: bool, secs: float, delay := 0.0) -> void:
+	dead = dies
+	set_wear(to)
+	shown = clampf(from, 0.0, 1.0)
+	grey = 0.0
+	_layout()
+	var start := shown
+	_age_tween = create_tween()
+	_age_tween.tween_interval(delay)
+	_age_tween.tween_method(func(t: float) -> void:
+		shown = lerpf(start, wear, smoothstep(0.0, GREY_FROM if dies else 1.0, t))
+		grey = smoothstep(GREY_FROM, 1.0, t)
+		_layout(), 0.0, 1.0, secs)
+
+
+func is_ageing() -> bool:
+	return _age_tween != null and _age_tween.is_valid() and _age_tween.is_running()
+
+
+## The rest of the ageing at once.
+func finish_ageing() -> void:
+	set_wear(wear)
+
+
+func _stop_ageing() -> void:
+	if _age_tween:
+		_age_tween.kill()
+		_age_tween = null
+	grey = 1.0
 
 
 ## Greys the portrait (dead) or gives it its colours back. Any later set_wear keeps the choice.
 func set_dead(on: bool) -> void:
 	dead = on
-	_layout()
+	set_wear(wear)
 
 
 func _layout() -> void:
-	var shapes := portrait_shapes(wear, size if size.x > 0.0 else custom_minimum_size)
+	var shapes := portrait_shapes(shown, size if size.x > 0.0 else custom_minimum_size)
 	for i in shapes.size():
 		_polys[i].polygon = shapes[i]["points"]
-		_polys[i].color = dead_colour(shapes[i]["color"]) if dead else shapes[i]["color"]
+		_polys[i].color = shapes[i]["color"].lerp(dead_colour(shapes[i]["color"]), grey) if dead else shapes[i]["color"]
 
 
 ## A shape's colour on a dead portrait: its own lightness in grey, a little faded, same alpha. Pure.
