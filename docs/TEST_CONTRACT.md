@@ -125,6 +125,39 @@ Allowed by the backlog item ("words that are untrue for an unstamped approval") 
 New: `_test_auto_words` scans every line a self-approved file can reach for "you signed / your stamp ..."; `_test_desk_file_timer` burns the fuse by hand (the desk's `_process` off).
 No golden change.
 
+## Direction B1.4: migrated checks (2026-12-25)
+Allowed by the backlog item and the Direction B rule: a consent file (case key "consent") is the only file without exactly one right verdict. Each carries a MIGRATED comment:
+- Consequence lines, spared lines: a consent file's expected line is its own (citizens.json consent.after); still exact.
+- Every file wrong: every file the rules cover is cited (exact count).
+- Unnamed files have no note: now "a note exactly on the consent files".
+- Red pips: on a consent file red is compared with the threshold itself, and its approval must cost no conscience.
+- Doomed dealing: its on/off comparison runs without consent files on both sides (which file is the consent file depends on the doomed one; with them the obedient clerk's scores matched on 172 of 200, floor 188). Added: the ending is the same on the shipped data on 200 of 200.
+- Sealed room: a fixed seed and shift 1 (was shift 2 of a clock-made seed, whose last file may be a consent file).
+New: `_test_consent` (every other file has exactly one right verdict; no extra rng; words per level), `_test_desk_consent`.
+Golden (allowed): compliance -6 on all three plans (one consent file on each of six shifts earns none); kind_rebel also denies more of them, so clock 4.55 -> 2.15 and planet lower. Endings unchanged.
+
+## Direction B1.5: migrated checks (2026-12-25)
+Under the owner's Direction B rule (checks that pin the old loop may be migrated, intent kept). Each carries a MIGRATED comment; none compares less than before:
+- The clock number now counts for 0.6 s: checks that read it end the count first (`_roll_clock_tween.custom_step`), then compare as before (`==`). Added: right after the stamp it still shows the old number.
+- Mira's stamped file: "keeps her pre-stamp face" reads `shown` (the drawn wear) as the stamp comes down; `wear` is already the sim's.
+- Her years tick down over her ageing (SLAM_TIME + AGE_TIME), and her file leaves AGE_TIME later: two waits are longer on her file only.
+- Shake strength: the source check now names the years-scaled strength, plus SHAKE_LIVING < SHAKE_DEAD. The behaviour is tested in `_test_desk_slam`.
+- The pay tick's place is measured at rest (it rises 6 px; a fast first frame failed the old check, on dev too).
+New: `_test_desk_slam`, `_test_desk_away`. No golden change.
+
+## Direction B1.5c: migrated checks (2026-12-25)
+Under the owner's Direction B rule; none compares less than before:
+- The directive card comes after the last stamped file has left, not in the same frame. Checks that read the card (or what is behind it) first call `_last_beat(desk)`, which runs the desk's own tween to its end; the comparisons are unchanged. The keyboard run adds: no card, and 1 and Enter do nothing, before it.
+- "The directive card silences the heartbeat": a flatline still sounding from that shift is played out first (the card now lets it end); a heartbeat must still be silent.
+New: `_test_desk_last_beat`. No golden change.
+
+## Direction B1.2b: migrated checks (2026-12-25)
+Allowed by the Direction B rule; intent kept, none looser (code reviewer and QA agree):
+- Denied lines (consequence sweep, spared, Glass denials, carry-over): one line per level became five in turn on shifts 1-4, so the expected line comes from `_denied_want`, which counts the run's earlier denials itself; still an exact match. Consent files and Nell have their own exact line.
+- Fit checks (the longest Glass line with a denied line, three tests; the stamp line's width): now use every or the longest denied line.
+New: `_test_denied_lines_vary`, `_test_clerk_death_words`; the large-text ending test also covers the fullest Empty Desk card; `_test_auto_words` scans its vents line.
+No golden change.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.

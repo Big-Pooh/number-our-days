@@ -71,6 +71,7 @@ func start_shift() -> Dictionary:
 	_named_pips_left.clear()
 	shift = Content.shift_for_day(content, day)
 	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)), bool(shift.get("deny_under_tips", false)), int(shift.get("doomed", 0)), used_names)
+	CaseGen.deal_consent(content, cases, shift.get("rules", []), int(shift.get("consent", 0)), calibration_id(), seed_value + day)
 	peeked_this_shift = false
 	directive_done = false
 	_close_file()
@@ -213,7 +214,7 @@ func conclude(case: Dictionary) -> Dictionary:
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": "concluded", "correct": "concluded", "delta": {},
 		"request": String(req.get("id", "")), "named": true, "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": "",  # same keys as decide()'s entry
-		"cited": false, "broken": [], "killed": false, "spared": false, "auto": false,
+		"cited": false, "broken": [], "killed": false, "spared": false, "auto": false, "consent": false,
 	}
 	history.append(entry)
 	return entry
@@ -282,16 +283,18 @@ func shift_summary() -> Array[String]:
 	var sm: Dictionary = content["shifts"].get("summary", {})
 	var approved := 0
 	var total := 0
+	var ruled := 0  # files the rules cover: a consent file earns no compliance, so a perfect shift cannot owe it
 	for h: Dictionary in history:
 		if int(h["day"]) == day and h["verdict"] != "concluded":
 			total += 1
+			ruled += 0 if bool(h.get("consent", false)) else 1
 			if h["verdict"] == "approve":
 				approved += 1
 	var files := String(sm.get("files", "Approved {approved} of {total} files."))
 	out.append(files.replace("{approved}", str(approved)).replace("{total}", str(total)).replace("{denied}", str(total - approved)))
 	var cite_label := String(content["shifts"].get("citation_slip", {}).get("summary_label", "Citations"))
 	out.append("%s: %d" % [cite_label, citations_on_day(day)])
-	var mood := board_mood_line(int(scores["compliance"]) - shift_start_compliance, citations_on_day(day), total)
+	var mood := board_mood_line(int(scores["compliance"]) - shift_start_compliance, citations_on_day(day), ruled)
 	if mood != "":
 		out.append(mood)
 	return out
@@ -370,7 +373,7 @@ func summary_title() -> String:
 ## The Board's mood for a shift's compliance change and citations: the first data/shifts.json
 ## summary.board_mood band whose at_least the change reaches and whose max_citations (if any) the
 ## citations do not exceed; a band without at_least is the floor. "" when no band matches.
-## A band with at_least_files true needs max(at_least, files): files = the shift's file count, so a
+## A band with at_least_files true needs max(at_least, files): files = the shift's files that the rules cover (no consent file), so a
 ## perfect shift (+1 per file) pleases only if the directive was not refused.
 func board_mood_line(change: int, citations: int = 0, files: int = 0) -> String:
 	for band: Dictionary in content["shifts"].get("summary", {}).get("board_mood", []):
@@ -482,9 +485,9 @@ func glass_peek_line() -> String:
 ## its consequence). entry = a decide() history entry of TODAY. Named: her Glass line after an approval
 ## (named_glass_line; her death line once the approval spent her last years), her denial line
 ## (_named_denied_line) after a denial. Unnamed: data/glass.json levels.<today>.approved[request] after an approval, .died when
-## that approval spent their last years (entry.killed; worded no further than the stamp mark), .denied
+## that approval spent their last years (entry.killed; worded no further than the stamp mark), _denied_text
 ## after a denial, or .spared[<the entry's day>] when that denial saved their life (entry.spared; shift 5 on;
-## here only, never in the Glass). "" for a concluded file or missing data. Pure, no rng. Reads today's level and her
+## here only, never in the Glass). A consent file: data/citizens.json consent.after[verdict]. "" for a concluded file or missing data. Pure, no rng. Reads today's level and her
 ## current wear, so call it right after decide() (as the desk does).
 func consequence_line(entry: Dictionary) -> String:
 	var verdict := String(entry.get("verdict", ""))
@@ -500,10 +503,12 @@ func consequence_line(entry: Dictionary) -> String:
 		return ""
 	var vg: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {})
 	var line := ""
-	if verdict == "approve":
+	if bool(entry.get("consent", false)):
+		line = String(_consent_data().get("after", {}).get(verdict, ""))
+	elif verdict == "approve":
 		line = String(vg.get("died", "")) if bool(entry.get("killed", false)) else String(vg.get("approved", {}).get(String(entry.get("request", "")), ""))
 	elif verdict == "deny":
-		line = String(vg.get("denied", ""))
+		line = _denied_text(entry)
 		if bool(entry.get("spared", false)):
 			line = String(vg.get("spared", {}).get(str(int(entry.get("day", day))), line))
 	return line.replace("{name}", who_name).replace("{glass}", glass_noun())
@@ -513,11 +518,31 @@ func consequence_line(entry: Dictionary) -> String:
 ## shift or the previous one was DENIED, what became of them, at TODAY's level; "" otherwise. Shown under
 ## glass_peek_line, never instead of it. Named citizens are skipped (they have their own lines). No rng.
 func glass_denied_line() -> String:
-	var line := String(content.get("glass", {}).get("levels", {}).get(calibration_id(), {}).get("denied", ""))
 	var h := _glass_denied_entry()
-	if line == "" or h.is_empty():
+	if h.is_empty():
 		return ""
-	return line.replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
+	return _denied_text(h).replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
+
+
+## An unnamed citizen's raw line after a DENY, at TODAY's level (data/glass.json): denied and denied_more in turn,
+## by how many such denials came before this one in the run, so one line does not follow every DENY; a consent file
+## has denied_consent and takes no turn; a cameo takes her turn but reads denied_cameo where there is one. "" when the level has no denied line. Pure, no rng.
+func _denied_text(entry: Dictionary) -> String:
+	var vg: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {})
+	var first := String(vg.get("denied", ""))
+	if first == "":
+		return ""
+	if bool(entry.get("consent", false)):
+		return String(vg.get("denied_consent", first))
+	var pool: Array = [first] + (vg.get("denied_more", []) as Array)
+	var before := 0
+	for h: Dictionary in history:
+		if is_same(h, entry):
+			break
+		if h["verdict"] == "deny" and not bool(h.get("named", false)) and not bool(h.get("consent", false)):
+			before += 1
+	var drawn := String(pool[before % pool.size()])
+	return String(vg.get("denied_cameo", drawn)) if String(entry.get("cameo", "")) != "" else drawn
 
 
 ## data/glass.json yesterday_cue (e.g. "Yesterday: ") when the Glass line of `kind` ("approved" = the peek
@@ -693,6 +718,16 @@ func request_note(case: Dictionary) -> String:
 	return String(case.get("request", {}).get("note", ""))
 
 
+## The line under a consent file's own words that says today's rules leave it to the clerk (data/citizens.json
+## consent.on_file); "" on every other file. Pure.
+func consent_note(case: Dictionary) -> String:
+	return String(_consent_data().get("on_file", "")) if bool(case.get("consent", false)) else ""
+
+
+func _consent_data() -> Dictionary:
+	return content["citizens"].get("consent", {})
+
+
 ## The heartbeat's speed for a request's hidden years_cost; 0 when the heartbeat is not active yet.
 func heartbeat_bpm(years_cost: float) -> float:
 	if not heartbeat_active():
@@ -740,12 +775,12 @@ func calibration_at_least(level_id: String, level := "") -> bool:
 ## The clerk's own clock as the desk shows it, always (data/calibration.json clock; Direction B1.2): an account in
 ## credits (clock.credits_label) until level clock.from_level, then clock.label in years. {n} is rounded UP, so it
 ## reads 0 only when the run is over (clock_empty). `level` as in labels(). "" when the block is missing. Pure, no rng.
-func clock_label(level := "") -> String:
+func clock_label(level := "", years := -1.0) -> String:
 	var c := _clock_data()
 	if c.is_empty():
 		return ""
 	var key := "label" if clock_in_years(level) else "credits_label"
-	return String(c.get(key, "{n}")).replace("{n}", _clock_number(float(scores["clock"]), level, true))
+	return String(c.get(key, "{n}")).replace("{n}", _clock_number(years if years >= 0.0 else float(scores["clock"]), level, true))
 
 
 ## Whether the clerk's clock is called years (from clock.from_level on) or still credits. Pure.
@@ -934,16 +969,18 @@ func _close_file() -> void:
 
 
 ## Stamps a file. `auto`: nobody did, its time ran out (tick_file was true): an APPROVE like any other, except for the pay
-## (commission_for).
+## (commission_for). A consent file (CaseGen.deal_consent) has no right verdict: either stamp counts as correct, moves no
+## compliance or conscience, and it is never cited. What is left to weigh: their few years against their wish and the pay.
 func decide(case: Dictionary, verdict: String, auto := false) -> Dictionary:
 	assert(verdict == "approve" or (verdict == "deny" and not auto))
 	_close_file()
 	var rules: Array = shift.get("rules", [])
-	var correct := Rules.correct_verdict(case, rules)
+	var consent := bool(case.get("consent", false))
+	var correct := verdict if consent else Rules.correct_verdict(case, rules)
 	var req: Dictionary = case["request"]
 	var cost := float(req["years_cost"])
 	var after := float(case["years_left"]) - cost
-	var delta := {"compliance": compliance_delta(verdict, correct)}
+	var delta := {"compliance": 0 if consent else compliance_delta(verdict, correct)}
 	var kills := approval_kills(case)  # read before named_years drops
 	var killed := verdict == "approve" and kills
 	# A stranger whose approval would have killed them, saved by this DENY (never Mira, never a cameo).
@@ -952,19 +989,19 @@ func decide(case: Dictionary, verdict: String, auto := false) -> Dictionary:
 		delta["planet"] = int(req["pollution"])
 		delta["clock"] = commission_for(case, auto)  # read before named_years drops
 		commission_earned = snappedf(commission_earned + float(delta["clock"]), CLOCK_STEP)
-		if after < PROTECT_THRESHOLD_YEARS:
+		if after < PROTECT_THRESHOLD_YEARS and not consent:
 			delta["conscience"] = -1
 		if case.get("named", false):
 			named_years[case["citizen"]] = max(0.0, float(named_years[case["citizen"]]) - cost)
 			_named_pips_left[case["citizen"]] = vitality_pips(case, years_after(case, "approve"))
-	elif correct == "approve" and after < PROTECT_THRESHOLD_YEARS:
+	elif correct == "approve" and after < PROTECT_THRESHOLD_YEARS and not consent:
 		delta["conscience"] = 1
 	_apply(delta)
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
 		"request": String(req.get("id", "")), "named": bool(case.get("named", false)), "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": String(case.get("cameo", "")),
-		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed, "spared": spared, "auto": auto,
+		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed, "spared": spared, "auto": auto, "consent": consent,
 		"years_before": years_left(case), "years_after": years_after(case, verdict),
 	}
 	history.append(entry)
@@ -1109,7 +1146,8 @@ func ending() -> Dictionary:
 ## The "your choices" recap under the ending (data/endings.json recap): one line for files approved and
 ## denied, one for answers that displeased the Board (any option that costs compliance: every "refuse",
 ## going home from the voluntary overtime included, and opening the vents), then recap.late_change if it
-## applies (late_change_line), then recap.ending_lines[<this run's ending id>] if any. Empty when the recap block is missing. A named citizen's fate (named_fate_line) is NOT here:
+## applies (late_change_line), then recap.ending_lines[<this run's ending id>] if any, then its ending_flag_lines
+## for the story flags set. Empty when the recap block is missing. A named citizen's fate (named_fate_line) is NOT here:
 ## the roll call carries it under her own line (roll_call()["fates"]), so the ending says it once
 ## (Playtest #2 roll call 2c-ii; first-time player 12-07: "recap repeats Mira's line").
 func recap() -> Array[String]:
@@ -1133,11 +1171,23 @@ func recap() -> Array[String]:
 	var late := late_change_line()
 	if late != "":
 		out.append(late)
-	# recap.ending_lines: one extra line for the ending this run reaches (e.g. Empty Tray), always last.
+	# recap.ending_lines, then ending_flag_lines: extra lines for the ending this run reaches, always last.
+	var end_id := String(ending().get("id", ""))
 	var by_end: Dictionary = rc.get("ending_lines", {})
-	var extra := String(by_end.get(String(ending().get("id", "")), ""))
+	var extra := String(by_end.get(end_id, ""))
 	if extra != "":
 		out.append(extra.replace("{approved}", str(approved)).replace("{denied}", str(denied)))
+	out.append_array(_ending_flag_lines())
+	return out
+
+
+## This ending's own story-flag lines (data/endings.json recap.ending_flag_lines), in data order.
+func _ending_flag_lines() -> Array[String]:
+	var out: Array[String] = []
+	var by_flag: Dictionary = content["endings"].get("recap", {}).get("ending_flag_lines", {}).get(String(ending().get("id", "")), {})
+	for f: String in by_flag:
+		if bool(flags.get(f, false)):
+			out.append(String(by_flag[f]))
 	return out
 
 
@@ -1193,9 +1243,12 @@ func doomed_line() -> String:
 
 
 ## Story-flag lines under the recap (data/endings.json recap.flag_lines), one per flag set, in data order.
+## None when the ending has its own flag line: the opened vents say what became of the code.
 ## Text only: these flags never decide an ending.
 func flag_recap() -> Array[String]:
 	var out: Array[String] = []
+	if not _ending_flag_lines().is_empty():
+		return out
 	var fl: Dictionary = content["endings"].get("recap", {}).get("flag_lines", {})
 	for f: String in fl:
 		if bool(flags.get(f, false)) and String(fl[f]) != "":
@@ -1227,7 +1280,8 @@ func named_fate_line(citizen_id: String) -> String:
 
 
 ## The roll call on the ending card (data/endings.json roll_call), always in the TRUTH labels (the last
-## calibration level: "Years of Life", "Dead"), whatever the day: {"title", "lines", "dead", "payoffs",
+## calibration level: "Years of Life", "Dead"), whatever the day: {"opening" (roll_call.by_ending: a line above the
+## title for this run's ending, "" for most), "title", "lines", "dead", "payoffs",
 ## "named", "named_dead", "fates"}. lines: one per approved unnamed file, in the order stamped (a name that
 ## appears on more than one line reads roll_call.same_name, "{name} of District {district}", on each of
 ## them; a name used once stays bare), except a recurring cameo (history "cameo" id, never the name): she is
@@ -1289,9 +1343,11 @@ func roll_call() -> Dictionary:
 		fates.append(named_fate_line(id))
 	# title_none when no approved unnamed citizen died (named citizens excluded: it never says everyone lived).
 	var title := String(rc.get("title", ""))
-	if not dead.has(true) and String(rc.get("title_none", "")) != "":
-		title = String(rc["title_none"])
-	return {"title": title, "lines": lines, "dead": dead, "payoffs": payoff_lines(), "named": named, "named_dead": named_dead, "fates": fates}
+	var own: Dictionary = rc.get("by_ending", {}).get(String(ending().get("id", "")), {})
+	var none := String(own.get("title_none", rc.get("title_none", "")))
+	if not dead.has(true) and none != "":
+		title = none
+	return {"opening": String(own.get("opening", "")).replace("{day}", str(day)), "title": title, "lines": lines, "dead": dead, "payoffs": payoff_lines(), "named": named, "named_dead": named_dead, "fates": fates}
 
 
 ## A roll-call line is "dead" when its years print as 0.0 (one rule for the text and the reveal).
