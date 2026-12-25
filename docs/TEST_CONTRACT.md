@@ -158,6 +158,11 @@ Allowed by the Direction B rule; intent kept, none looser (code reviewer and QA 
 New: `_test_denied_lines_vary`, `_test_clerk_death_words`; the large-text ending test also covers the fullest Empty Desk card; `_test_auto_words` scans its vents line.
 No golden change.
 
+## Direction B1.6: migrated checks (2026-12-26)
+Under the owner's Direction B rule; intent kept, none looser:
+- A consent file's denial has two lines in turn (consent.after deny, deny_again): the consequence sweep, spared, `_test_consent` and `_test_desk_consent` take the expected line from `_consent_want`, which counts the run's earlier consent denials itself; still an exact match.
+New: `_test_consent_denied_turns` (also: shift 2's directive says "Retired" before shift 3 crosses it out). No golden change.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.

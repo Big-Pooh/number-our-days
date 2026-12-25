@@ -11030,6 +11030,9 @@ func _test_consent() -> void:
 func _test_consent_denied_turns() -> void:
 	var after: Dictionary = content["citizens"]["consent"]["after"]
 	check(String(after["deny"]) != String(after["deny_again"]), "consent: the second denial has words of its own")
+	# Shift 3's card crosses out "Retired": the player must have read the word by then (simulated playtest 2026-12-25).
+	var quota: Array = content["directives"]["directives"].filter(func(d: Dictionary) -> bool: return d["id"] == content["shifts"]["shifts"][1]["directive"])
+	check(quota.size() == 1 and String(quota[0]["text"]).contains(String(content["calibration"]["levels"][0]["labels"]["retired"])), "words: shift 2's directive says Retired before shift 3 crosses it out")
 	var plain := {"name": "Ann Doe", "years_left": 30.0, "wellness": 80, "age": 40, "district": 1, "named": false, "citizen": "", "id": "t", "request": content["requests"]["requests"][0]}
 	var asked := plain.merged({"consent": true})
 	for run in 2:
@@ -11084,7 +11087,8 @@ func _test_desk_consent() -> void:
 					fit_ok = fit_ok and _check_soft(desk._file_text.get_content_height() <= desk._file_text.size.y, "consent: day %d '%s' fits (%s of %s px)" % [desk.sim.day, note, desk._file_text.get_content_height(), desk._file_text.size.y])
 					desk.handle_key(KEY_T)
 			desk._stamp("approve" if met % 2 == 0 else "deny")
-			quiet_ok = quiet_ok and not desk._citation.visible and desk.shown_consequence() == _consent_want("approve" if met % 2 == 0 else "deny", (met - 1) / 2).replace("{name}", String(c["name"]))  # odd ones denied (B1.6: two lines in turn, logged)
+			# MIGRATED (Direction B1.6, 2026-12-26, logged): the odd ones are denied, their two lines take turns; still an exact match.
+			quiet_ok = quiet_ok and not desk._citation.visible and desk.shown_consequence() == _consent_want("approve" if met % 2 == 0 else "deny", (met - 1) / 2).replace("{name}", String(c["name"]))
 		_last_beat(desk)
 		desk._directive_chosen("comply")
 		if d < SLICE_DAYS - 1:
