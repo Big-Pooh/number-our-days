@@ -194,6 +194,9 @@ var _citation_holder: Control
 var _citation: PanelContainer
 var _citation_text: RichTextLabel
 var _citation_tween: Tween
+var _track_objects: Dictionary[String, TrackObject] = {}  ## favor, trust, suspicion as things on the desk (test hook)
+var _track_sign: Label  ## between the chalk and the chair: what just changed on them, until the next stamp (test hook)
+var _tracks_seen_sim: ShiftSim
 var _overlay: PanelContainer
 var _dim: ColorRect
 var _overlay_text: RichTextLabel
@@ -390,6 +393,7 @@ func _fit_texts() -> void:
 	TextFit.label(_glass_text, GameSkin.LABEL_FONT, GameSkin.GLASS_FONT_LARGE, _glass_view.size.y - (GLASS_DENIED_H if _glass_denied.visible else 0.0))
 	TextFit.label(_glass_denied, GameSkin.GLASS_DENIED_FONT, GameSkin.GLASS_DENIED_FONT_LARGE, GLASS_DENIED_H)
 	TextFit.buttons([_glass_btn], GameSkin.BUTTON_FONT, GameSkin.BUTTON_FONT_LARGE, _glass_view.size.x)
+	TextFit.label(_track_sign, GameSkin.LABEL_FONT, GameSkin.SLIP_FONT_LARGE, CITATION_H)
 	TextFit.rich(_citation_text, GameSkin.SLIP_FONT, GameSkin.SLIP_FONT_LARGE, CITATION_H - _citation.get_theme_stylebox("panel").get_minimum_size().y)
 	var full := _ending_sky.visible
 	TextFit.buttons(_overlay_buttons.get_children(), GameSkin.BUTTON_FONT, GameSkin.BUTTON_FONT if full else GameSkin.BUTTON_FONT_LARGE, OVERLAY_SIZE.x - 2.0 * MARGIN)
@@ -465,6 +469,9 @@ func _apply_settings() -> void:
 		p.custom_minimum_size = PORTRAIT_SIZE_LARGE if GameSettings.large_text else PORTRAIT_SIZE
 	_lamp.still = still
 	_sealed_room.still = still
+	if still:
+		for o: TrackObject in _track_objects.values():
+			o.settle()
 	_interlude.still = still
 	if still:
 		_stop_shake()
@@ -1151,6 +1158,7 @@ func _build_citation_slip() -> void:
 	_citation_holder.custom_minimum_size = Vector2(0, CITATION_H)
 	_citation_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_file_box.add_child(_citation_holder)
+	_build_track_objects()  # first: the slip lies over them
 	_citation = PanelContainer.new()
 	_citation.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	_citation.add_theme_stylebox_override("panel", GameSkin.citation_box(PAD * 0.75))
@@ -1161,6 +1169,51 @@ func _build_citation_slip() -> void:
 	_citation.add_child(_citation_text)
 	_citation.visible = false
 	_citation_holder.add_child(_citation)
+
+
+## The three hidden tracks as things on the desk (Direction B2.1b, track_object.gd): the pins in the title line, left of
+## the window; the chalk and the chair in the slip's empty room under the stamps, so nothing else moves. A slip lies over
+## those two while it is there, like paper; the pins, which a slip can cost, stay in view.
+func _build_track_objects() -> void:
+	for k: String in TrackObject.SIZES:
+		_track_objects[k] = TrackObject.new(k)
+	var pins := _track_objects["favor"]
+	pins.set_anchors_preset(Control.PRESET_CENTER)
+	pins.offset_right = _window.offset_left - MARGIN
+	pins.offset_left = pins.offset_right - TrackObject.SIZES["favor"].x
+	pins.offset_top = -TrackObject.SIZES["favor"].y / 2.0
+	pins.offset_bottom = -pins.offset_top
+	_title.add_child(pins)
+	_citation_holder.add_child(_track_objects["trust"])
+	var chair := _track_objects["suspicion"]
+	chair.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	chair.offset_left = -TrackObject.SIZES["suspicion"].x
+	chair.offset_bottom = TrackObject.SIZES["suspicion"].y
+	_citation_holder.add_child(chair)
+	_track_sign = _label("", GameSkin.LABEL_FONT)
+	_track_sign.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_track_sign.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_track_sign.offset_left = TrackObject.SIZES["trust"].x + GAP
+	_track_sign.offset_right = -TrackObject.SIZES["suspicion"].x - GAP
+	_track_sign.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_track_sign.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_track_sign.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_citation_holder.add_child(_track_sign)
+
+
+## Puts each object where its track is and says what changed; a new run's objects are simply there. Called when a stamp
+## lands and when a shift's files begin: what a directive or an evening changed is seen then, not behind the cards.
+func _update_track_objects() -> void:
+	var fresh := _tracks_seen_sim != sim
+	_tracks_seen_sim = sim
+	var lines: Array[String] = []
+	for k: String in _track_objects:
+		var change := int(sim.tracks[k]) - _track_objects[k].target
+		_track_objects[k].show_track(int(sim.tracks[k]), not fresh)
+		if change != 0 and not fresh and not _citation.visible:  # a slip says itself what it cost, and lies here
+			lines.append(sim.track_line(k, change))
+	_track_sign.text = "\n".join(lines)
+	_request_fit()
 
 
 ## file_no is 1-based so the slip says which (already stamped) file it is about.
@@ -1509,6 +1562,9 @@ func _show_intro() -> void:
 	_show_consequence("")
 	_update_status()
 	_update_concluded_slot()
+	_track_sign.text = ""
+	if _tracks_seen_sim != sim:
+		_update_track_objects()
 	SmokeTrace.say("shift %d calibration %s heartbeat %s" % [sim.day, sim.calibration_id(), sim.heartbeat_active()])
 
 
@@ -1530,6 +1586,7 @@ func _begin_cases() -> void:
 	_overlay.visible = false
 	_dim.visible = false
 	_own_heart.start_loop()
+	_update_track_objects()
 	_lounge.start_loop()  # the music starts with the first shift's files and runs until Clock out
 	_show_case()
 
@@ -1707,6 +1764,7 @@ func _stamp(verdict: String, auto := false) -> void:
 	_play_stamp(verdict, old_text, old_wear, dies, auto, moved, new_wear)
 	_tick_years(c, verdict, old_text)
 	_show_citation(sim.citation(entry), case_index + 1, sim.auto_line(entry, bool(entry["cited"])))
+	_update_track_objects()
 	# Her approval's line goes to the Glass below (with her face), so the status bar does not repeat it.
 	_show_consequence("" if verdict == "approve" and c["named"] else sim.consequence_line(entry))
 	# The Glass shows her right after each approval, a little more worn each time (grey if this one took her last years).
