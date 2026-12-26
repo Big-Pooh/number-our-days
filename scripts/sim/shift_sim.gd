@@ -973,11 +973,16 @@ func fuse_short() -> bool:
 
 
 ## What the desk says when a file approves itself (data/shifts.json conveyor.line, {name}); beside_slip: the shorter
-## line_cited, next to a citation that already names the file. Pure.
+## line_cited, next to a citation that already names the file (line_cited_favor when that citation cost Board Favor,
+## because the slip has no room for its footer then). Pure.
 func auto_line(entry: Dictionary, beside_slip := false) -> String:
 	if not bool(entry.get("auto", false)):
 		return ""
-	return String(content["shifts"].get("conveyor", {}).get("line_cited" if beside_slip else "line", "")).replace("{name}", String(entry.get("name", "")))
+	var words: Dictionary = content["shifts"].get("conveyor", {})
+	var line := String(words.get("line_cited" if beside_slip else "line", ""))
+	if beside_slip and int((entry.get("tracks", {}) as Dictionary).get("favor", 0)) < 0:
+		line = String(words.get("line_cited_favor", line))
+	return line.replace("{name}", String(entry.get("name", "")))
 
 
 func _close_file() -> void:

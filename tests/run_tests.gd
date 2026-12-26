@@ -11036,7 +11036,8 @@ func _test_file_timer_sim() -> void:
 func _consent_want(verdict: String, denied: int, approved := 0) -> String:
 	var after: Dictionary = content["citizens"]["consent"]["after"]
 	if verdict == "approve":  # MIGRATED (Direction B2.1, 2026-12-26, logged): approvals take turns too; still an exact match
-		return String(([after["approve"]] + (after["approve_again"] as Array))[approved % 3])
+		var pool: Array = [after["approve"]] + (after["approve_again"] as Array)
+		return String(pool[approved % pool.size()])
 	return String(after["deny_again"] if denied % 2 == 1 else after["deny"])
 
 
@@ -11293,6 +11294,7 @@ func _test_quota_judged() -> void:
 						sim.conclude(c)
 					else:
 						sim.decide(c, verdict)
+				var stamped := sim.history.filter(func(h: Dictionary) -> bool: return int(h["day"]) == sim.day and h["verdict"] != "concluded").size()
 				sim.tracks["favor"] = 5
 				var clean := int(content["tracks"]["clean_shift"]["favor"]) if sim.citations_on_day(day) == 0 else 0
 				var pledge := int(sim.choose_directive(choice).get("tracks", {}).get("favor", 0))
@@ -11300,7 +11302,7 @@ func _test_quota_judged() -> void:
 				sim.end_shift()
 				var judged: bool = day == 3 and choice == q["option"]
 				var met: bool = judged and verdict == "approve"
-				ok = _check_soft(sim.quota_line() == ("" if not judged else String(q["hit_line" if met else "missed_line"]).replace("{share}", "90").replace("{approved}", "7" if met else "0").replace("{total}", "7")), "quota: shift %d's line, %s, all %s: '%s'" % [day, choice, verdict, sim.quota_line()]) and ok
+				ok = _check_soft(sim.quota_line() == ("" if not judged else String(q["hit_line" if met else "missed_line"]).replace("{share}", str(roundi(float(q["share"]) * 100.0))).replace("{approved}", str(stamped) if met else "0").replace("{total}", str(stamped))), "quota: shift %d's line, %s, all %s: '%s'" % [day, choice, verdict, sim.quota_line()]) and ok
 				ok = _check_soft(sim.tracks["favor"] == 5 + pledge + clean + (int(q["hit"]["favor"]) if met else 0), "quota: shift %d's Favor, %s, all %s" % [day, choice, verdict]) and ok
 				ok = _check_soft(is_equal_approx(clock - float(sim.scores["clock"]), sim.clock_drain()), "quota: it never touches the clock") and ok
 			check(ok, "quota: judged once, on shift 3, only if pledged (%s, all %s)" % [choice, verdict])
@@ -11355,6 +11357,21 @@ func _test_desk_tracks() -> void:
 		if day == 3:
 			var card: String = desk.shown_card()
 			check(card.count(line) == 1 and card.contains(line + "\n" + desk.sim.directive_reply()), "quota (desk): the card shows it once, right above the reply")
+	# A rule-DENY file that approves itself: the slip has no footer then, so the line about the file says what it cost.
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	desk._begin_cases()
+	var timed_out := false
+	while desk.case_index < desk.sim.cases.size() and not timed_out:
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		timed_out = Rules.correct_verdict(c, desk.sim.shift["rules"]) == "deny"
+		desk._stamp("approve", timed_out)
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		desk._apply_settings()
+		for i in 3:
+			await process_frame
+		check(timed_out and desk._citation_text.text.contains(String(content["shifts"]["conveyor"]["line_cited_favor"])) and desk._citation.size.y <= desk.CITATION_H + 0.5, "tracks (desk): a mistake that approved itself says what it cost, and fits (%s text)" % ("large" if large else "normal"))
 	GameSettings.large_text = was_large
 	desk._apply_settings()
 	desk.sim.tracks = {"favor": 9, "trust": 8, "suspicion": 7}
