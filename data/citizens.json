@@ -42,7 +42,7 @@
       ],
       "summary_concluded": "{name}'s file came to the desk already stamped. Nobody came with it."}
   ],
-  "_doc_consent": "Strangers who know the price and ask anyway (Direction B1.4; shifts.json `consent` per shift). max_years: the dearest request such a file makes. left_min, left_steps: what an approval leaves them, left_min plus 0..left_steps - 1 half years, never more than they were dealt. on_file: under their words on the file; it must hold for a file no rule matches. lines: their own words per calibration level (no line at none or retired may name the twist: year, life, die, death, number). after: the line under the stamp ({name}); deny and deny_again take turns over the run's consent denials.",
+  "_doc_consent": "Strangers who know the price and ask anyway (Direction B1.4; shifts.json `consent` per shift). max_years: the dearest request such a file makes. left_min, left_steps: what an approval leaves them, left_min plus 0..left_steps - 1 half years, never more than they were dealt. on_file: under their words on the file; it must hold for a file no rule matches. lines: their own words per calibration level (no line at none or retired may name the twist: year, life, die, death, number). after: the line under the stamp ({name}); approve and the approve_again lines take turns over the run's consent approvals, deny and deny_again over its consent denials.",
   "consent": {
     "max_years": 2.0,
     "left_min": 4.0,
@@ -67,7 +67,7 @@
       ]
     },
     "after": {
-      "approve": "{name} got exactly what they asked for. They paid in full.",
+      "approve": "{name} got exactly what they asked for. They paid in full.", "approve_again": ["{name} knew the price and never asked for a discount.", "{name} read the total aloud, nodded, and took it."],
       "deny": "{name} had said yes. You said no.",
       "deny_again": "{name} asked with open eyes. You closed the file."
     }

@@ -2,7 +2,7 @@ class_name Content
 extends RefCounted
 ## Loads and caches the JSON content in res://data. Pure data access, no scene dependencies.
 
-const FILES := ["requests", "citizens", "shifts", "directives", "endings", "calibration", "glass"]
+const FILES := ["requests", "citizens", "shifts", "directives", "endings", "calibration", "glass", "tracks"]
 
 static var _cache: Dictionary = {}
 

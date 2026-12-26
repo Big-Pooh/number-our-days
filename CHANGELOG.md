@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- The Board keeps an opinion of you, and so does someone else. Three things are now counted in secret: how much the Board favours you, whether the other side trusts you, and how closely you are watched. For now only words show it: a citation says when it made "the Board think less of you". Nothing depends on them yet.
+- If you pledge the 90% quota on shift 2, shift 3's end card tells you whether you kept it.
+- When you approve someone who asked knowing the price, the desk no longer always says "They paid in full."
 - The Board answers you. Whatever you reply to a directive on shifts 1 to 6, the end-of-shift card now has one line saying what came of it, right above your pay. Staying late to read the archive finally shows you what you found.
 - Clearer words. A file no rule decides now says "Today's rules accept either stamp."; the second time you turn such a citizen down the desk has another line for it; and shift 2's directive mentions that your predecessor "has Retired", so shift 3's new word means something.
 - When your own clock runs out, the ending now says so first and in its biggest words: "You died at your desk, on shift N." Only then come the strangers, Mira and your record. If you opened the vents that day, one line says what the robot found.

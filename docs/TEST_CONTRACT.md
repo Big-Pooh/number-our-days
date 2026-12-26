@@ -166,6 +166,11 @@ New: `_test_consent_denied_turns` (also: shift 2's directive says "Retired" befo
 ## Direction B1.7: added checks (2026-12-26)
 Nothing migrated. New: `_test_directive_replies_sim`, `_test_desk_directive_replies`. No golden change.
 
+## Direction B2.1a: migrated checks (2026-12-26)
+Under the owner's Direction B rule; intent kept, none looser:
+- A consent file's approval has three lines in turn (consent.after approve, approve_again): the consequence sweep, `_test_consent` and `_test_desk_consent` take the expected line from `_consent_want`, which now also counts earlier consent approvals; still an exact match. approve_again is a list, so two word checks read `_consent_after_lines`.
+New: `_test_tracks_sim` (also: no score, rng or ending moves), `_test_quota_judged`, `_test_desk_tracks`; `_test_auto_words` scans the new lines. No golden change.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.
