@@ -8127,12 +8127,14 @@ func _test_directive_replies_sim() -> void:
 				continue
 			data_ok = _check_soft(line != "" and line.length() <= 90 and not line.contains("{") and not seen.has(line), what + " has its own line, short, no placeholder (%d chars)" % line.length()) and data_ok
 			seen[line] = true
+			# The same card may say "You do not get up from your desk" (an emptied clock): no reply sends the clerk away.
+			words_ok = _check_soft(not line.contains("You go home") and not line.contains("You leave"), what + " holds for a clerk who dies at the desk") and words_ok
 			data_ok = _check_soft(line != String(payoffs.get(d["id"], {}).get(o["id"], "")) and not flag_lines.values().has(line), what + " does not say the ending's line early") and data_ok
 			if String(sh["calibration"]) in ["none", "retired"]:
 				for bad: String in ["year", "dead", "death", "die", "dying", "life", "lives"]:
 					words_ok = _check_soft(RegEx.create_from_string("\\b" + bad).search(line.to_lower()) == null, what + " gives nothing away ('%s')" % bad) and words_ok
 	check(data_ok and seen.size() == (SLICE_DAYS - 1) * 3, "replies: every answer before the last shift has its own short line (%d)" % seen.size())
-	check(words_ok, "replies: no years or death words before the reveal")
+	check(words_ok, "replies: no years or death words before the reveal, and none sends a dying clerk home")
 	# The archive speaks shift 4's own word for a clerk who is gone.
 	var archive := String(Content.directive_by_id(content, "d_overtime")["options"][2]["reply"])
 	check(archive.contains("Status: %s." % Content.labels_for(content, String(Content.shift_for_day(content, 4)["calibration"]))["retired"]), "replies: the archive uses that shift's label (%s)" % archive)
@@ -8170,6 +8172,7 @@ func _test_desk_directive_replies() -> void:
 	var shown_ok := true
 	var fits := true
 	var cards := 0
+	var with_nell := 0
 	for choice: String in ["comply", "refuse", "fudge"]:
 		for empty: bool in [false, true]:
 			var sim := ShiftSim.new(alt, 77)
@@ -8182,7 +8185,8 @@ func _test_desk_directive_replies() -> void:
 				sim.peek_glass()
 				for c: Dictionary in sim.cases:
 					var correct := Rules.correct_verdict(c, sim.shift["rules"])
-					sim.decide(c, "approve" if bool(c["named"]) or correct == "deny" else "deny")
+					# Nell denied (her own line on the card), everyone else stamped wrongly.
+					sim.decide(c, "deny" if String(c.get("cameo", "")) != "" else ("approve" if bool(c["named"]) or correct == "deny" else "deny"))
 				for h: Dictionary in sim.history:
 					if not bool(h["named"]):
 						h["name"] = _longest_stranger_name()
@@ -8207,6 +8211,8 @@ func _test_desk_directive_replies() -> void:
 						shown_ok = _check_soft(reply == "" and not txt.contains("\n\n\n"), what + ": no reply, no gap") and shown_ok
 					fits = _large_card_ok(desk, "summary") and fits
 					cards += 1
+					with_nell += 0 if sim.cameo_summary_lines().is_empty() else 1
+	check(with_nell > 0, "replies (desk): some of those cards carry Nell Lark's line too (%d)" % with_nell)
 	check(shown_ok, "replies (desk): every answer's reply is on the end-of-shift card, above the clerk's pay")
 	check(fits and cards == SLICE_DAYS * 12, "replies (desk): the fullest end-of-shift card fits at both text sizes, an emptied clock included (%d cards)" % cards)
 	GameSettings.large_text = was_large

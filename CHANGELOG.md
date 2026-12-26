@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The Board answers you. Whatever you reply to a directive on shifts 1 to 6, the end-of-shift card now has one line saying what came of it, right above your pay. Staying late to read the archive finally shows you what you found.
 - Clearer words. A file no rule decides now says "Today's rules accept either stamp."; the second time you turn such a citizen down the desk has another line for it; and shift 2's directive mentions that your predecessor "has Retired", so shift 3's new word means something.
 - When your own clock runs out, the ending now says so first and in its biggest words: "You died at your desk, on shift N." Only then come the strangers, Mira and your record. If you opened the vents that day, one line says what the robot found.
 - People you turn down no longer all go home "humming anyway": the lines take turns, and someone who had asked knowing the price has a line of their own in the Glass.

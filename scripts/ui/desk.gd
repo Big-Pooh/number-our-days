@@ -1911,9 +1911,8 @@ func _show_summary() -> void:
 	_overlay.offset_bottom += SUMMARY_EXTRA_H / 2.0
 	_citation.visible = false
 	# ShiftSim.shift_summary (data/shifts.json summary): counts, citations and the Board's mood; the latest
-	# cited stranger's name (cited_summary_line); the reply to the directive's answer; the clerk's own clock; then a
-	# blank line and Mira's visit (data/citizens.json),
-	# in italics, so she is the last thing read.
+	# cited stranger's name (cited_summary_line); the reply to the directive's answer; the clerk's own clock; then
+	# a blank line and Mira's visit (data/citizens.json), in italics, so she is the last thing read.
 	var txt := "[center][b]%s[/b]\n\n%s" % [_bb_escape(sim.summary_title()), _bb_escape("\n".join(sim.shift_summary()))]
 	var cited := sim.cited_summary_line()  # the latest unnamed file cited this shift, by name
 	if cited != "":
