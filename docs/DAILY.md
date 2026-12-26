@@ -2,6 +2,21 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-26 — merged dev → main (3599 checks passing; web version played automatically to an ending, no errors)
+
+### Two sides start keeping score of you
+- The Board now answers every reply you give it, in one line on the end-of-shift card.
+- Three things are counted in secret: the Board's favour, the other side's trust, and how closely you are watched.
+- New tonight, you see them on the desk, never as numbers: pins on your lapel, a flower somebody chalks under your desk line by line, and the inspector's chair coming closer. Nothing depends on them yet; that starts with the next steps.
+- Clearer words: a file no rule decides says "Today's rules accept either stamp."
+- Sound has still not been judged by ears.
+
+### Panel summary (full notes: docs/panel/2026-12-26.md)
+- SIMULATED playtest (one computer-played run last night, not a human verdict): the stamp now has stakes, but barely. Shift 2 was mostly bored, 3 uneasy, 4 tense, 5 gripped. That passed the gate for milestone B1.
+- Tonight's panel looked at stills only. All agents: ship. The chalk flower was the favourite.
+- Decided for you: the forged stamp and the audits that can catch it come before the Board's first perk; the hidden clue to the secret meet comes after both.
+- Next: "Where do you go tonight?", a choice after each shift: the Board's review, the secret meet, or home.
+
 ## 2026-12-25 — merged dev → main (3435 checks passing; web version played automatically to an ending, no errors)
 
 ### The stamp lands, and someone asks you to say yes
