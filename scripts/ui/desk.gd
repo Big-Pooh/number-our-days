@@ -1911,12 +1911,16 @@ func _show_summary() -> void:
 	_overlay.offset_bottom += SUMMARY_EXTRA_H / 2.0
 	_citation.visible = false
 	# ShiftSim.shift_summary (data/shifts.json summary): counts, citations and the Board's mood; the latest
-	# cited stranger's name (cited_summary_line); then a blank line and Mira's visit (data/citizens.json),
+	# cited stranger's name (cited_summary_line); the reply to the directive's answer; the clerk's own clock; then a
+	# blank line and Mira's visit (data/citizens.json),
 	# in italics, so she is the last thing read.
 	var txt := "[center][b]%s[/b]\n\n%s" % [_bb_escape(sim.summary_title()), _bb_escape("\n".join(sim.shift_summary()))]
 	var cited := sim.cited_summary_line()  # the latest unnamed file cited this shift, by name
 	if cited != "":
 		txt += "\n" + _bb_escape(cited)
+	var reply := sim.directive_reply()  # what came of the answer just given, right above what it cost
+	if reply != "":
+		txt += "\n" + _bb_escape(reply)
 	var own := sim.clock_summary_lines()  # the clerk's own pay, costs and what is left; plainly so when that is nothing
 	if not own.is_empty():
 		var last := _bb_escape(own.pop_back())

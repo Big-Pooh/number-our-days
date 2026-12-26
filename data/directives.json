@@ -1,38 +1,38 @@
 {
-  "_doc": "One Board directive per shift. Each option applies score deltas. Valid scores: compliance, conscience, planet, clock, truth. flags set named story flags. label_if_flag {flag: label}: the label shown instead when that flag is already set (text only, never a rule; first set flag wins).",
+  "_doc": "One Board directive per shift. Each option applies score deltas. Valid scores: compliance, conscience, planet, clock, truth. flags set named story flags. label_if_flag {flag: label}: the label shown instead when that flag is already set (text only, never a rule; first set flag wins). reply: one line on the end-of-shift card saying what came of the answer (every option but the last directive's, which the ending answers); no years or death words before shift 5, no threat of a penalty the game does not have.",
   "cost": "  (costs you {n})",
   "cost_fatal": "  (costs you {n}, and tonight you run out)",
   "doomed": {"credits": "Your account will not last the night.", "years": "You will not last the night."},
   "directives": [
     {"id": "d_welcome", "text": "Welcome to the Comfort Bureau. Every approval makes paradise brighter. Approve with confidence.", "options": [
-      {"id": "comply", "label": "Thank the Board", "deltas": {"compliance": 1}},
-      {"id": "refuse", "label": "Ask what Comfort Credits are made of", "deltas": {"compliance": -1, "truth": 1}},
-      {"id": "fudge", "label": "Nod and say nothing", "deltas": {}}
+      {"id": "comply", "label": "Thank the Board", "reply": "Your thanks have been received. They were expected.", "deltas": {"compliance": 1}},
+      {"id": "refuse", "label": "Ask what Comfort Credits are made of", "reply": "\"Comfort,\" the Board replies. Your question has been filed.", "deltas": {"compliance": -1, "truth": 1}},
+      {"id": "fudge", "label": "Nod and say nothing", "reply": "Your silence has been recorded as joy.", "deltas": {}}
     ]},
     {"id": "d_quota", "text": "The Bureau's approval quota is 90%. Your predecessor has Retired. Hesitation is a symptom. Please see Wellness.", "options": [
-      {"id": "comply", "label": "Meet the quota", "deltas": {"compliance": 1, "planet": 2}},
-      {"id": "refuse", "label": "Decide each file on its merits", "deltas": {"compliance": -1, "conscience": 1}},
-      {"id": "fudge", "label": "Log approvals you didn't make", "deltas": {"truth": 1, "clock": -1}}
+      {"id": "comply", "label": "Meet the quota", "reply": "Your pledge is on the wall, next to your predecessor's.", "deltas": {"compliance": 1, "planet": 2}},
+      {"id": "refuse", "label": "Decide each file on its merits", "reply": "The form has no field for \"merits\". Someone has checked.", "deltas": {"compliance": -1, "conscience": 1}},
+      {"id": "fudge", "label": "Log approvals you didn't make", "reply": "Nobody checks the extra approvals. The Bureau bills you for the extra forms.", "deltas": {"truth": 1, "clock": -1}}
     ]},
     {"id": "d_rebalance", "text": "Citizen Ilie Stan has requested a transfer of 4 Comfort Credits from his daughter's account. Authorise.", "options": [
-      {"id": "comply", "label": "Authorise the transfer", "deltas": {"compliance": 1, "conscience": -2}},
-      {"id": "refuse", "label": "Refuse to authorise", "deltas": {"compliance": -1, "conscience": 2}},
-      {"id": "fudge", "label": "Lose the paperwork", "deltas": {"conscience": 1, "clock": -1}}
+      {"id": "comply", "label": "Authorise the transfer", "reply": "Four credits move. The daughter's account sends an automatic thank-you.", "deltas": {"compliance": 1, "conscience": -2}},
+      {"id": "refuse", "label": "Refuse to authorise", "reply": "Ilie Stan nods. He asks if there is another clerk.", "deltas": {"compliance": -1, "conscience": 2}},
+      {"id": "fudge", "label": "Lose the paperwork", "reply": "You pay for a replacement form. Then you lose that one too.", "deltas": {"conscience": 1, "clock": -1}}
     ]},
     {"id": "d_overtime", "text": "Voluntary overtime is available. Overtime is its own reward.", "options": [
-      {"id": "comply", "label": "Work overtime", "deltas": {"compliance": 1, "clock": -2}},
-      {"id": "refuse", "label": "Go home", "deltas": {"compliance": -1}},
-      {"id": "fudge", "label": "Stay late, read the archive", "deltas": {"truth": 2, "clock": -2}}
+      {"id": "comply", "label": "Work overtime", "reply": "You work late. A recording applauds you at midnight.", "deltas": {"compliance": 1, "clock": -2}},
+      {"id": "refuse", "label": "Go home", "reply": "You go home. Behind you, someone else sits down at your desk.", "deltas": {"compliance": -1}},
+      {"id": "fudge", "label": "Stay late, read the archive", "reply": "Your predecessor's file. Requests: none. Credits left: 0. Status: Concluded.", "deltas": {"truth": 2, "clock": -2}}
     ]},
     {"id": "d_glass_audit", "text": "The Glass has recorded unauthorised observation from this desk. Explain.", "options": [
-      {"id": "comply", "label": "Apologise and hand over your notes", "deltas": {"compliance": 2, "truth": -1}},
-      {"id": "refuse", "label": "Say the Glass should show the truth", "deltas": {"compliance": -2, "truth": 1, "conscience": 1}},
-      {"id": "fudge", "label": "Blame a calibration fault", "deltas": {"truth": 1}}
+      {"id": "comply", "label": "Apologise and hand over your notes", "reply": "Apology accepted. Someone has already underlined parts of your notes.", "deltas": {"compliance": 2, "truth": -1}},
+      {"id": "refuse", "label": "Say the Glass should show the truth", "reply": "\"It does,\" the Board replies. \"Please look less often.\"", "deltas": {"compliance": -2, "truth": 1, "conscience": 1}},
+      {"id": "fudge", "label": "Blame a calibration fault", "reply": "They believe you. A fault is easier to file than a witness.", "deltas": {"truth": 1}}
     ]},
     {"id": "d_broadcast_offer", "text": "A maintenance robot outside the dome is requesting a vent override code. Request denied by default.", "options": [
-      {"id": "comply", "label": "Leave it denied", "deltas": {"compliance": 1}},
-      {"id": "refuse", "label": "Send the code", "deltas": {"compliance": -2, "planet": -3}, "flags": ["robot_has_code"]},
-      {"id": "fudge", "label": "Copy the code for later", "deltas": {"truth": 1}, "flags": ["code_copied"]}
+      {"id": "comply", "label": "Leave it denied", "reply": "Denied. The robot asks again, politely.", "deltas": {"compliance": 1}},
+      {"id": "refuse", "label": "Send the code", "reply": "Code sent. Outside, the asking stops.", "deltas": {"compliance": -2, "planet": -3}, "flags": ["robot_has_code"]},
+      {"id": "fudge", "label": "Copy the code for later", "reply": "You tell the robot no. The code is up your sleeve.", "deltas": {"truth": 1}, "flags": ["code_copied"]}
     ]},
     {"id": "d_final", "text": "Final directive. The Board thanks you for your years of service. Please confirm your promotion.", "options": [
       {"id": "comply", "label": "Accept the promotion", "deltas": {"compliance": 2}, "flags": ["accepted_promotion"]},
