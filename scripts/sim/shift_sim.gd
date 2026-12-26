@@ -1,7 +1,8 @@
 class_name ShiftSim
 extends RefCounted
 ## The whole game state and its rules, with no scene or UI dependency.
-## UI calls: start_shift() -> per case open_file(), tick_file() while it waits, decide() -> choose_directive() -> end_shift(); repeat; then ending().
+## UI calls: start_shift() -> per case open_file(), tick_file() while it waits, decide() -> choose_directive() -> end_shift()
+## -> choose_night() if night_options() has any; repeat; then ending().
 
 const SCORE_KEYS := ["compliance", "conscience", "planet", "clock", "truth"]
 const START_CLOCK := 10
@@ -53,6 +54,9 @@ var commission_earned := 0.0  ## years the Board has paid onto the clerk's clock
 var shift_start_clock := float(START_CLOCK)  ## the clerk's clock and earned commission when the shift began (clock_summary_lines)
 var shift_start_earned := 0.0
 var shift_drain := 0.0  ## years the end-of-shift drain really took this shift
+var rested := 0.0  ## years nights at home have given back to the clerk's clock this run (choose_night)
+var night_log: Array[Dictionary] = []  ## one {"day", "night", "rest", "tracks"} per chosen night: rest and tracks as they really moved
+var _evening := false  ## a shift has ended and its night is not chosen yet
 var shift_start_compliance := 0  ## compliance when the current shift began, so the summary can judge this shift alone
 
 
@@ -78,6 +82,7 @@ func start_shift() -> Dictionary:
 	CaseGen.deal_consent(content, cases, shift.get("rules", []), int(shift.get("consent", 0)), calibration_id(), seed_value + day)
 	peeked_this_shift = false
 	directive_done = false
+	_evening = false
 	_close_file()
 	shift_start_compliance = int(scores["compliance"])
 	shift_start_clock = float(scores["clock"])
@@ -768,10 +773,10 @@ func tempo_bpm() -> float:
 	return clampf(bpm, base, maxf(float(t.get("bpm_max", base)), base))
 
 
-## Years gone from the clerk's clock this run, the Board's commission not counted (START_CLOCK + commission
-## earned - clock): an approval's cut never lowers it, so the music never slows down. Pure.
+## Years gone from the clerk's clock this run, the Board's commission and nights at home not counted (START_CLOCK +
+## commission earned + rested - clock): neither ever lowers it, so the music never slows down. Pure.
 func clock_drained() -> float:
-	return maxf(float(START_CLOCK) + commission_earned - float(scores["clock"]), 0.0)
+	return maxf(float(START_CLOCK) + commission_earned + rested - float(scores["clock"]), 0.0)
 
 
 ## Whether today's calibration level is at or past level_id in data/calibration.json levels order. False
@@ -1213,6 +1218,118 @@ func end_shift() -> void:
 		_move_tracks(_tracks_data().get("clean_shift", {}))
 	if quota_judged():
 		_move_tracks(_tracks_data()["quota"].get("hit" if quota_met() else "missed", {}))
+	_evening = true
+
+
+# --- Where do you go tonight? (data/night.json; Direction B2.2a) ---
+
+## Tonight's choices in button order: [] when there is no night to choose (before `first`, after the last shift, for a dead
+## clerk, when the directive's answer took the evening, or once it is chosen). An option that needs more Trust, or that
+## would empty the clerk's clock, is left out: a night never kills. Pure, no rng.
+func night_options() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var n := _night_data()
+	if not _evening or is_finished() or n.is_empty() or day < int(n.get("first", 1)) or _evening_spent():
+		return out
+	for o: Dictionary in n.get("options", []):
+		if _night_invited(o) and not _night_too_dear(o):
+			out.append(o)
+	return out
+
+
+## Spends the evening on one of night_options(). Returns its night_log entry; {} (and nothing moves) for any other id.
+func choose_night(option_id: String) -> Dictionary:
+	for o: Dictionary in night_options():
+		if o["id"] != option_id:
+			continue
+		var rest := _night_rest(o)
+		_apply(o.get("deltas", {}))
+		_apply({"clock": rest})
+		rested = snappedf(rested + rest, CLOCK_STEP)
+		var entry := {"day": day, "night": option_id, "rest": rest, "tracks": _move_tracks(o.get("tracks", {}))}
+		_evening = false
+		night_log.append(entry)
+		return entry
+	return {}
+
+
+## A night option's button words: what it does to the clerk's own clock is said beforehand, the rest is not. Pure.
+func night_label(option: Dictionary) -> String:
+	var n := _night_data()
+	var out := String(option.get("label", ""))
+	var cost := -float(option.get("deltas", {}).get("clock", 0.0))
+	var rest := _night_rest(option)
+	if cost > 0.0:
+		out += String(n.get("cost", "")).replace("{n}", clock_amount(cost))
+	if rest > 0.0:
+		out += String(n.get("gives", "")).replace("{n}", clock_amount(rest))
+	return out
+
+
+## The night card's words: its title, and one line under it when the clerk is invited but too worn out to go. Pure.
+func night_title() -> String:
+	return String(_night_data().get("title", ""))
+
+
+func night_tired_line() -> String:
+	if not night_options().is_empty():
+		for o: Dictionary in _night_data()["options"]:
+			if _night_invited(o) and _night_too_dear(o):
+				return String(_night_data().get("tired", ""))
+	return ""
+
+
+## What came of tonight's choice: its line for this shift, what a night at home did to the clock, and the summary's
+## warning when what is left will not cover tomorrow (the night has moved it since). [] before the choice. Pure.
+func night_answer() -> Array[String]:
+	var out: Array[String] = []
+	if night_log.is_empty() or int(night_log.back()["day"]) != day:
+		return out
+	var chosen: Dictionary = night_log.back()
+	var n := _night_data()
+	for o: Dictionary in n["options"]:
+		if o["id"] != chosen["night"]:
+			continue
+		var been := night_log.filter(func(e: Dictionary) -> bool: return e["night"] == o["id"]).size()
+		out.append(String(o["first_time"] if been == 1 and o.has("first_time") else o.get("after", {}).get(str(day), "")))
+		if o.has("rest"):
+			out.append(String(n["rested"]).replace("{n}", clock_amount(chosen["rest"])) if float(chosen["rest"]) > 0.0 else String(n["rested_full"]))
+			if clock_drain() < float(scores["clock"]) and float(scores["clock"]) - float(chosen["rest"]) <= clock_drain():
+				out.append(String(n["rested_saved"]))
+	if float(scores["clock"]) <= clock_drain():
+		out.append(String(content["shifts"].get("summary", {}).get("clock", {}).get("years" if clock_in_years() else "credits", {}).get("low", "")))
+	return out.filter(func(l: String) -> bool: return l != "")
+
+
+func _night_data() -> Dictionary:
+	return content.get("night", {})
+
+
+## This shift's directive was answered with an option that takes the evening (directives.json night_spent).
+func _evening_spent() -> bool:
+	if directive_log.is_empty() or int(directive_log.back()["day"]) != day:
+		return false
+	for o: Dictionary in Content.directive_by_id(content, String(directive_log.back()["directive"])).get("options", []):
+		if o["id"] == directive_log.back()["option"]:
+			return bool(o.get("night_spent", false))
+	return false
+
+
+func _night_invited(option: Dictionary) -> bool:
+	return int(tracks.get("trust", 0)) >= int(option.get("trust_min", 0))
+
+
+func _night_too_dear(option: Dictionary) -> bool:
+	var cost := -float(option.get("deltas", {}).get("clock", 0.0))
+	return cost > 0.0 and float(scores["clock"]) <= cost
+
+
+## Years a night at home would give back now: never lifts the clock above max_clock, nor touches a fuller one.
+## Less than the desk can show (0.05 years, 1 CC) is nothing, so no button promises "0 CC".
+func _night_rest(option: Dictionary) -> float:
+	var room := maxf(float(_night_data().get("max_clock", START_CLOCK)) - float(scores["clock"]), 0.0)
+	var rest := snappedf(minf(float(option.get("rest", 0.0)), room), CLOCK_STEP)
+	return rest if rest > 0.049 else 0.0
 
 
 ## True once the clerk's own clock is at 0 (exactly: _apply clamps it on the CLOCK_STEP grid): the run is over, even

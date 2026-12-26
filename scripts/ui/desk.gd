@@ -108,6 +108,7 @@ const REVEAL_FADE := GameSkin.REVEAL_FADE
 const REVEAL_SILENCE := GameSkin.REVEAL_SILENCE  ## after Mira, before the ending title
 const REVEAL_MAX := GameSkin.REVEAL_MAX
 const REVEAL_BPM := GameSkin.REVEAL_BPM  ## the soft beat under each dead name (one lub-dub, ~0.8 s)
+const NEXT_TEXT := "Next shift  (Enter)"
 const START_OVER_TEXT := "Start over  (Enter)"
 const SKIP_TEXT := "Skip  (Enter)"
 const SKIP_ARM := GameSkin.SKIP_ARM  ## a press this soon after the ending card opens is ignored (a double Enter/click on Clock out)
@@ -217,6 +218,7 @@ var _rolling_up := false  ## _roll_tween is past its pause and moving the list
 var _roll_user_scrolled := false  ## the player scrolled the roll call this ending: no automatic scroll pulls it back
 var _named_revealed := false  ## _reveal_named ran for this ending (a skip calls it too, never twice)
 var _reveal_living := 0  ## the "others" count shown after the dead
+var _answered_at := 0.0  ## when the night card answered, ms (test hook)
 var _ending_button: Button  ## the ending card's only button: "Skip" during the names reveal, else "Start over"
 var _overlay_buttons: BoxContainer
 var _recal_box: VBoxContainer
@@ -2009,9 +2011,42 @@ func _show_summary() -> void:
 		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_demo_end))
 	elif sim.is_finished():
 		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_ending))
+	elif sim.night_options().is_empty():
+		_overlay_buttons.add_child(_button(NEXT_TEXT, _show_intro))
 	else:
-		_overlay_buttons.add_child(_button("Next shift  (Enter)", _show_intro))
+		_overlay_buttons.add_child(_button("%s  (Enter)" % String(sim.content["night"]["leave"]), _show_night))
 	_update_status()
+
+
+## Where do you go tonight? (Direction B2.2a, data/night.json) One card, keys 1, 2 (3), no timer: Enter alone picks
+## nothing. The same card then answers with a line or two, and its one button opens the next shift.
+func _show_night() -> void:
+	_set_overlay_full(false)
+	var words: Array[String] = ["[b]%s[/b]" % _bb_escape(sim.night_title())]
+	var tired := sim.night_tired_line()
+	if tired != "":
+		words.append(_bb_escape(tired))
+	_overlay_text.text = "[center]%s[/center]" % "\n\n".join(words)
+	_clear_overlay_buttons()
+	_overlay_buttons.vertical = true
+	var opts := sim.night_options()
+	for i in opts.size():
+		var id := String(opts[i]["id"])
+		_overlay_buttons.add_child(_button("%d  %s" % [i + 1, sim.night_label(opts[i])], func() -> void: _night_chosen(id)))
+	_update_status()
+
+
+func _night_chosen(option_id: String) -> void:
+	if sim.choose_night(option_id).is_empty():
+		return
+	_set_overlay_full(false)
+	_overlay_text.text = "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(sim.night_title()), _bb_escape("\n\n".join(sim.night_answer()))]
+	_clear_overlay_buttons()
+	_answered_at = Time.get_ticks_msec()
+	_overlay_buttons.add_child(_button(NEXT_TEXT, func() -> void:
+		if Time.get_ticks_msec() - _answered_at >= SKIP_ARM * 1000.0:  # it lies where the last option was: a double click must not skip the answer
+			_show_intro()))
+	_update_status()  # the clock counts to what the night cost or gave
 
 
 ## The demo's last card (DemoMode; words in data/shifts.json demo), after the last demo shift's summary: no ending,
@@ -2333,7 +2368,7 @@ func _update_status() -> void:
 	# The shift and the files still waiting (ShiftSim.status_line): the sky in the Glass panel shows the
 	# planet, the heartbeat is heard on the price.
 	_status.text = sim.status_line()
-	# Every score change passes here (stamp, Glass, directive, new shift): the loop's next phrase plays at it.
+	# Every score change passes here (stamp, Glass, directive, night, new shift): the loop's next phrase plays at it.
 	_lounge.bpm = sim.tempo_bpm()
 	_lamp.flicker = sim.lamp_flicker()
 	_lamp.out = sim.clock_empty()  # the clerk is dead: the lamp goes out (a new run lights it again)

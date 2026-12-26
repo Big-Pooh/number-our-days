@@ -23,7 +23,7 @@
       },
       "d_overtime": {
         "comply": "You worked the overtime. It was never paid. The hours came out of your own years.",
-        "refuse": "You went home. For one evening, nobody's years crossed your desk.",
+        "refuse": "You refused the overtime. For one evening, the years crossed somebody else's desk.",
         "fudge": "You stayed late with the archive. Most of the names in it were marked dead."
       },
       "d_glass_audit": {
