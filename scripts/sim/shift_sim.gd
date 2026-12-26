@@ -1290,9 +1290,12 @@ func night_answer() -> Array[String]:
 	for o: Dictionary in n["options"]:
 		if o["id"] != chosen["night"]:
 			continue
-		out.append(String(o.get("after", {}).get(str(day), "")))
+		var been := night_log.filter(func(e: Dictionary) -> bool: return e["night"] == o["id"]).size()
+		out.append(String(o["first_time"] if been == 1 and o.has("first_time") else o.get("after", {}).get(str(day), "")))
 		if o.has("rest"):
 			out.append(String(n["rested"]).replace("{n}", clock_amount(chosen["rest"])) if float(chosen["rest"]) > 0.0 else String(n["rested_full"]))
+			if clock_drain() < float(scores["clock"]) and float(scores["clock"]) - float(chosen["rest"]) <= clock_drain():
+				out.append(String(n["rested_saved"]))
 	if float(scores["clock"]) <= clock_drain():
 		out.append(String(content["shifts"].get("summary", {}).get("clock", {}).get("years" if clock_in_years() else "credits", {}).get("low", "")))
 	return out.filter(func(l: String) -> bool: return l != "")
@@ -1322,9 +1325,11 @@ func _night_too_dear(option: Dictionary) -> bool:
 
 
 ## Years a night at home would give back now: never lifts the clock above max_clock, nor touches a fuller one.
+## Less than the desk can show (0.05 years, 1 CC) is nothing, so no button promises "0 CC".
 func _night_rest(option: Dictionary) -> float:
 	var room := maxf(float(_night_data().get("max_clock", START_CLOCK)) - float(scores["clock"]), 0.0)
-	return snappedf(minf(float(option.get("rest", 0.0)), room), CLOCK_STEP)
+	var rest := snappedf(minf(float(option.get("rest", 0.0)), room), CLOCK_STEP)
+	return rest if rest > 0.049 else 0.0
 
 
 ## True once the clerk's own clock is at 0 (exactly: _apply clamps it on the CLOCK_STEP grid): the run is over, even

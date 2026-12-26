@@ -21,7 +21,7 @@
     ]},
     {"id": "d_overtime", "text": "Voluntary overtime is available. Overtime is its own reward.", "options": [
       {"id": "comply", "label": "Work overtime", "reply": "You work until midnight. A recording applauds. The desk lamp is billed to you.", "deltas": {"compliance": 1, "clock": -2}, "tracks": {"favor": 1}, "night_spent": true},
-      {"id": "refuse", "label": "Go home", "reply": "Your refusal is accepted. The overtime is offered to the next desk.", "deltas": {"compliance": -1}, "tracks": {"favor": -1}},
+      {"id": "refuse", "label": "Leave on time", "reply": "Your refusal is accepted. The overtime is offered to the next desk.", "deltas": {"compliance": -1}, "tracks": {"favor": -1}},
       {"id": "fudge", "label": "Stay late, read the archive", "reply": "Your predecessor's file. Requests: none. Credits left: 0. Status: Concluded.", "deltas": {"truth": 2, "clock": -2}, "night_spent": true}
     ]},
     {"id": "d_glass_audit", "text": "The Glass has recorded unauthorised observation from this desk. Explain.", "options": [

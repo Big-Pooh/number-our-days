@@ -218,6 +218,7 @@ var _rolling_up := false  ## _roll_tween is past its pause and moving the list
 var _roll_user_scrolled := false  ## the player scrolled the roll call this ending: no automatic scroll pulls it back
 var _named_revealed := false  ## _reveal_named ran for this ending (a skip calls it too, never twice)
 var _reveal_living := 0  ## the "others" count shown after the dead
+var _answered_at := 0.0  ## when the night card answered, ms (test hook)
 var _ending_button: Button  ## the ending card's only button: "Skip" during the names reveal, else "Start over"
 var _overlay_buttons: BoxContainer
 var _recal_box: VBoxContainer
@@ -2041,7 +2042,10 @@ func _night_chosen(option_id: String) -> void:
 	_set_overlay_full(false)
 	_overlay_text.text = "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(sim.night_title()), _bb_escape("\n\n".join(sim.night_answer()))]
 	_clear_overlay_buttons()
-	_overlay_buttons.add_child(_button(NEXT_TEXT, _show_intro))
+	_answered_at = Time.get_ticks_msec()
+	_overlay_buttons.add_child(_button(NEXT_TEXT, func() -> void:
+		if Time.get_ticks_msec() - _answered_at >= SKIP_ARM * 1000.0:  # it lies where the last option was: a double click must not skip the answer
+			_show_intro()))
 	_update_status()  # the clock counts to what the night cost or gave
 
 
@@ -2364,7 +2368,7 @@ func _update_status() -> void:
 	# The shift and the files still waiting (ShiftSim.status_line): the sky in the Glass panel shows the
 	# planet, the heartbeat is heard on the price.
 	_status.text = sim.status_line()
-	# Every score change passes here (stamp, Glass, directive, new shift): the loop's next phrase plays at it.
+	# Every score change passes here (stamp, Glass, directive, night, new shift): the loop's next phrase plays at it.
 	_lounge.bpm = sim.tempo_bpm()
 	_lamp.flicker = sim.lamp_flicker()
 	_lamp.out = sim.clock_empty()  # the clerk is dead: the lamp goes out (a new run lights it again)

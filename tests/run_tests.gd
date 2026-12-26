@@ -1476,7 +1476,9 @@ func _test_desk_keys() -> void:
 			if not desk.sim.night_options().is_empty():  # MIGRATED (Direction B2.2a): the night card, home by key 2
 				nights += 1
 				keys_ok = keys_ok and not desk.handle_key(KEY_ENTER) and int(desk.sim.day) == days
-				keys_ok = keys_ok and desk.handle_key(KEY_2 if days % 2 == 0 else KEY_KP_2) and desk.handle_key(KEY_KP_ENTER)
+				keys_ok = keys_ok and desk.handle_key(KEY_2 if days % 2 == 0 else KEY_KP_2)
+				desk._answered_at = -9999.0  # the double-click guard, _test_desk_night
+				keys_ok = keys_ok and desk.handle_key(KEY_KP_ENTER)
 			keys_ok = keys_ok and int(desk.sim.day) == days + 1
 			keys_ok = keys_ok and desk.handle_key(KEY_ENTER) and not desk._overlay.visible
 	check(keys_ok, "keys alone play all 7 shifts (G once per shift, A/D stamp, 1 / numpad 1 picks, Enter continues)")
@@ -10401,7 +10403,9 @@ func _test_desk_interlude() -> void:
 	check(is_equal_approx(il.progress, 1.0) and il.visible, "desk interlude: after %.0f s the robot rests, still in view" % il.seconds)
 	# MIGRATED (Direction B2.2a): this is shift 2, so the evening's choice comes between the summary and the next shift.
 	check(desk.handle_key(KEY_ENTER) and not il.visible, "desk interlude: Enter on the summary still leaves it at once and ends it")
-	check(desk.handle_key(KEY_2) and not il.visible and desk.handle_key(KEY_ENTER) and desk.sim.day == day + 1 and not il.visible, "desk interlude: the evening and the next shift stay without the robot")
+	check(desk.handle_key(KEY_2) and not il.visible, "desk interlude: not behind the evening's answer")
+	desk._answered_at = -9999.0  # the double-click guard, _test_desk_night
+	check(desk.handle_key(KEY_ENTER) and desk.sim.day == day + 1 and not il.visible, "desk interlude: the evening and the next shift stay without the robot")
 	# The tallest summary (cited stranger + Mira's lines): the card keeps its fixed size, so the strip stays clear.
 	desk.sim = play(9, "approve_all", _all("comply"), true)
 	desk._show_summary()
@@ -11623,8 +11627,7 @@ func _test_desk_consent() -> void:
 	await process_frame
 
 
-## Every line a file that approved itself can lead to is true: nobody signed, stamped or chose it (Direction B1.3b).
-## Direction B2.2a: where the clerk goes tonight, in the sim. Every number from data/night.json.
+## Direction B2.2a: where the clerk goes tonight, in the sim. The balance values (night.json) are pinned here on purpose.
 func _test_night_sim() -> void:
 	var data: Dictionary = content["night"]
 	var opts: Array = data["options"]
@@ -11638,7 +11641,7 @@ func _test_night_sim() -> void:
 			data_ok = data_ok and content["tracks"]["start"].has(k) and int(o["tracks"][k]) == o["tracks"][k]
 		data_ok = data_ok and years_words.search(String(o["label"])) == null
 		for d in range(int(data["first"]), SLICE_DAYS):
-			var line := String(o["after"].get(str(d), ""))
+			var line := String(o["after"].get(str(d), o.get("first_time", "") if d == int(data["first"]) else ""))
 			data_ok = _check_soft(line != "" and line.split(" ").size() <= 24 and (d >= 5 or years_words.search(line) == null), "night: %s has a short line for shift %d, no years words early (%s)" % [o["id"], d, line]) and data_ok
 	check(data_ok, "night: every option has a line for every evening it can be chosen, and moves known tracks by whole numbers")
 	var rest := float(by_id["home"]["rest"])
@@ -11678,11 +11681,11 @@ func _test_night_sim() -> void:
 	check(sim.choose_night("nowhere").is_empty() and evening.call(6.0, 0).choose_night("meet").is_empty(), "night: an option that is not offered cannot be chosen")
 
 	# Home never lifts the clock above max_clock and never lowers a fuller one.
-	for row: Array in [[9.8, 10.0], [10.0, 10.0], [13.2, 13.2]]:
+	for row: Array in [[9.8, 10.0], [9.98, 9.98], [10.0, 10.0], [13.2, 13.2]]:  # 9.98: too little left to show is nothing
 		sim = evening.call(row[0], 0)
 		var label := sim.night_label(by_id["home"])
 		sim.choose_night("home")
-		var none: bool = row[0] >= 10.0
+		var none: bool = row[0] == row[1]
 		check(is_equal_approx(sim.scores["clock"], row[1]) and label.contains("gives you") != none and (sim.night_answer()[1] == data["rested_full"]) == none, "night: home at %.1f years ends at %.1f, and says so (%s)" % [row[0], row[1], sim.night_answer()])
 
 	# The chalk needs an invitation and the sleep to spend; a night never kills.
@@ -11704,7 +11707,19 @@ func _test_night_sim() -> void:
 	sim = evening.call(6.0, 3)
 	check(sim.night_answer().is_empty(), "night: no answer before the choice")
 	sim.choose_night("meet")
-	check(sim.night_answer().size() == 1 and sim.night_answer()[0] == by_id["meet"]["after"]["2"], "night: the answer is that evening's line")
+	check(sim.night_answer().size() == 1 and sim.night_answer()[0] == by_id["meet"]["first_time"], "night: the first time at the laundry has its own words")
+	sim = evening.call(6.0, 3, "comply", 5)
+	sim.choose_night("meet")
+	check(sim.night_answer()[0] == by_id["meet"]["first_time"], "night: also when it comes late")
+	sim = evening.call(6.0, 3, "comply", 5)
+	sim.night_log.append({"day": 3, "night": "meet", "rest": 0.0, "tracks": {}})
+	sim.choose_night("meet")
+	check(sim.night_answer()[0] == by_id["meet"]["after"]["5"], "night: later the answer is that evening's line")
+	# The summary has just said tomorrow is the last day: a night that changes that says so.
+	for row: Array in [[1.6, true], [1.75, true], [1.2, false], [4.0, false]]:
+		sim = evening.call(row[0], 0)
+		sim.choose_night("home")
+		check(sim.night_answer().has(data["rested_saved"]) == row[1], "night: home at %.2f years, enough for one more day: %s" % row)
 	sim = evening.call(2.0, 3)
 	sim.choose_night("meet")
 	check(sim.night_answer().back() == content["shifts"]["summary"]["clock"]["credits"]["low"], "night: a night out that leaves too little for tomorrow says so")
@@ -11788,6 +11803,10 @@ func _test_desk_night() -> void:
 					fits = _large_card_ok(desk, "night answer") and fits
 				card = desk.shown_card()
 				told = _check_soft(desk.sim.night_answer().all(func(l: String) -> bool: return card.contains(l)) and not desk.sim.night_answer().is_empty(), what + ": the answer shows") and told
+				desk._answered_at = Time.get_ticks_msec()
+				desk.handle_key(KEY_ENTER)
+				told = _check_soft(desk.sim.day == day and desk.shown_card() == card, what + ": a press right on the choice's heels does not skip the answer") and told
+				desk._answered_at = -9999.0
 				told = _check_soft(desk.handle_key(KEY_ENTER) and desk.sim.day == day + 1 and desk._overlay.visible, what + ": then the next shift") and told
 	check(told, "desk night: every key on every evening leads on to the next shift, and only the offered ones choose")
 	check(fits, "desk night: the card and its answer fit at both text sizes")
@@ -11813,6 +11832,7 @@ func _test_desk_night() -> void:
 	await process_frame
 
 
+## Every line a file that approved itself can lead to is true: nobody signed, stamped or chose it (Direction B1.3b).
 func _test_auto_words() -> void:
 	var lines: Array[String] = []
 	for lv: Dictionary in (content["glass"]["levels"] as Dictionary).values():
@@ -11829,6 +11849,7 @@ func _test_auto_words() -> void:
 		lines.append_array(sign.values())
 	for o: Dictionary in content["night"]["options"]:
 		lines.append_array(o["after"].values())
+		lines.append(String(o.get("first_time", "")))
 	var e: Dictionary = content["endings"]
 	lines.append(String(e["recap"]["files"]))
 	lines.append(String(e["recap"]["late_change"]["line"]))
@@ -11956,6 +11977,7 @@ func _test_desk_file_timer() -> void:
 		if desk._overlay.visible:
 			desk.finish_typing()
 			desk._burn_fuse(1.0)
+			desk._answered_at = -9999.0  # MIGRATED (Direction B2.2a): this loop is faster than the double-click guard
 			desk.handle_key(KEY_1 if desk._overlay_buttons.get_child_count() > 1 else KEY_ENTER)
 		elif desk._conclude_tween != null:
 			desk._conclude_current()
@@ -13087,6 +13109,7 @@ func _leave_by_keys(desk: Control) -> void:
 	desk.handle_key(KEY_ENTER)
 	if not desk.sim.night_options().is_empty():
 		desk.handle_key(KEY_2)
+		desk._answered_at = -9999.0  # the double-click guard, _test_desk_night
 		desk.handle_key(KEY_ENTER)
 
 
