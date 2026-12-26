@@ -11403,16 +11403,20 @@ func _test_track_objects() -> void:
 	_last_beat(desk)
 	desk.finish_typing()
 	desk._directive_chosen("comply")
-	desk._show_intro()
 	desk.sim.tracks = {"favor": 3, "trust": 2, "suspicion": 4}
+	desk._show_intro()
 	check(desk._track_sign.text == "" and not follows.call(), "track objects (desk): nothing moves behind the cards")
 	desk._begin_cases()
 	var up := "%s\n%s\n%s" % [signs["favor"]["up"], signs["trust"]["up"], signs["suspicion"]["up"]]
 	check(follows.call() and desk._track_sign.text == up, "track objects (desk): all three move as the files begin, each with its line")
+	desk.sim.tracks["trust"] = 3
+	desk._update_track_objects()
+	check(objects["trust"].target == 3 and desk._track_sign.text == "", "track objects (desk): the second time only the object moves")
 	for large: bool in [false, true]:
 		GameSettings.large_text = large
 		desk._apply_settings()
 		for lv: int in [0, 10]:
+			desk._signs_said.clear()  # the fullest words
 			desk.sim.tracks = {"favor": lv, "trust": lv, "suspicion": lv}
 			desk._update_track_objects()
 			for i in 3:
@@ -11431,6 +11435,32 @@ func _test_track_objects() -> void:
 			check(clear, "track objects (desk): they cover nothing at level %d (%s text)" % [lv, size_name])
 	var title_w: float = desk._title.get_theme_font("font").get_string_size("COMFORT BUREAU  -  SHIFT 7", HORIZONTAL_ALIGNMENT_LEFT, -1, desk._title.get_theme_font_size("font_size")).x
 	check(objects["favor"].get_global_rect().position.x > desk._title.get_global_rect().position.x + title_w + GameSkin.PAD, "track objects (desk): the pins are clear of the title's words")
+	# The played route: a clean shift 1 and "Thank the Board" are two pins at once; the words are true for both.
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	desk._begin_cases()
+	while desk.case_index < desk.sim.cases.size():
+		desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+	_last_beat(desk)
+	desk.finish_typing()
+	desk._directive_chosen("comply")
+	desk._show_intro()
+	check(objects["favor"].target == 1, "track objects (desk): the evening's pins wait for the next files")
+	desk._begin_cases()
+	check(objects["favor"].target == 3 and desk._track_sign.text == String(signs["favor"]["up"]) and not String(signs["favor"]["up"]).contains("A new pin"), "track objects (desk): two pins at once, and no line that counts one")
+	# A consent DENY on a shift's last file: the directive card would cover it, so the next shift's files show it.
+	while desk.case_index < desk.sim.cases.size() - 1:
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		desk._stamp("approve" if c.has("consent") else Rules.correct_verdict(c, desk.sim.shift["rules"]))
+	desk.sim.cases[desk.case_index] = asked
+	desk._stamp("deny")
+	check(desk.sim.tracks["trust"] == 1 and objects["trust"].target == 0 and desk._track_sign.text == "", "track objects (desk): on the last file the chalk waits")
+	_last_beat(desk)
+	desk.finish_typing()
+	desk._directive_chosen("comply")
+	desk._show_intro()
+	desk._begin_cases()
+	check(objects["trust"].target == 1 and desk._track_sign.text.contains(String(signs["trust"]["up"])), "track objects (desk): and is drawn, with its words, as the next files begin")
 	# Reduced motion, also switched on half way: the object is simply there.
 	desk.sim.tracks = {"favor": 5, "trust": 5, "suspicion": 5}
 	desk._update_track_objects()

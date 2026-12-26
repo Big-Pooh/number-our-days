@@ -6,7 +6,7 @@ extends Control
 ## Test hooks: target, level, shapes().
 
 const STEPS := 10  ## data/tracks.json max: ten pins, ten strokes (tested)
-const SIZES: Dictionary[String, Vector2] = {"favor": Vector2(100, 36), "trust": Vector2(112, 128), "suspicion": Vector2(132, 136)}
+const SIZES: Dictionary[String, Vector2] = {"favor": Vector2(130, 36), "trust": Vector2(112, 128), "suspicion": Vector2(132, 136)}
 const MOVE_TIME := 0.7  ## a change draws itself over this long
 const CHALK_W := 3.5
 ## The flower in the order it is chalked, in shares of the board: stem, two leaves, the heart, six petals.
@@ -76,13 +76,17 @@ static func shapes(k: String, sz: Vector2, lv: float) -> Array[Dictionary]:
 			return _chair(sz, lv)
 
 
-## A dark lapel with pinholes; each point of Favor fills one with a pin.
+## Shirt, tie and a dark lapel with pinholes; each point of Favor fills one with a pin.
 static func _pins(sz: Vector2, lv: float) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	out.append({"name": "lapel", "color": GameSkin.LAPEL, "points": PackedVector2Array([
-		Vector2(0, 0), Vector2(sz.x, 0), Vector2(sz.x * 0.93, sz.y * 0.5), Vector2(sz.x, sz.y), Vector2(sz.x * 0.06, sz.y)])})
+	var part := func(n: String, col: Color, pts: Array) -> void:
+		out.append({"name": n, "color": col, "points": PackedVector2Array(pts.map(func(p: Vector2) -> Vector2: return p * sz))})
+	part.call("coat", GameSkin.LAPEL, [Vector2(0.1, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0.1, 1)])
+	part.call("shirt", GameSkin.PANEL_BG, [Vector2(0, 0), Vector2(0.2, 0), Vector2(0.1, 1), Vector2(0, 1)])
+	part.call("tie", GameSkin.ACCENT, [Vector2(0.01, 0), Vector2(0.07, 0), Vector2(0.055, 0.28), Vector2(0.08, 1), Vector2(0, 1), Vector2(0.025, 0.28)])
+	part.call("collar", GameSkin.LAPEL_COLLAR, [Vector2(0.2, 0), Vector2(0.3, 0), Vector2(0.28, 0.34), Vector2(0.2, 0.42), Vector2(0.27, 0.52), Vector2(0.13, 1), Vector2(0.1, 1)])
 	for i in STEPS:
-		var at := Vector2(sz.x * (0.14 + 0.17 * (i % 5)), sz.y * (0.28 if i < 5 else 0.73))
+		var at := Vector2(sz.x * (0.38 + 0.135 * (i % 5)), sz.y * (0.28 if i < 5 else 0.73))
 		var there := clampf(lv - i, 0.0, 1.0)
 		if there <= 0.0:
 			out.append({"name": "hole", "color": GameSkin.PINHOLE, "points": _round(at, 1.5, 6)})

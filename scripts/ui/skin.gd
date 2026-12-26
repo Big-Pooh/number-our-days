@@ -89,6 +89,7 @@ const CLOCK_TICK_FONT := 14  ## "+9 CC" under the clerk's clock
 ## The hidden tracks as objects (track_object.gd): the clerk's dark lapel and the Board's pins, the underside of the desk
 ## (chalked in BG), the inspector's chair.
 const LAPEL := Color("#3b4358")
+const LAPEL_COLLAR := Color("#57617c")
 const PINHOLE := Color("#8a90a3")
 const PIN := SUN_CLEAN
 const DESK_WOOD := Color("#57463b")

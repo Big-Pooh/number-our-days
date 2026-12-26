@@ -197,6 +197,7 @@ var _citation_tween: Tween
 var _track_objects: Dictionary[String, TrackObject] = {}  ## favor, trust, suspicion as things on the desk (test hook)
 var _track_sign: Label  ## between the chalk and the chair: what just changed on them, until the next stamp (test hook)
 var _tracks_seen_sim: ShiftSim
+var _signs_said: Array[String] = []  ## the lines _track_sign has shown this run: each once, then the objects speak for themselves
 var _overlay: PanelContainer
 var _dim: ColorRect
 var _overlay_text: RichTextLabel
@@ -1203,15 +1204,21 @@ func _build_track_objects() -> void:
 
 ## Puts each object where its track is and says what changed; a new run's objects are simply there. Called when a stamp
 ## lands and when a shift's files begin: what a directive or an evening changed is seen then, not behind the cards.
+## Each line is said once a run (panel 2026-12-26); with reduced motion, where nothing moves, every time.
 func _update_track_objects() -> void:
 	var fresh := _tracks_seen_sim != sim
 	_tracks_seen_sim = sim
+	if fresh:
+		_signs_said.clear()
 	var lines: Array[String] = []
 	for k: String in _track_objects:
 		var change := int(sim.tracks[k]) - _track_objects[k].target
 		_track_objects[k].show_track(int(sim.tracks[k]), not fresh)
 		if change != 0 and not fresh and not _citation.visible:  # a slip says itself what it cost, and lies here
-			lines.append(sim.track_line(k, change))
+			var line := sim.track_line(k, change)
+			if GameSettings.reduced_motion or not line in _signs_said:
+				lines.append(line)
+				_signs_said.append(line)
 	_track_sign.text = "\n".join(lines)
 	_request_fit()
 
@@ -1764,7 +1771,10 @@ func _stamp(verdict: String, auto := false) -> void:
 	_play_stamp(verdict, old_text, old_wear, dies, auto, moved, new_wear)
 	_tick_years(c, verdict, old_text)
 	_show_citation(sim.citation(entry), case_index + 1, sim.auto_line(entry, bool(entry["cited"])))
-	_update_track_objects()
+	if case_index + 1 < sim.cases.size() or _citation.visible:
+		_update_track_objects()
+	else:  # the directive card would cover it within a second: it waits for the next shift's files
+		_track_sign.text = ""
 	# Her approval's line goes to the Glass below (with her face), so the status bar does not repeat it.
 	_show_consequence("" if verdict == "approve" and c["named"] else sim.consequence_line(entry))
 	# The Glass shows her right after each approval, a little more worn each time (grey if this one took her last years).
