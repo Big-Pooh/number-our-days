@@ -1,0 +1,19 @@
+{
+  "_doc": "The three hidden tracks (Direction B, Two masters): favor = Board Favor, trust = Unstamped Trust, suspicion = how closely the Board watches. Never shown as a number or a bar, no ending or rule reads them yet. start: each run begins there; every track stays within min..max. Each `tracks` block below, and each directive option's own `tracks` in directives.json, is {track: whole-number change}. citation: per cited file, at most citation_max files a shift; clean_shift: at the end of a shift with no citation and at least one file the rules cover; consent_deny: a DENY on a consent file (someone who knew the price); its APPROVE and a file that approved itself move nothing. quota: the pledge made with `option` of `directive` is judged on the NEXT shift: approved / all files stamped or timed out >= share gives `hit`, less gives `missed`, never clock; hit_line / missed_line stand on that shift's end card ({share} = percent, {approved}, {total}); no years or death words, they are read before shift 5.",
+  "start": {"favor": 1, "trust": 0, "suspicion": 0},
+  "min": 0,
+  "max": 10,
+  "citation": {"favor": -1},
+  "citation_max": 2,
+  "clean_shift": {"favor": 1},
+  "consent_deny": {"trust": 1},
+  "quota": {
+    "directive": "d_quota",
+    "option": "comply",
+    "share": 0.9,
+    "hit": {"favor": 1},
+    "missed": {},
+    "hit_line": "You pledged {share}% approvals. Today: {approved} of {total}. Your pledge has been framed.",
+    "missed_line": "You pledged {share}% approvals. Today: {approved} of {total}. Your pledge has left the wall."
+  }
+}

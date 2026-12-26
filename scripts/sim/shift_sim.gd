@@ -19,6 +19,9 @@ var rng := RandomNumberGenerator.new()
 var seed_value: int
 var day := 0
 var scores := {}
+## Board Favor, Unstamped Trust, Suspicion (data/tracks.json): hidden, whole numbers within its min..max. Apart from
+## `scores`: no ending, rule or golden reads them yet. A new run (a new sim) starts from the data's start values.
+var tracks := {}
 var flags := {}
 var named_years := {}
 ## A named citizen's filled Vitality pips as dealt today (PIPS until her first approval): her bar never
@@ -60,6 +63,7 @@ func _init(p_content: Dictionary = {}, p_seed: int = 1) -> void:
 	for k in SCORE_KEYS:
 		scores[k] = 0
 	scores["clock"] = float(START_CLOCK)
+	tracks = _whole(_tracks_data().get("start", {}))
 	for n in content["citizens"]["named"]:
 		named_years[n["id"]] = float(n["years_left"])
 		named_pips[n["id"]] = PIPS
@@ -215,6 +219,7 @@ func conclude(case: Dictionary) -> Dictionary:
 		"request": String(req.get("id", "")), "named": true, "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": "",  # same keys as decide()'s entry
 		"cited": false, "broken": [], "killed": false, "spared": false, "auto": false, "consent": false,
+		"tracks": {},
 	}
 	history.append(entry)
 	return entry
@@ -281,15 +286,10 @@ func _wear_band(citizen_id: String, count: int) -> int:
 func shift_summary() -> Array[String]:
 	var out: Array[String] = []
 	var sm: Dictionary = content["shifts"].get("summary", {})
-	var approved := 0
-	var total := 0
-	var ruled := 0  # files the rules cover: a consent file earns no compliance, so a perfect shift cannot owe it
-	for h: Dictionary in history:
-		if int(h["day"]) == day and h["verdict"] != "concluded":
-			total += 1
-			ruled += 0 if bool(h.get("consent", false)) else 1
-			if h["verdict"] == "approve":
-				approved += 1
+	var n := _files_today()
+	var approved: int = n["approved"]
+	var total: int = n["total"]
+	var ruled: int = n["ruled"]  # a consent file earns no compliance, so a perfect shift cannot owe it
 	var files := String(sm.get("files", "Approved {approved} of {total} files."))
 	out.append(files.replace("{approved}", str(approved)).replace("{total}", str(total)).replace("{denied}", str(total - approved)))
 	var cite_label := String(content["shifts"].get("citation_slip", {}).get("summary_label", "Citations"))
@@ -514,20 +514,21 @@ func consequence_line(entry: Dictionary) -> String:
 	return line.replace("{name}", who_name).replace("{glass}", glass_noun())
 
 
-## A consent file's raw line after a stamp (data/citizens.json consent.after): after[verdict], but a DENY takes turns with
-## deny_again, by how many consent files were denied before this one in the run. `entry` must be the history entry itself. Pure.
+## A consent file's raw line after a stamp (data/citizens.json consent.after): after[verdict] and its <verdict>_again (one
+## line or a list) in turn, by how many consent files got that verdict before this one in the run. `entry` must be the
+## history entry itself. Pure.
 func _consent_text(entry: Dictionary) -> String:
 	var after: Dictionary = _consent_data().get("after", {})
-	var line := String(after.get(String(entry["verdict"]), ""))
-	if entry["verdict"] != "deny":
-		return line
+	var verdict := String(entry["verdict"])
+	var again: Variant = after.get(verdict + "_again", [])
+	var pool: Array = [after.get(verdict, "")] + (again if again is Array else [again])
 	var before := 0
 	for h: Dictionary in history:
 		if is_same(h, entry):
 			break
-		if h["verdict"] == "deny" and bool(h.get("consent", false)):
+		if h["verdict"] == verdict and bool(h.get("consent", false)):
 			before += 1
-	return line if before % 2 == 0 else String(after.get("deny_again", line))
+	return String(pool[before % pool.size()])
 
 
 ## The second Glass line (data/glass.json levels.<level>.denied): when the latest unnamed citizen decided this
@@ -1013,12 +1014,18 @@ func decide(case: Dictionary, verdict: String, auto := false) -> Dictionary:
 	elif correct == "approve" and after < PROTECT_THRESHOLD_YEARS and not consent:
 		delta["conscience"] = 1
 	_apply(delta)
+	var moved := {}  # the tracks this stamp really moved
+	if verdict != correct and citations_on_day(day) < int(_tracks_data().get("citation_max", 0)):
+		moved = _move_tracks(_tracks_data().get("citation", {}))
+	elif consent and verdict == "deny":
+		moved = _move_tracks(_tracks_data().get("consent_deny", {}))
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
 		"request": String(req.get("id", "")), "named": bool(case.get("named", false)), "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": String(case.get("cameo", "")),
 		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed, "spared": spared, "auto": auto, "consent": consent,
 		"years_before": years_left(case), "years_after": years_after(case, verdict),
+		"tracks": moved,
 	}
 	history.append(entry)
 	return entry
@@ -1026,7 +1033,8 @@ func decide(case: Dictionary, verdict: String, auto := false) -> Dictionary:
 
 ## The citation slip for a decision entry: {} when the verdict was correct, otherwise
 ## {"title", "name", "lines", "footer"} where lines are the broken rules' texts (wrong approval)
-## or the wrongful-denial line (wrong denial). Text comes from data/shifts.json.
+## or the wrongful-denial line (wrong denial); footer_favor stands in for the footer when this very slip cost Board
+## Favor. Text comes from data/shifts.json.
 func citation(entry: Dictionary) -> Dictionary:
 	if not bool(entry.get("cited", false)):
 		return {}
@@ -1045,9 +1053,12 @@ func citation(entry: Dictionary) -> Dictionary:
 			if text == rid:
 				push_error("ShiftSim: citation rule %s not in day %d rules" % [rid, int(entry["day"])])
 			lines.append(("%s %s" % [String(slip.get("rule_prefix", "")), text]).strip_edges())
+	var footer := String(slip.get("footer", ""))
+	if int((entry.get("tracks", {}) as Dictionary).get("favor", 0)) < 0:
+		footer = String(slip.get("footer_favor", footer))
 	return {
 		"title": String(slip.get("title", "")), "name": String(entry.get("name", "")),
-		"lines": lines, "footer": String(slip.get("footer", "")),
+		"lines": lines, "footer": footer,
 	}
 
 
@@ -1128,6 +1139,7 @@ func choose_directive(option_id: String) -> Dictionary:
 	for o in d.get("options", []):
 		if o["id"] == option_id:
 			_apply(o.get("deltas", {}))
+			_move_tracks(o.get("tracks", {}))
 			for f in o.get("flags", []):
 				flags[f] = true
 			directive_done = true
@@ -1149,11 +1161,53 @@ func directive_reply() -> String:
 	return ""
 
 
-## Ends the shift: the clerk's clock drains by data/shifts.json scoring.clock_drain years.
+## True on the shift after the clerk pledged the quota (data/tracks.json quota): today's approvals are held against it. Pure.
+func quota_judged() -> bool:
+	var q: Dictionary = _tracks_data().get("quota", {})
+	for a: Dictionary in directive_log:
+		if int(a["day"]) == day - 1 and a["directive"] == q.get("directive") and a["option"] == q.get("option"):
+			return _files_today()["total"] > 0
+	return false
+
+
+## True when enough of today's files were approved (however: a file that approved itself counts) for the pledge. Pure.
+func quota_met() -> bool:
+	var n := _files_today()
+	return float(n["approved"]) >= float(_tracks_data().get("quota", {}).get("share", 1.0)) * float(n["total"]) - 0.0001
+
+
+## The pledge's line on the end-of-shift card of the shift it is judged on; "" on every other. Pure, no rng.
+func quota_line() -> String:
+	if not quota_judged():
+		return ""
+	var q: Dictionary = _tracks_data()["quota"]
+	var n := _files_today()
+	return String(q.get("hit_line" if quota_met() else "missed_line", "")).replace("{share}", str(roundi(float(q["share"]) * 100.0))) \
+		.replace("{approved}", str(n["approved"])).replace("{total}", str(n["total"]))
+
+
+## Today's files: {"approved", "total", "ruled"}. A concluded file is none of them; ruled = the files the rules cover (no
+## consent file). Pure.
+func _files_today() -> Dictionary:
+	var out := {"approved": 0, "total": 0, "ruled": 0}
+	for h: Dictionary in history:
+		if int(h["day"]) == day and h["verdict"] != "concluded":
+			out["total"] += 1
+			out["ruled"] += 0 if bool(h.get("consent", false)) else 1
+			out["approved"] += 1 if h["verdict"] == "approve" else 0
+	return out
+
+
+## Ends the shift: the clerk's clock drains by data/shifts.json scoring.clock_drain years, and the Board weighs the shift
+## (Favor for a clean one, and for the quota on the shift it is judged).
 func end_shift() -> void:
 	var before := float(scores["clock"])
 	_apply({"clock": -clock_drain()})
 	shift_drain = snappedf(before - float(scores["clock"]), CLOCK_STEP)
+	if citations_on_day(day) == 0 and _files_today()["ruled"] > 0:
+		_move_tracks(_tracks_data().get("clean_shift", {}))
+	if quota_judged():
+		_move_tracks(_tracks_data()["quota"].get("hit" if quota_met() else "missed", {}))
 
 
 ## True once the clerk's own clock is at 0 (exactly: _apply clamps it on the CLOCK_STEP grid): the run is over, even
@@ -1411,3 +1465,30 @@ func _apply(delta: Dictionary) -> void:
 			scores[k] = maxf(snappedf(float(scores[k]) + float(delta[k]), CLOCK_STEP), 0.0)
 		else:
 			scores[k] = int(scores[k]) + int(delta[k])
+
+
+func _tracks_data() -> Dictionary:
+	return content.get("tracks", {})
+
+
+## Moves the hidden tracks by {track: change}, kept within data/tracks.json min..max. Returns what really moved
+## ({} when nothing did), so no line can claim a loss that a clamp swallowed.
+func _move_tracks(change: Dictionary) -> Dictionary:
+	var moved := {}
+	for k: String in change:
+		if not tracks.has(k):
+			push_error("ShiftSim: unknown track %s" % k)
+			continue
+		var before := int(tracks[k])
+		tracks[k] = clampi(before + int(change[k]), int(_tracks_data().get("min", 0)), int(_tracks_data().get("max", 10)))
+		if int(tracks[k]) != before:
+			moved[k] = int(tracks[k]) - before
+	return moved
+
+
+## JSON numbers are floats; the tracks are whole.
+static func _whole(from: Dictionary) -> Dictionary:
+	var out := {}
+	for k: String in from:
+		out[k] = int(from[k])
+	return out
