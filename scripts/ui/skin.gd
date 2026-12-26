@@ -86,6 +86,15 @@ const CONSEQUENCE_FONT := 18  ## the consequence line; the largest size the 1280
 const ROLL_FONT := 14
 const NAMED_FONT := 18  ## the named citizen's line under the roll call
 const CLOCK_TICK_FONT := 14  ## "+9 CC" under the clerk's clock
+## The hidden tracks as objects (track_object.gd): the clerk's dark lapel and the Board's pins, the underside of the desk
+## (chalked in BG), the inspector's chair.
+const LAPEL := Color("#3b4358")
+const LAPEL_COLLAR := Color("#57617c")
+const PINHOLE := Color("#8a90a3")
+const PIN := SUN_CLEAN
+const DESK_WOOD := Color("#57463b")
+const CHAIR := RECAP
+const CHAIR_SEAT := CITATION
 const EDGE_DIM := 0.3  ## how dark the desk's edges get as the clerk's clock reaches 0 (edge_dim.gd)
 const PIP_PX := 12  ## a Vitality pip shape's size on the file (art pass slice 2b; the 20 px text's "•" is ~7 px)
 

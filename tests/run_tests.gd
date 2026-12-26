@@ -167,6 +167,8 @@ func _run() -> void:
 	await _test_desk_roll_call()
 	_test_payoffs_sim()
 	await _test_desk_payoffs()
+	_test_directive_replies_sim()
+	await _test_desk_directive_replies()
 	_test_ending_sky_pure()
 	await _test_desk_ending_sky()
 	_test_ending_emblem_pure()
@@ -186,6 +188,12 @@ func _run() -> void:
 	_test_timeout_sweep()
 	_test_auto_words()
 	_test_consent()
+	_test_consent_denied_turns()
+	_test_tracks_sim()
+	_test_quota_judged()
+	await _test_desk_tracks()
+	_test_track_shapes()
+	await _test_track_objects()
 	await _test_desk_consent()
 	await _test_desk_file_timer()
 	await _test_desk_timer_setting()
@@ -3022,6 +3030,8 @@ func _test_consequence_lines() -> void:
 	var unnamed_seen := 0
 	var mira_denials := 0
 	var strangers_denied := 0
+	var consent_denied := 0
+	var consent_approved := 0
 	for d in SLICE_DAYS:
 		sim.start_shift()
 		var vg: Dictionary = levels[sim.calibration_id()]
@@ -3050,7 +3060,10 @@ func _test_consequence_lines() -> void:
 					raw = String(vg.get("spared", {}).get(str(sim.day), raw))
 				# MIGRATED (Direction B1.4, 2026-12-25, logged): a consent file has its own line per verdict; still an exact match.
 				if c.has("consent"):
-					raw = String(content["citizens"]["consent"]["after"][v])
+					# MIGRATED (Direction B1.6, 2026-12-26, logged): two consent denial lines take turns; still an exact match, counted here.
+					raw = _consent_want(v, consent_denied, consent_approved)
+					consent_denied += 1 if v == "deny" else 0
+					consent_approved += 1 if v == "approve" else 0
 				# MIGRATED (Direction B1.2b, 2026-12-25, logged): denied lines take turns; still an exact match, counted here.
 				elif v == "deny":
 					strangers_denied += 1
@@ -3131,6 +3144,7 @@ func _test_spared_lines() -> void:
 		var last_name := ""
 		var last_case := {}
 		var strangers_denied := 0
+		var consent_denied := 0
 		for d in SLICE_DAYS:
 			sim.start_shift()
 			twin.start_shift()
@@ -3154,7 +3168,9 @@ func _test_spared_lines() -> void:
 				var everyday := _denied_want(vg, strangers_denied, c).replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
 				strangers_denied += 0 if c.has("consent") else 1
 				# MIGRATED (Direction B1.4, 2026-12-25, logged): the line under a consent file's stamp is its own; the Glass line is unchanged.
-				var plain := String(content["citizens"]["consent"]["after"]["deny"]).replace("{name}", String(c["name"])) if c.has("consent") else everyday
+				var plain := _consent_want("deny", consent_denied).replace("{name}", String(c["name"])) if c.has("consent") else everyday
+				# MIGRATED (Direction B1.6, 2026-12-26, logged): two consent denial lines take turns; still an exact match, counted here.
+				consent_denied += 1 if c.has("consent") else 0
 				ok = _check_soft(twin.consequence_line(te) == plain, "spared: without the data the everyday line shows") and ok
 				glass_ok = _check_soft(sim.glass_denied_line() == everyday, "spared: the Glass keeps the everyday line (seed %d day %d)" % [sd, sim.day]) and glass_ok
 				last_spared = lethal and stranger
@@ -3330,7 +3346,7 @@ func _test_desk_consequence() -> void:
 		for sp: Variant in (vg.get("spared", {}) as Dictionary).values():
 			lines.append(String(sp).replace("{name}", long_name))
 		lines.append(String(vg["died"]).replace("{name}", long_name))
-	for l: String in (content["citizens"]["consent"]["after"] as Dictionary).values():
+	for l: String in _consent_after_lines():  # MIGRATED (Direction B2.1, 2026-12-26, logged): approve_again is a list
 		lines.append(l.replace("{name}", long_name))
 	var mira: Dictionary = content["citizens"]["named"][0]
 	for l: Variant in (mira["glass_after_approval"] as Array) + [mira["summary_denied"], mira["glass_death"]]:
@@ -8100,6 +8116,122 @@ func _test_payoffs_sim() -> void:
 	check(b.payoff_lines().is_empty(), "payoffs: no payoffs block in data -> no lines")
 
 
+## Direction B1.7: every answer gets a reply (data/directives.json `reply`), but the last one: the ending answers it.
+func _test_directive_replies_sim() -> void:
+	var payoffs: Dictionary = content["endings"]["roll_call"]["payoffs"]
+	var flag_lines: Dictionary = content["endings"]["recap"]["flag_lines"]
+	var data_ok := true
+	var words_ok := true
+	var seen := {}
+	for day in range(1, SLICE_DAYS + 1):
+		var sh := Content.shift_for_day(content, day)
+		var d := Content.directive_by_id(content, String(sh["directive"]))
+		for o: Dictionary in d["options"]:
+			var what := "replies: %s/%s" % [d["id"], o["id"]]
+			var line := String(o.get("reply", ""))
+			if day == SLICE_DAYS:
+				data_ok = _check_soft(not o.has("reply"), what + " has none (the ending answers it)") and data_ok
+				continue
+			data_ok = _check_soft(line != "" and line.length() <= 90 and not line.contains("{") and not seen.has(line), what + " has its own line, short, no placeholder (%d chars)" % line.length()) and data_ok
+			seen[line] = true
+			# The same card may say "You do not get up from your desk" (an emptied clock): no reply sends the clerk away.
+			words_ok = _check_soft(not line.contains("You go home") and not line.contains("You leave"), what + " holds for a clerk who dies at the desk") and words_ok
+			data_ok = _check_soft(line != String(payoffs.get(d["id"], {}).get(o["id"], "")) and not flag_lines.values().has(line), what + " does not say the ending's line early") and data_ok
+			if String(sh["calibration"]) in ["none", "retired"]:
+				for bad: String in ["year", "dead", "death", "die", "dying", "life", "lives"]:
+					words_ok = _check_soft(RegEx.create_from_string("\\b" + bad).search(line.to_lower()) == null, what + " gives nothing away ('%s')" % bad) and words_ok
+	check(data_ok and seen.size() == (SLICE_DAYS - 1) * 3, "replies: every answer before the last shift has its own short line (%d)" % seen.size())
+	check(words_ok, "replies: no years or death words before the reveal, and none sends a dying clerk home")
+	# The archive speaks shift 4's own word for a clerk who is gone.
+	var archive := String(Content.directive_by_id(content, "d_overtime")["options"][2]["reply"])
+	check(archive.contains("Status: %s." % Content.labels_for(content, String(Content.shift_for_day(content, 4)["calibration"]))["retired"]), "replies: the archive uses that shift's label (%s)" % archive)
+	for choice: String in ["comply", "refuse", "fudge"]:
+		var sim := ShiftSim.new(content, 3)
+		check(sim.directive_reply() == "", "replies (%s): none before the first shift" % choice)
+		var ok := true
+		for day in range(1, SLICE_DAYS + 1):
+			sim.start_shift()
+			_keep_clerk_alive(sim)
+			ok = _check_soft(sim.directive_reply() == "", "replies (%s): shift %d opens without yesterday's" % [choice, day]) and ok
+			var o := sim.choose_directive(choice)
+			var state := sim.rng.state
+			var scores := sim.scores.duplicate()
+			ok = _check_soft(sim.directive_reply() == String(o.get("reply", "")) and (sim.directive_reply() != "") == (day < SLICE_DAYS), "replies (%s): shift %d answers the option chosen" % [choice, day]) and ok
+			ok = _check_soft(sim.rng.state == state and sim.scores == scores, "replies (%s): asking changes nothing" % choice) and ok
+			sim.end_shift()
+			ok = _check_soft(sim.directive_reply() == String(o.get("reply", "")), "replies (%s): still there once shift %d has ended" % [choice, day]) and ok
+		check(ok, "replies (%s): each shift's answer gets its own reply, for that shift only" % choice)
+
+
+## The reply on the real summary: every answer, both text sizes, with the fullest card around it (a cited stranger with
+## the longest name, a look paid, Mira's most worn line), the clerk alive or with an emptied clock; gone on Start over.
+func _test_desk_directive_replies() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	var alt := content.duplicate(true)
+	alt["directives"]["directives"][0]["options"][0]["reply"] += BB_MARK
+	var was_large: bool = GameSettings.large_text
+	var shown_ok := true
+	var fits := true
+	var cards := 0
+	var with_nell := 0
+	for choice: String in ["comply", "refuse", "fudge"]:
+		for empty: bool in [false, true]:
+			var sim := ShiftSim.new(alt, 77)
+			desk.sim = sim
+			for day in range(1, SLICE_DAYS + 1):
+				sim.start_shift()
+				sim.scores["clock"] = 9.0
+				sim.shift_start_clock = 9.0
+				sim.named_years["mira"] = 0.01
+				sim.peek_glass()
+				for c: Dictionary in sim.cases:
+					var correct := Rules.correct_verdict(c, sim.shift["rules"])
+					# Nell denied (her own line on the card), everyone else stamped wrongly.
+					sim.decide(c, "deny" if String(c.get("cameo", "")) != "" else ("approve" if bool(c["named"]) or correct == "deny" else "deny"))
+				for h: Dictionary in sim.history:
+					if not bool(h["named"]):
+						h["name"] = _longest_stranger_name()
+				if empty:
+					sim.scores["clock"] = 0.5
+				desk._show_directive()
+				desk.finish_typing()
+				desk._directive_chosen(choice)
+				var what := "replies (desk): shift %d, %s%s" % [day, choice, ", clock empty" if empty else ""]
+				check(sim.clock_empty() == empty, what + ": the clock is as set up")
+				for large: bool in [false, true]:
+					GameSettings.large_text = large
+					desk._apply_settings()
+					for i in 3:
+						await process_frame
+					var txt: String = desk.shown_card()
+					var reply := sim.directive_reply()
+					if day < SLICE_DAYS:
+						var at := txt.find(reply)
+						shown_ok = _check_soft(reply != "" and at > txt.find(sim.cited_summary_line()) and sim.cited_summary_line() != "" and at < txt.find(sim.clock_summary_lines()[0]) and txt.count(reply) == 1, what + ": the reply shows once, between the cited name and the pay") and shown_ok
+					else:
+						shown_ok = _check_soft(reply == "" and not txt.contains("\n\n\n"), what + ": no reply, no gap") and shown_ok
+					fits = _large_card_ok(desk, "summary") and fits
+					cards += 1
+					with_nell += 0 if sim.cameo_summary_lines().is_empty() else 1
+	check(with_nell > 0, "replies (desk): some of those cards carry Nell Lark's line too (%d)" % with_nell)
+	check(shown_ok, "replies (desk): every answer's reply is on the end-of-shift card, above the clerk's pay")
+	check(fits and cards == SLICE_DAYS * 12, "replies (desk): the fullest end-of-shift card fits at both text sizes, an emptied clock included (%d cards)" % cards)
+	GameSettings.large_text = was_large
+	desk._apply_settings()
+	desk._start_over()
+	check(desk.sim.day == 1 and desk.sim.directive_reply() == "", "replies (desk): Start over clears the reply")
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	frame.queue_free()
+	await process_frame
+
+
 func _test_desk_payoffs() -> void:
 	var frame := Control.new()
 	frame.size = Vector2(1280, 720)
@@ -10902,6 +11034,23 @@ func _test_file_timer_sim() -> void:
 	check(u.fuse_left() == 0.0 and not u.tick_file(9999.0), "file timer: a shift without file_seconds has no limit")
 
 
+## The raw line a consent file's stamp must show, after `denied` earlier consent denials in the run (counted by the test).
+func _consent_want(verdict: String, denied: int, approved := 0) -> String:
+	var after: Dictionary = content["citizens"]["consent"]["after"]
+	if verdict == "approve":  # MIGRATED (Direction B2.1, 2026-12-26, logged): approvals take turns too; still an exact match
+		var pool: Array = [after["approve"]] + (after["approve_again"] as Array)
+		return String(pool[approved % pool.size()])
+	return String(after["deny_again"] if denied % 2 == 1 else after["deny"])
+
+
+## Every line under a consent file's stamp, the ones that take turns included.
+func _consent_after_lines() -> Array[String]:
+	var out: Array[String] = []
+	for v: Variant in (content["citizens"]["consent"]["after"] as Dictionary).values():
+		out.append_array(v if v is Array else [v])
+	return out
+
+
 ## A decide() entry without what the clerk was paid and who stamped it.
 func _without_pay(entry: Dictionary) -> Dictionary:
 	var out := entry.duplicate(true)
@@ -10921,7 +11070,7 @@ func _test_consent() -> void:
 		check(said.size() >= 2 and said.all(func(l: String) -> bool: return l != "" and not l.contains("{")), "consent: level %s has two lines of their own" % id)
 		if id in ["none", "retired"]:
 			check(said.all(func(l: String) -> bool: return twist.search(l) == null), "consent: no line at %s gives the twist away" % id)
-	for l: String in [data["on_file"], data["after"]["approve"], data["after"]["deny"]]:
+	for l: String in [data["on_file"]] + _consent_after_lines():  # MIGRATED (Direction B2.1, 2026-12-26, logged): approve_again is a list
 		check(twist.search(l) == null, "consent: words shown from shift 2 on do not give the twist away (%s)" % l)
 	var without := content.duplicate(true)
 	for sh: Dictionary in without["shifts"]["shifts"]:
@@ -10938,6 +11087,8 @@ func _test_consent() -> void:
 		var sim := ShiftSim.new(content, sd)
 		var bare := ShiftSim.new(without, sd)
 		var last_note := ""
+		var denied := 0
+		var approved := 0
 		for d in SLICE_DAYS:
 			sim.start_shift()
 			bare.start_shift()
@@ -10981,7 +11132,10 @@ func _test_consent() -> void:
 					and sim.scores["compliance"] == was["compliance"] and sim.scores["conscience"] == was["conscience"]
 				var pay: float = 0.0 if verdict == "deny" or auto else sim.commission_for(c)
 				pay_ok = pay_ok and is_equal_approx(float(sim.scores["clock"]) - float(was["clock"]), pay) and (int(sim.scores["planet"]) > int(was["planet"])) == (verdict == "approve") \
-					and sim.consequence_line(e) == String(data["after"][verdict]).replace("{name}", String(c["name"]))
+					and sim.consequence_line(e) == _consent_want(verdict, denied, approved).replace("{name}", String(c["name"]))
+				# MIGRATED (Direction B1.6, 2026-12-26, logged): two consent denial lines take turns; still an exact match, counted here.
+				denied += 1 if verdict == "deny" else 0
+				approved += 1 if verdict == "approve" else 0
 			sim.choose_directive("comply")
 			bare.choose_directive("comply")
 			sim.scores["clock"] = 10.0  # kept alive: this run is about the files
@@ -11008,6 +11162,394 @@ func _test_consent() -> void:
 			sim.decide(c, verdict if c.has("consent") else Rules.correct_verdict(c, sim.shift["rules"]))
 		check(sim.board_mood_line(int(sim.scores["compliance"]) - sim.shift_start_compliance, 0, sim.cases.size() - 1) == String(content["shifts"]["summary"]["board_mood"][0]["text"]) \
 			and sim.shift_summary()[2] == String(content["shifts"]["summary"]["board_mood"][0]["text"]), "consent: a clean shift pleases the Board after a consent %s" % verdict)
+
+
+## The two denial lines of consent files take turns over a run, whatever is stamped between them, and a new run starts again at the first.
+func _test_consent_denied_turns() -> void:
+	var after: Dictionary = content["citizens"]["consent"]["after"]
+	check(String(after["deny"]) != String(after["deny_again"]), "consent: the second denial has words of its own")
+	# Shift 3's card crosses out "Retired": the player must have read the word by then (simulated playtest 2026-12-25).
+	var quota: Array = content["directives"]["directives"].filter(func(d: Dictionary) -> bool: return d["id"] == content["shifts"]["shifts"][1]["directive"])
+	check(quota.size() == 1 and String(quota[0]["text"]).contains(String(content["calibration"]["levels"][0]["labels"]["retired"])), "words: shift 2's directive says Retired before shift 3 crosses it out")
+	var plain := {"name": "Ann Doe", "years_left": 30.0, "wellness": 80, "age": 40, "district": 1, "named": false, "citizen": "", "id": "t", "request": content["requests"]["requests"][0]}
+	var asked := plain.merged({"consent": true})
+	for run in 2:
+		var sim := ShiftSim.new(content, 7)
+		sim.start_shift()
+		var ok := true
+		for i in 4:
+			sim.decide(plain, "deny")
+			sim.decide(asked, "approve")
+			var e := sim.decide(asked, "deny")
+			var want := String(after["deny"] if i % 2 == 0 else after["deny_again"]).replace("{name}", "Ann Doe")
+			ok = ok and sim.consequence_line(e) == want and sim.consequence_line(e) == want
+		check(ok, "consent: denial lines take turns, only consent denials count, and asking twice says the same (run %d)" % (run + 1))
+
+
+## The three hidden tracks (Direction B2.1): the data is sound, each cause moves what it says, they stay whole and inside
+## their range, they touch no score and draw no rng, and the same seed gives the same tracks.
+func _test_tracks_sim() -> void:
+	var data: Dictionary = content["tracks"]
+	var names := ["favor", "suspicion", "trust"]
+	var low := int(data["min"])
+	var high := int(data["max"])
+	var starts: Dictionary = data["start"]
+	var keys := starts.keys()
+	keys.sort()
+	check(keys == names and low == 0 and high == 10, "tracks: favor, trust and suspicion, 0 to 10")
+	check(starts.values().all(func(v: float) -> bool: return v >= low and v <= high and v == int(v)), "tracks: they start whole and in range")
+	var changes: Array[Dictionary] = [data["citation"], data["clean_shift"], data["consent_deny"], data["quota"]["hit"], data["quota"]["missed"]]
+	for d: Dictionary in content["directives"]["directives"]:
+		for o: Dictionary in d["options"]:
+			changes.append(o.get("tracks", {}))
+			if int(o["deltas"].get("compliance", 0)) != 0:
+				check(signi(int(o.get("tracks", {}).get("favor", 0))) == signi(int(o["deltas"]["compliance"])), "tracks: %s/%s moves Favor the way it moves compliance" % [d["id"], o["id"]])
+	check(changes.all(func(ch: Dictionary) -> bool: return ch.keys().all(func(k: String) -> bool: return k in names and ch[k] == int(ch[k]))), "tracks: every change names a track and is whole")
+
+	# One cause at a time, on files built for it.
+	var good := {"id": "g", "name": "Ann Doe", "years_left": 30.0, "wellness": 80, "age": 40, "district": 1, "named": false, "citizen": "", "request": content["requests"]["requests"][0]}
+	var asked := good.merged({"consent": true})
+	var sim := ShiftSim.new(content, 7)
+	sim.start_shift()
+	sim.tracks["favor"] = 5
+	var e := sim.decide(good, "approve")
+	check(e["tracks"] == {} and sim.tracks == {"favor": 5, "trust": 0, "suspicion": 0}, "tracks: a right stamp moves nothing")
+	var slip: Dictionary = content["shifts"]["citation_slip"]
+	var most := int(data["citation_max"])
+	for i in most + 2:
+		e = sim.decide(good, "deny")
+		var counts := i < most
+		check(e["tracks"] == ({"favor": int(data["citation"]["favor"])} if counts else {}) and sim.citation(e)["footer"] == slip["footer_favor" if counts else "footer"], "tracks: citation %d of a shift %s, and its slip says so" % [i + 1, "costs Favor" if counts else "costs no more"])
+	check(sim.tracks["favor"] == 5 + most * int(data["citation"]["favor"]), "tracks: a shift's citations cost at most %d" % most)
+	sim.start_shift()
+	sim.tracks["favor"] = 0
+	e = sim.decide(good, "deny")
+	check(e["tracks"] == {} and sim.tracks["favor"] == 0 and sim.citation(e)["footer"] == slip["footer"], "tracks: at 0 a citation takes nothing, and the slip does not claim it did")
+	e = sim.decide(asked, "approve")
+	check(e["tracks"] == {} and sim.decide(asked, "approve", true)["tracks"] == {}, "tracks: approving a consent file, by hand or not, moves nothing")
+	e = sim.decide(asked, "deny")
+	check(e["tracks"] == {"trust": 1} and sim.tracks["trust"] == 1 and not bool(e["cited"]), "tracks: denying a consent file earns Trust")
+	sim.tracks["trust"] = high
+	check(sim.decide(asked, "deny")["tracks"] == {} and sim.tracks["trust"] == high, "tracks: Trust stops at %d" % high)
+
+	# A clean shift earns Favor at its end; one citation, or no file the rules cover, does not.
+	for how: String in ["clean", "cited", "only consent", "empty"]:
+		var s := ShiftSim.new(content, 7)
+		s.start_shift()
+		if how == "clean" or how == "cited":
+			s.decide(good, "approve")
+		if how == "cited":
+			s.decide(good, "deny")
+		if how == "only consent":
+			s.decide(asked, "approve")
+		var was := int(s.tracks["favor"])
+		s.end_shift()
+		check(int(s.tracks["favor"]) - was == (int(data["clean_shift"]["favor"]) if how == "clean" else 0), "tracks: a shift that is '%s' ends with the right Favor" % how)
+
+	# Whole runs: in range, no score or rng touched, same seed = same tracks, a new sim starts afresh.
+	var bare := content.duplicate(true)
+	bare["tracks"] = {}
+	for d: Dictionary in bare["directives"]["directives"]:
+		for o: Dictionary in d["options"]:
+			o.erase("tracks")
+	var ok := true
+	var moved := {}
+	for sd in 40:
+		for policy: String in ["rules", "kind", "approve_all", "deny_all"]:
+			for choice: String in ["comply", "refuse", "fudge"]:
+				var plan: Array = []
+				plan.resize(SLICE_DAYS)
+				plan.fill(choice)
+				var run := play(sd, policy, plan, false)
+				ok = _check_soft(run.tracks == play(sd, policy, plan, false).tracks, "tracks: seed %d %s %s twice is the same" % [sd, policy, choice]) and ok
+				for k: String in names:
+					ok = _check_soft(typeof(run.tracks[k]) == TYPE_INT and run.tracks[k] >= low and run.tracks[k] <= high, "tracks: %s %s in range on seed %d" % [policy, k, sd]) and ok
+					if run.tracks[k] != int(starts[k]):
+						moved[k] = true
+				var kept := content
+				content = bare
+				var without := play(sd, policy, plan, false)
+				content = kept
+				ok = _check_soft(without.scores == run.scores and without.rng.state == run.rng.state and without.ending() == run.ending(), "tracks: no score, rng or ending moves (seed %d %s %s)" % [sd, policy, choice]) and ok
+	check(ok and moved.size() == 3, "tracks: whole runs stay in range, repeat exactly and leave the old scores alone")
+	var fresh := ShiftSim.new(content, 7)
+	check(names.all(func(k: String) -> bool: return fresh.tracks[k] == int(starts[k])), "tracks: a new run starts from the data")
+
+
+## The quota pledged on shift 2 is judged on shift 3 only, and only for a clerk who pledged it (Direction B2.1).
+func _test_quota_judged() -> void:
+	var q: Dictionary = content["tracks"]["quota"]
+	var d := Content.directive_by_id(content, String(q["directive"]))
+	check(String(d["text"]).contains("%d%%" % roundi(float(q["share"]) * 100.0)) and (d["options"] as Array).any(func(o: Dictionary) -> bool: return o["id"] == q["option"]), "quota: the share is the one the directive names, the option exists")
+	var twist := RegEx.create_from_string("(?i)\\b(years?|life|lives|dies?|died|dying|dead|deaths?)\\b")
+	check(twist.search(String(q["hit_line"]) + String(q["missed_line"])) == null, "quota: its lines give nothing away")
+	for choice: String in ["comply", "refuse", "fudge"]:
+		for verdict: String in ["approve", "deny"]:
+			var sim := ShiftSim.new(content, 7)
+			var ok := true
+			for day in range(1, SLICE_DAYS + 1):
+				sim.start_shift()
+				sim.scores["clock"] = 10.0
+				ok = _check_soft(sim.quota_line() == "", "quota: nothing to say before a file is stamped (shift %d)" % day) and ok
+				for c: Dictionary in sim.cases:
+					if sim.is_concluded(c):
+						sim.conclude(c)
+					else:
+						sim.decide(c, verdict)
+				var stamped := sim.history.filter(func(h: Dictionary) -> bool: return int(h["day"]) == sim.day and h["verdict"] != "concluded").size()
+				sim.tracks["favor"] = 5
+				var clean := int(content["tracks"]["clean_shift"]["favor"]) if sim.citations_on_day(day) == 0 else 0
+				var pledge := int(sim.choose_directive(choice).get("tracks", {}).get("favor", 0))
+				var clock := float(sim.scores["clock"])
+				sim.end_shift()
+				var judged: bool = day == 3 and choice == q["option"]
+				var met: bool = judged and verdict == "approve"
+				ok = _check_soft(sim.quota_line() == ("" if not judged else String(q["hit_line" if met else "missed_line"]).replace("{share}", str(roundi(float(q["share"]) * 100.0))).replace("{approved}", str(stamped) if met else "0").replace("{total}", str(stamped))), "quota: shift %d's line, %s, all %s: '%s'" % [day, choice, verdict, sim.quota_line()]) and ok
+				ok = _check_soft(sim.tracks["favor"] == 5 + pledge + clean + (int(q["hit"]["favor"]) if met else 0), "quota: shift %d's Favor, %s, all %s" % [day, choice, verdict]) and ok
+				ok = _check_soft(is_equal_approx(clock - float(sim.scores["clock"]), sim.clock_drain()), "quota: it never touches the clock") and ok
+			check(ok, "quota: judged once, on shift 3, only if pledged (%s, all %s)" % [choice, verdict])
+	# The edge: 9 of 10 meets 90%, 8 of 10 does not.
+	for denied: int in [1, 2]:
+		var sim := ShiftSim.new(content, 7)
+		sim.start_shift()
+		sim.start_shift()
+		sim.choose_directive("comply")
+		sim.start_shift()
+		for i in 10:
+			sim.decide(sim.cases[1], "deny" if i < denied else "approve")
+		check(sim.quota_met() == (denied == 1), "quota: %d of 10 approved" % (10 - denied))
+
+
+## The hidden tracks drawn as things (Direction B2.1b): every level looks different from the one before, all of it stays
+## in its box, nothing broken is drawn, and Favor 0 is a bare lapel.
+func _test_track_shapes() -> void:
+	var names: Array = content["tracks"]["start"].keys()
+	check(TrackObject.SIZES.keys().all(func(k: String) -> bool: return k in names) and TrackObject.SIZES.size() == names.size() \
+		and int(content["tracks"]["max"]) == TrackObject.STEPS and TrackObject.STROKES.size() == TrackObject.STEPS, "track objects: one per track, a step for each point")
+	for k: String in TrackObject.SIZES:
+		var sz: Vector2 = TrackObject.SIZES[k]
+		var ok := true
+		var before := ""
+		for step in TrackObject.STEPS * 2 + 1:  # half steps too: a change under way
+			var made := TrackObject.shapes(k, sz, step / 2.0)
+			for sh: Dictionary in made:
+				ok = _check_soft(not Geometry2D.triangulate_polygon(sh["points"]).is_empty(), "track objects: %s %.1f %s can be drawn" % [k, step / 2.0, sh["name"]]) and ok
+				for p: Vector2 in sh["points"]:
+					ok = _check_soft(p.is_finite() and p.x >= -2.0 and p.y >= -2.0 and p.x <= sz.x + 2.0 and p.y <= sz.y + 2.0, "track objects: %s %.1f %s stays in its box (%s)" % [k, step / 2.0, sh["name"], p]) and ok
+			if step % 2 == 0:
+				ok = _check_soft(str(made) != before, "track objects: %s %d looks different from one less" % [k, step / 2]) and ok
+				before = str(made)
+		check(ok, "track objects: %s draws every level inside its box" % k)
+	var count := func(k: String, lv: int, n: String) -> int:
+		return TrackObject.shapes(k, TrackObject.SIZES[k], lv).filter(func(sh: Dictionary) -> bool: return String(sh["name"]).begins_with(n)).size()
+	check(count.call("favor", 0, "pin") == 0 and count.call("favor", 0, "hole") == 10 and count.call("favor", 4, "pin") == 4 and count.call("favor", 10, "hole") == 0, "track objects: a pin for each point of Favor, a bare lapel at 0")
+	check(TrackObject.shapes("trust", TrackObject.SIZES["trust"], 0.0).is_empty(), "track objects: nothing is chalked before the first Trust")
+	var height := func(lv: int) -> float:
+		var ys: Array = []
+		for sh: Dictionary in TrackObject.shapes("suspicion", TrackObject.SIZES["suspicion"], lv):
+			ys.append_array(Array(sh["points"]).map(func(p: Vector2) -> float: return p.y))
+		return ys.max() - ys.min()
+	check(range(1, 11).all(func(lv: int) -> bool: return height.call(lv) > height.call(lv - 1)), "track objects: the chair grows with every point of Suspicion")
+
+
+## The same on the desk: each object follows its track, says so in words, covers no control, and Start over resets it.
+func _test_track_objects() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.set_process(false)
+	var was_large: bool = GameSettings.large_text
+	var was_still: bool = GameSettings.reduced_motion
+	GameSettings.reduced_motion = false
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	var objects: Dictionary[String, TrackObject] = desk._track_objects
+	var signs: Dictionary = content["tracks"]["signs"]
+	var follows := func() -> bool:
+		return objects.keys().all(func(k: String) -> bool: return objects[k].target == int(desk.sim.tracks[k]))
+	check(objects.size() == 3 and follows.call() and objects["favor"].level == 1.0, "track objects (desk): a new run starts with one pin, at once")
+	desk._begin_cases()
+	check(desk._track_sign.text == "", "track objects (desk): nothing has changed yet, so nothing is said")
+	# A real consent DENY: one chalk stroke draws itself, and the desk says so beside it.
+	var asked := {}
+	for sd in range(1, 40):
+		desk.sim = ShiftSim.new(content, sd)
+		desk.sim.day = 1
+		desk._show_intro()
+		if desk.sim.cases.any(func(c: Dictionary) -> bool: return c.has("consent")):
+			break
+	desk._begin_cases()
+	while desk.case_index < desk.sim.cases.size() and asked.is_empty():
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		if c.has("consent"):
+			asked = c
+		desk._stamp("deny" if c.has("consent") else Rules.correct_verdict(c, desk.sim.shift["rules"]))
+	check(not asked.is_empty() and objects["trust"].target == 1 and objects["trust"].level < 1.0 and desk._track_sign.text == String(signs["trust"]["up"]), "track objects (desk): denying someone who asked draws a chalk line, and says so (%s)" % desk._track_sign.text)
+	objects["trust"]._tween.custom_step(TrackObject.MOVE_TIME + 0.1)
+	check(is_equal_approx(objects["trust"].level, 1.0), "track objects (desk): the stroke is whole after its moment")
+	# A mistake takes a pin at once; the slip says it, so the desk does not say it twice.
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	desk._begin_cases()
+	var first: Dictionary = desk.sim.cases[0]
+	desk._stamp("deny" if Rules.correct_verdict(first, desk.sim.shift["rules"]) == "approve" else "approve")
+	check(objects["favor"].target == 0 and desk._citation.visible and desk._track_sign.text == "" and desk._citation.get_index() > desk._track_sign.get_index(), "track objects (desk): a citation takes the pin, under its own slip")
+	# What a directive and the evening changed is shown when the next files begin, not behind the cards.
+	while desk.case_index < desk.sim.cases.size():
+		desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+	_last_beat(desk)
+	desk.finish_typing()
+	desk._directive_chosen("comply")
+	desk.sim.tracks = {"favor": 3, "trust": 2, "suspicion": 4}
+	desk._show_intro()
+	check(desk._track_sign.text == "" and not follows.call(), "track objects (desk): nothing moves behind the cards")
+	desk._begin_cases()
+	var up := "%s\n%s\n%s" % [signs["favor"]["up"], signs["trust"]["up"], signs["suspicion"]["up"]]
+	check(follows.call() and desk._track_sign.text == up, "track objects (desk): all three move as the files begin, each with its line")
+	desk.sim.tracks["trust"] = 3
+	desk._update_track_objects()
+	check(objects["trust"].target == 3 and desk._track_sign.text == "", "track objects (desk): the second time only the object moves")
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		desk._apply_settings()
+		for lv: int in [0, 10]:
+			desk._signs_said.clear()  # the fullest words
+			desk.sim.tracks = {"favor": lv, "trust": lv, "suspicion": lv}
+			desk._update_track_objects()
+			for i in 3:
+				await process_frame
+			var size_name := "large" if large else "normal"
+			var clear := true
+			for o: Control in [objects["favor"], objects["trust"], objects["suspicion"], desk._track_sign]:
+				var r := o.get_global_rect()
+				check(o.mouse_filter == Control.MOUSE_FILTER_IGNORE and o.focus_mode == Control.FOCUS_NONE and desk.get_global_rect().encloses(r), "track objects (desk): %s never takes the mouse, on screen" % r)
+				for other: Control in [desk._approve, desk._deny, desk._glass_btn, desk._glass_view, desk._file_slot, desk._rules_text, desk._window, desk._clock, desk._lamp, desk._consequence, desk._status]:
+					clear = _check_soft(not r.intersects(other.get_global_rect()), "track objects: %s lies clear of %s (%s text)" % [r, other.get_global_rect(), size_name]) and clear
+			for o: Control in [objects["trust"], objects["suspicion"]]:
+				clear = _check_soft(not o.get_global_rect().intersects(desk._track_sign.get_global_rect()), "track objects: the words lie clear of %s" % o.kind) and clear
+			var words: Label = desk._track_sign
+			clear = _check_soft(words.get_line_count() == words.get_visible_line_count() and words.get_combined_minimum_size().y <= desk.CITATION_H, "track objects: three lines fit (%s text)" % size_name) and clear
+			check(clear, "track objects (desk): they cover nothing at level %d (%s text)" % [lv, size_name])
+	var title_w: float = desk._title.get_theme_font("font").get_string_size("COMFORT BUREAU  -  SHIFT 7", HORIZONTAL_ALIGNMENT_LEFT, -1, desk._title.get_theme_font_size("font_size")).x
+	check(objects["favor"].get_global_rect().position.x > desk._title.get_global_rect().position.x + title_w + GameSkin.PAD, "track objects (desk): the pins are clear of the title's words")
+	# The played route: a clean shift 1 and "Thank the Board" are two pins at once; the words are true for both.
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	desk._begin_cases()
+	while desk.case_index < desk.sim.cases.size():
+		desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+	_last_beat(desk)
+	desk.finish_typing()
+	desk._directive_chosen("comply")
+	desk._show_intro()
+	check(objects["favor"].target == 1, "track objects (desk): the evening's pins wait for the next files")
+	desk._begin_cases()
+	check(objects["favor"].target == 3 and desk._track_sign.text == String(signs["favor"]["up"]) and not String(signs["favor"]["up"]).contains("A new pin"), "track objects (desk): two pins at once, and no line that counts one")
+	# A consent DENY on a shift's last file: the directive card would cover it, so the next shift's files show it.
+	while desk.case_index < desk.sim.cases.size() - 1:
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		desk._stamp("approve" if c.has("consent") else Rules.correct_verdict(c, desk.sim.shift["rules"]))
+	desk.sim.cases[desk.case_index] = asked
+	desk._stamp("deny")
+	check(desk.sim.tracks["trust"] == 1 and objects["trust"].target == 0 and desk._track_sign.text == "", "track objects (desk): on the last file the chalk waits")
+	_last_beat(desk)
+	desk.finish_typing()
+	desk._directive_chosen("comply")
+	desk._show_intro()
+	desk._begin_cases()
+	check(objects["trust"].target == 1 and desk._track_sign.text.contains(String(signs["trust"]["up"])), "track objects (desk): and is drawn, with its words, as the next files begin")
+	# Reduced motion, also switched on half way: the object is simply there.
+	desk.sim.tracks = {"favor": 5, "trust": 5, "suspicion": 5}
+	desk._update_track_objects()
+	GameSettings.reduced_motion = true
+	desk._apply_settings()
+	check(objects.values().all(func(o: TrackObject) -> bool: return o.level == 5.0), "track objects (desk): reduced motion ends a move under way")
+	desk.sim.tracks["suspicion"] = 6
+	desk._update_track_objects()
+	check(objects["suspicion"].level == 6.0 and desk._track_sign.text == String(signs["suspicion"]["up"]), "track objects (desk): with reduced motion the change is just there, and said")
+	GameSettings.reduced_motion = false
+	desk._apply_settings()
+	desk._start_over()
+	check(follows.call() and objects["favor"].level == 1.0 and objects["trust"].level == 0.0 and objects["suspicion"].level == 0.0 and desk._track_sign.text == "", "track objects (desk): Start over puts all three back, silently")
+	GameSettings.large_text = was_large
+	GameSettings.reduced_motion = was_still
+	desk._apply_settings()
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+## The tracks on the desk: the slip says when a mistake cost Favor and fits both text sizes, shift 3's card shows the
+## pledge once, right above the reply, and Start over puts every track back.
+func _test_desk_tracks() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.set_process(false)
+	desk.sim = ShiftSim.new(content, 7)
+	var was_large: bool = GameSettings.large_text
+	var footer := String(content["shifts"]["citation_slip"]["footer_favor"])
+	for day in [1, 2, 3]:
+		desk._show_intro()
+		desk._begin_cases()
+		desk.sim.scores["clock"] = 10.0
+		var first := true
+		while desk.case_index < desk.sim.cases.size():
+			var c: Dictionary = desk.sim.cases[desk.case_index]
+			var right := Rules.correct_verdict(c, desk.sim.shift["rules"])
+			desk._stamp(right if not first or c.has("consent") else ("deny" if right == "approve" else "approve"))
+			if first:
+				for large: bool in [false, true]:
+					GameSettings.large_text = large
+					desk._apply_settings()
+					for i in 3:
+						await process_frame
+					check(desk._citation.visible and desk._citation_text.text.contains(footer) and desk._citation_text.get_content_height() <= desk._citation_text.size.y + 0.5 \
+						and desk._citation.size.y <= desk.CITATION_H + 0.5, "tracks (desk): shift %d's slip says what it cost and fits (%s text, %.0f of %d px)" % [day, "large" if large else "normal", desk._citation.size.y, desk.CITATION_H])
+			first = false
+		_last_beat(desk)
+		desk.finish_typing()
+		desk._directive_chosen("comply")
+		var line: String = desk.sim.quota_line()
+		check((line != "") == (day == 3), "quota (desk): judged on shift 3 only (shift %d)" % day)
+		if day == 3:
+			var card: String = desk.shown_card()
+			check(card.count(line) == 1 and card.contains(line + "\n" + desk.sim.directive_reply()), "quota (desk): the card shows it once, right above the reply")
+	# A rule-DENY file that approves itself: the slip has no footer then, so the line about the file says what it cost.
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	desk._begin_cases()
+	var timed_out := false
+	while desk.case_index < desk.sim.cases.size() and not timed_out:
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		timed_out = Rules.correct_verdict(c, desk.sim.shift["rules"]) == "deny"
+		desk._stamp("approve", timed_out)
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		desk._apply_settings()
+		for i in 3:
+			await process_frame
+		check(timed_out and desk._citation_text.text.contains(String(content["shifts"]["conveyor"]["line_cited_favor"])) and desk._citation.size.y <= desk.CITATION_H + 0.5, "tracks (desk): a mistake that approved itself says what it cost, and fits (%s text)" % ("large" if large else "normal"))
+	GameSettings.large_text = was_large
+	desk._apply_settings()
+	desk.sim.tracks = {"favor": 9, "trust": 8, "suspicion": 7}
+	desk._start_over()
+	check(desk.sim.tracks == ShiftSim.new(content, 1).tracks, "tracks (desk): Start over puts all three back")
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
 
 
 ## The consent file on the desk: their words, the line about the rules, no slip after either stamp, and it fits at both text sizes.
@@ -11049,7 +11591,8 @@ func _test_desk_consent() -> void:
 					fit_ok = fit_ok and _check_soft(desk._file_text.get_content_height() <= desk._file_text.size.y, "consent: day %d '%s' fits (%s of %s px)" % [desk.sim.day, note, desk._file_text.get_content_height(), desk._file_text.size.y])
 					desk.handle_key(KEY_T)
 			desk._stamp("approve" if met % 2 == 0 else "deny")
-			quiet_ok = quiet_ok and not desk._citation.visible and desk.shown_consequence() == String(data["after"]["approve" if met % 2 == 0 else "deny"]).replace("{name}", String(c["name"]))
+			# MIGRATED (Direction B1.6, 2026-12-26, logged): the odd ones are denied, their two lines take turns; still an exact match.
+			quiet_ok = quiet_ok and not desk._citation.visible and desk.shown_consequence() == _consent_want("approve" if met % 2 == 0 else "deny", (met - 1) / 2, met / 2 - 1).replace("{name}", String(c["name"]))
 		_last_beat(desk)
 		desk._directive_chosen("comply")
 		if d < SLICE_DAYS - 1:
@@ -11077,6 +11620,10 @@ func _test_auto_words() -> void:
 		for l: String in who["glass_after_approval"] + who["summary_approved"] + [who["glass_death"], who["summary_death"]]:
 			lines.append(l)
 	lines.append(String(content["citizens"]["consent"]["after"]["approve"]))
+	lines.append_array(content["citizens"]["consent"]["after"]["approve_again"])
+	lines.append_array([content["tracks"]["quota"]["hit_line"], content["tracks"]["quota"]["missed_line"]])
+	for sign: Dictionary in content["tracks"]["signs"].values():
+		lines.append_array(sign.values())
 	var e: Dictionary = content["endings"]
 	lines.append(String(e["recap"]["files"]))
 	lines.append(String(e["recap"]["late_change"]["line"]))

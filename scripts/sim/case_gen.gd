@@ -193,7 +193,7 @@ static func _deal_doomed(cases: Array, rules: Array, doomed: int) -> void:
 ## Consent files (Direction B1.4): `count` strangers who know the price and ask anyway. An ordinary file is marked
 ## "consent" and its request carries the citizen's own words as a note; ShiftSim.decide() has no right verdict for it.
 ## The pick: never named, a cameo or doomed, never file 1 (it may still show yesterday's words, or a tip), only a file
-## no rule touches (so its numbers never contradict "today's rules do not cover this file") and only a request of at
+## no rule touches (so its numbers never contradict "today's rules accept either stamp") and only a request of at
 ## most consent.max_years by someone with years enough for it; a shift without such a file (about 1 in 11) deals none. Requests are never swapped: a
 ## rule-follower's pay stays what it was, and the clerks who live on a hair do not die of it. Of those files, the one
 ## with the MOST years left; it is then dealt few (what an approval leaves: consent.left_min + 0..left_steps - 1 half
