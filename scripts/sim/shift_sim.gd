@@ -1137,6 +1137,18 @@ func choose_directive(option_id: String) -> Dictionary:
 	return {}
 
 
+## What came of this shift's directive answer (the chosen option's `reply` in data/directives.json), for the end-of-shift
+## card. "" before an answer and for options without one (the last directive: the ending answers it). Pure, no rng.
+func directive_reply() -> String:
+	if directive_log.is_empty() or int(directive_log.back()["day"]) != day:
+		return ""
+	var answered: Dictionary = directive_log.back()
+	for o: Dictionary in Content.directive_by_id(content, String(answered["directive"])).get("options", []):
+		if o["id"] == answered["option"]:
+			return String(o.get("reply", ""))
+	return ""
+
+
 ## Ends the shift: the clerk's clock drains by data/shifts.json scoring.clock_drain years.
 func end_shift() -> void:
 	var before := float(scores["clock"])

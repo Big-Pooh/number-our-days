@@ -167,6 +167,8 @@ func _run() -> void:
 	await _test_desk_roll_call()
 	_test_payoffs_sim()
 	await _test_desk_payoffs()
+	_test_directive_replies_sim()
+	await _test_desk_directive_replies()
 	_test_ending_sky_pure()
 	await _test_desk_ending_sky()
 	_test_ending_emblem_pure()
@@ -8105,6 +8107,122 @@ func _test_payoffs_sim() -> void:
 	b.start_shift()
 	b.choose_directive("comply")
 	check(b.payoff_lines().is_empty(), "payoffs: no payoffs block in data -> no lines")
+
+
+## Direction B1.7: every answer gets a reply (data/directives.json `reply`), but the last one: the ending answers it.
+func _test_directive_replies_sim() -> void:
+	var payoffs: Dictionary = content["endings"]["roll_call"]["payoffs"]
+	var flag_lines: Dictionary = content["endings"]["recap"]["flag_lines"]
+	var data_ok := true
+	var words_ok := true
+	var seen := {}
+	for day in range(1, SLICE_DAYS + 1):
+		var sh := Content.shift_for_day(content, day)
+		var d := Content.directive_by_id(content, String(sh["directive"]))
+		for o: Dictionary in d["options"]:
+			var what := "replies: %s/%s" % [d["id"], o["id"]]
+			var line := String(o.get("reply", ""))
+			if day == SLICE_DAYS:
+				data_ok = _check_soft(not o.has("reply"), what + " has none (the ending answers it)") and data_ok
+				continue
+			data_ok = _check_soft(line != "" and line.length() <= 90 and not line.contains("{") and not seen.has(line), what + " has its own line, short, no placeholder (%d chars)" % line.length()) and data_ok
+			seen[line] = true
+			# The same card may say "You do not get up from your desk" (an emptied clock): no reply sends the clerk away.
+			words_ok = _check_soft(not line.contains("You go home") and not line.contains("You leave"), what + " holds for a clerk who dies at the desk") and words_ok
+			data_ok = _check_soft(line != String(payoffs.get(d["id"], {}).get(o["id"], "")) and not flag_lines.values().has(line), what + " does not say the ending's line early") and data_ok
+			if String(sh["calibration"]) in ["none", "retired"]:
+				for bad: String in ["year", "dead", "death", "die", "dying", "life", "lives"]:
+					words_ok = _check_soft(RegEx.create_from_string("\\b" + bad).search(line.to_lower()) == null, what + " gives nothing away ('%s')" % bad) and words_ok
+	check(data_ok and seen.size() == (SLICE_DAYS - 1) * 3, "replies: every answer before the last shift has its own short line (%d)" % seen.size())
+	check(words_ok, "replies: no years or death words before the reveal, and none sends a dying clerk home")
+	# The archive speaks shift 4's own word for a clerk who is gone.
+	var archive := String(Content.directive_by_id(content, "d_overtime")["options"][2]["reply"])
+	check(archive.contains("Status: %s." % Content.labels_for(content, String(Content.shift_for_day(content, 4)["calibration"]))["retired"]), "replies: the archive uses that shift's label (%s)" % archive)
+	for choice: String in ["comply", "refuse", "fudge"]:
+		var sim := ShiftSim.new(content, 3)
+		check(sim.directive_reply() == "", "replies (%s): none before the first shift" % choice)
+		var ok := true
+		for day in range(1, SLICE_DAYS + 1):
+			sim.start_shift()
+			_keep_clerk_alive(sim)
+			ok = _check_soft(sim.directive_reply() == "", "replies (%s): shift %d opens without yesterday's" % [choice, day]) and ok
+			var o := sim.choose_directive(choice)
+			var state := sim.rng.state
+			var scores := sim.scores.duplicate()
+			ok = _check_soft(sim.directive_reply() == String(o.get("reply", "")) and (sim.directive_reply() != "") == (day < SLICE_DAYS), "replies (%s): shift %d answers the option chosen" % [choice, day]) and ok
+			ok = _check_soft(sim.rng.state == state and sim.scores == scores, "replies (%s): asking changes nothing" % choice) and ok
+			sim.end_shift()
+			ok = _check_soft(sim.directive_reply() == String(o.get("reply", "")), "replies (%s): still there once shift %d has ended" % [choice, day]) and ok
+		check(ok, "replies (%s): each shift's answer gets its own reply, for that shift only" % choice)
+
+
+## The reply on the real summary: every answer, both text sizes, with the fullest card around it (a cited stranger with
+## the longest name, a look paid, Mira's most worn line), the clerk alive or with an emptied clock; gone on Start over.
+func _test_desk_directive_replies() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk._title_screen.begin_button.pressed.emit()
+	var alt := content.duplicate(true)
+	alt["directives"]["directives"][0]["options"][0]["reply"] += BB_MARK
+	var was_large: bool = GameSettings.large_text
+	var shown_ok := true
+	var fits := true
+	var cards := 0
+	var with_nell := 0
+	for choice: String in ["comply", "refuse", "fudge"]:
+		for empty: bool in [false, true]:
+			var sim := ShiftSim.new(alt, 77)
+			desk.sim = sim
+			for day in range(1, SLICE_DAYS + 1):
+				sim.start_shift()
+				sim.scores["clock"] = 9.0
+				sim.shift_start_clock = 9.0
+				sim.named_years["mira"] = 0.01
+				sim.peek_glass()
+				for c: Dictionary in sim.cases:
+					var correct := Rules.correct_verdict(c, sim.shift["rules"])
+					# Nell denied (her own line on the card), everyone else stamped wrongly.
+					sim.decide(c, "deny" if String(c.get("cameo", "")) != "" else ("approve" if bool(c["named"]) or correct == "deny" else "deny"))
+				for h: Dictionary in sim.history:
+					if not bool(h["named"]):
+						h["name"] = _longest_stranger_name()
+				if empty:
+					sim.scores["clock"] = 0.5
+				desk._show_directive()
+				desk.finish_typing()
+				desk._directive_chosen(choice)
+				var what := "replies (desk): shift %d, %s%s" % [day, choice, ", clock empty" if empty else ""]
+				check(sim.clock_empty() == empty, what + ": the clock is as set up")
+				for large: bool in [false, true]:
+					GameSettings.large_text = large
+					desk._apply_settings()
+					for i in 3:
+						await process_frame
+					var txt: String = desk.shown_card()
+					var reply := sim.directive_reply()
+					if day < SLICE_DAYS:
+						var at := txt.find(reply)
+						shown_ok = _check_soft(reply != "" and at > txt.find(sim.cited_summary_line()) and sim.cited_summary_line() != "" and at < txt.find(sim.clock_summary_lines()[0]) and txt.count(reply) == 1, what + ": the reply shows once, between the cited name and the pay") and shown_ok
+					else:
+						shown_ok = _check_soft(reply == "" and not txt.contains("\n\n\n"), what + ": no reply, no gap") and shown_ok
+					fits = _large_card_ok(desk, "summary") and fits
+					cards += 1
+					with_nell += 0 if sim.cameo_summary_lines().is_empty() else 1
+	check(with_nell > 0, "replies (desk): some of those cards carry Nell Lark's line too (%d)" % with_nell)
+	check(shown_ok, "replies (desk): every answer's reply is on the end-of-shift card, above the clerk's pay")
+	check(fits and cards == SLICE_DAYS * 12, "replies (desk): the fullest end-of-shift card fits at both text sizes, an emptied clock included (%d cards)" % cards)
+	GameSettings.large_text = was_large
+	desk._apply_settings()
+	desk._start_over()
+	check(desk.sim.day == 1 and desk.sim.directive_reply() == "", "replies (desk): Start over clears the reply")
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	frame.queue_free()
+	await process_frame
 
 
 func _test_desk_payoffs() -> void:
