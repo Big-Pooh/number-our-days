@@ -1,5 +1,5 @@
 {
-  "_doc": "One Board directive per shift. Each option applies score deltas. Valid scores: compliance, conscience, planet, clock, truth. tracks (optional): changes to the hidden tracks (data/tracks.json): favor, trust, suspicion. flags set named story flags. label_if_flag {flag: label}: the label shown instead when that flag is already set (text only, never a rule; first set flag wins). reply: one line on the end-of-shift card saying what came of the answer (every option but the last directive's, which the ending answers); no years or death words before shift 5, true even if the clerk dies at the desk that evening, no threat of a penalty the game does not have.",
+  "_doc": "One Board directive per shift. Each option applies score deltas. Valid scores: compliance, conscience, planet, clock, truth. tracks (optional): changes to the hidden tracks (data/tracks.json): favor, trust, suspicion. flags set named story flags. label_if_flag {flag: label}: the label shown instead when that flag is already set (text only, never a rule; first set flag wins). reply: one line on the end-of-shift card saying what came of the answer (every option but the last directive's, which the ending answers); no years or death words before shift 5, true even if the clerk dies at the desk that evening, no threat of a penalty the game does not have. night_spent: this answer takes the evening, so no night card follows (data/night.json).",
   "cost": "  (costs you {n})",
   "cost_fatal": "  (costs you {n}, and tonight you run out)",
   "doomed": {"credits": "Your account will not last the night.", "years": "You will not last the night."},
@@ -20,9 +20,9 @@
       {"id": "fudge", "label": "Lose the paperwork", "reply": "You pay for a replacement form. Then you lose that one too.", "deltas": {"conscience": 1, "clock": -1}}
     ]},
     {"id": "d_overtime", "text": "Voluntary overtime is available. Overtime is its own reward.", "options": [
-      {"id": "comply", "label": "Work overtime", "reply": "You work until midnight. A recording applauds. The desk lamp is billed to you.", "deltas": {"compliance": 1, "clock": -2}, "tracks": {"favor": 1}},
+      {"id": "comply", "label": "Work overtime", "reply": "You work until midnight. A recording applauds. The desk lamp is billed to you.", "deltas": {"compliance": 1, "clock": -2}, "tracks": {"favor": 1}, "night_spent": true},
       {"id": "refuse", "label": "Go home", "reply": "Your refusal is accepted. The overtime is offered to the next desk.", "deltas": {"compliance": -1}, "tracks": {"favor": -1}},
-      {"id": "fudge", "label": "Stay late, read the archive", "reply": "Your predecessor's file. Requests: none. Credits left: 0. Status: Concluded.", "deltas": {"truth": 2, "clock": -2}}
+      {"id": "fudge", "label": "Stay late, read the archive", "reply": "Your predecessor's file. Requests: none. Credits left: 0. Status: Concluded.", "deltas": {"truth": 2, "clock": -2}, "night_spent": true}
     ]},
     {"id": "d_glass_audit", "text": "The Glass has recorded unauthorised observation from this desk. Explain.", "options": [
       {"id": "comply", "label": "Apologise and hand over your notes", "reply": "Apology accepted. Someone has already underlined parts of your notes.", "deltas": {"compliance": 2, "truth": -1}, "tracks": {"favor": 1, "suspicion": -1}},

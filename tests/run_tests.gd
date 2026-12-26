@@ -194,6 +194,9 @@ func _run() -> void:
 	await _test_desk_tracks()
 	_test_track_shapes()
 	await _test_track_objects()
+	_test_night_sim()
+	_test_night_players()
+	await _test_desk_night()
 	await _test_desk_consent()
 	await _test_desk_file_timer()
 	await _test_desk_timer_setting()
@@ -614,7 +617,8 @@ func _test_sim() -> void:
 
 # ---------- bots ----------
 
-func play(seed_value: int, stamp_policy: String, directive_choices: Array, peek: bool) -> ShiftSim:
+## night (Direction B2.2a): where the clerk goes every evening there is a choice; "" = the night is never chosen, as before.
+func play(seed_value: int, stamp_policy: String, directive_choices: Array, peek: bool, night := "") -> ShiftSim:
 	var sim := ShiftSim.new(content, seed_value)
 	for d in SLICE_DAYS:
 		sim.start_shift()
@@ -639,6 +643,8 @@ func play(seed_value: int, stamp_policy: String, directive_choices: Array, peek:
 			sim.decide(c, verdict)
 		sim.choose_directive(directive_choices[d])
 		sim.end_shift()
+		if night != "":
+			sim.choose_night(night)
 		if sim.is_finished():
 			break  # the last shift, or the clerk's clock is empty (Empty Desk)
 	return sim
@@ -1439,6 +1445,7 @@ func _test_desk_keys() -> void:
 	check(not desk.handle_key(KEY_X), "unmapped keys do nothing")
 	var keys_ok := true
 	var days := 0
+	var nights := 0
 	while days < SLICE_DAYS:
 		keys_ok = keys_ok and desk.handle_key(KEY_G)
 		keys_ok = keys_ok and desk.sim.peeked_this_shift
@@ -1466,10 +1473,15 @@ func _test_desk_keys() -> void:
 		days += 1
 		if days < SLICE_DAYS:
 			keys_ok = keys_ok and desk.handle_key(KEY_KP_ENTER)
+			if not desk.sim.night_options().is_empty():  # MIGRATED (Direction B2.2a): the night card, home by key 2
+				nights += 1
+				keys_ok = keys_ok and not desk.handle_key(KEY_ENTER) and int(desk.sim.day) == days
+				keys_ok = keys_ok and desk.handle_key(KEY_2 if days % 2 == 0 else KEY_KP_2) and desk.handle_key(KEY_KP_ENTER)
 			keys_ok = keys_ok and int(desk.sim.day) == days + 1
 			keys_ok = keys_ok and desk.handle_key(KEY_ENTER) and not desk._overlay.visible
 	check(keys_ok, "keys alone play all 7 shifts (G once per shift, A/D stamp, 1 / numpad 1 picks, Enter continues)")
-	var bot := play(4242, "correct", ["comply", "comply", "comply", "comply", "comply", "comply", "comply"], true)
+	check(nights == 4, "keys: a night to choose after shifts 2, 3, 5 and 6 (4 is worked through; got %d)" % nights)
+	var bot := play(4242, "correct", ["comply", "comply", "comply", "comply", "comply", "comply", "comply"], true, "home")
 	check(desk.sim.scores == bot.scores, "keyboard run ends with the same scores as the same choices made via sim calls")
 	check(desk.sim.history.size() == bot.history.size(), "keyboard run logs the same number of decisions")
 	check(desk.sim.is_finished(), "keyboard run reaches the end of the slice")
@@ -10387,7 +10399,9 @@ func _test_desk_interlude() -> void:
 	check(robot_below, "desk interlude: the robot and the heaps are never hidden by the card")
 	il._tween.custom_step(il.seconds + 0.1)
 	check(is_equal_approx(il.progress, 1.0) and il.visible, "desk interlude: after %.0f s the robot rests, still in view" % il.seconds)
-	check(desk.handle_key(KEY_ENTER) and desk.sim.day == day + 1 and not il.visible, "desk interlude: Enter on the summary still starts the next shift at once and ends it")
+	# MIGRATED (Direction B2.2a): this is shift 2, so the evening's choice comes between the summary and the next shift.
+	check(desk.handle_key(KEY_ENTER) and not il.visible, "desk interlude: Enter on the summary still leaves it at once and ends it")
+	check(desk.handle_key(KEY_2) and not il.visible and desk.handle_key(KEY_ENTER) and desk.sim.day == day + 1 and not il.visible, "desk interlude: the evening and the next shift stay without the robot")
 	# The tallest summary (cited stranger + Mira's lines): the card keeps its fixed size, so the strip stays clear.
 	desk.sim = play(9, "approve_all", _all("comply"), true)
 	desk._show_summary()
@@ -11610,6 +11624,195 @@ func _test_desk_consent() -> void:
 
 
 ## Every line a file that approved itself can lead to is true: nobody signed, stamped or chose it (Direction B1.3b).
+## Direction B2.2a: where the clerk goes tonight, in the sim. Every number from data/night.json.
+func _test_night_sim() -> void:
+	var data: Dictionary = content["night"]
+	var opts: Array = data["options"]
+	check(opts.map(func(o: Dictionary) -> String: return o["id"]) == ["review", "home", "meet"], "night: review, home, and last the one that can be missing (no key ever changes its meaning)")
+	var by_id := {}
+	var data_ok := true
+	var years_words := RegEx.create_from_string("(?i)\\b(years?|life|lives|lived|die[sd]?|dead|death|dying|unstamped|resistance)\\b")
+	for o: Dictionary in opts:
+		by_id[o["id"]] = o
+		for k: String in o.get("tracks", {}):
+			data_ok = data_ok and content["tracks"]["start"].has(k) and int(o["tracks"][k]) == o["tracks"][k]
+		data_ok = data_ok and years_words.search(String(o["label"])) == null
+		for d in range(int(data["first"]), SLICE_DAYS):
+			var line := String(o["after"].get(str(d), ""))
+			data_ok = _check_soft(line != "" and line.split(" ").size() <= 24 and (d >= 5 or years_words.search(line) == null), "night: %s has a short line for shift %d, no years words early (%s)" % [o["id"], d, line]) and data_ok
+	check(data_ok, "night: every option has a line for every evening it can be chosen, and moves known tracks by whole numbers")
+	var rest := float(by_id["home"]["rest"])
+	check(rest > 0.0 and rest < float(content["shifts"]["scoring"]["clock_drain"]), "night: home gives back less than a shift takes")
+
+	# An evening of its own, set up by hand: shift 2, before the directive's answer.
+	var evening := func(clock: float, trust: int, answer := "comply", shift_no := 2) -> ShiftSim:
+		var s := ShiftSim.new(content, 7)
+		s.day = shift_no - 1
+		s.start_shift()
+		s.choose_directive(answer)
+		s.end_shift()
+		s.scores["clock"] = clock
+		s.tracks = {"favor": 4, "trust": trust, "suspicion": 4}
+		return s
+	var ids := func(s: ShiftSim) -> Array:
+		return s.night_options().map(func(o: Dictionary) -> String: return o["id"])
+
+	# What each does, once, and nothing else.
+	var sim: ShiftSim = evening.call(6.0, 1)
+	check(ids.call(sim) == ["review", "home", "meet"], "night: with a chalk line under the desk there are three ways to go")
+	check(sim.night_label(by_id["review"]) == by_id["review"]["label"] and sim.night_label(by_id["home"]).ends_with("(gives you 10 CC)") and sim.night_label(by_id["meet"]).ends_with("(costs you 10 CC)"), "night: what an evening does to the clock is said beforehand, in the words of the day (%s / %s)" % [sim.night_label(by_id["home"]), sim.night_label(by_id["meet"])])
+	var before: Dictionary = sim.scores.duplicate()
+	var dice: int = sim.rng.state
+	sim.choose_night("review")
+	check(sim.tracks == {"favor": 5, "trust": 0, "suspicion": 4} and int(sim.scores["conscience"]) == int(before["conscience"]) - 1 and sim.scores["clock"] == 6.0, "night: the review pins and costs conscience and trust (%s)" % sim.tracks)
+	check(sim.night_options().is_empty() and sim.choose_night("home").is_empty() and sim.scores["clock"] == 6.0 and sim.night_log.size() == 1, "night: one evening is spent once")
+	sim = evening.call(6.0, 1)
+	var lost := sim.clock_drained()
+	sim.choose_night("home")
+	check(sim.tracks == {"favor": 4, "trust": 1, "suspicion": 3} and is_equal_approx(sim.scores["clock"], 6.5) and sim.scores["conscience"] == before["conscience"], "night: home gives the clock a little and moves the chair back")
+	check(is_equal_approx(sim.clock_drained(), lost), "night: rest never slows the music down (clock_drained)")
+	sim = evening.call(6.0, 1)
+	sim.choose_night("meet")
+	check(sim.tracks == {"favor": 4, "trust": 2, "suspicion": 5} and is_equal_approx(sim.scores["clock"], 5.5) and sim.scores["conscience"] == before["conscience"], "night: the chalk costs sleep, wins trust and brings the chair closer")
+	check(sim.rng.state == dice, "night: an evening rolls no dice, so tomorrow's files are the same")
+	check(sim.choose_night("nowhere").is_empty() and evening.call(6.0, 0).choose_night("meet").is_empty(), "night: an option that is not offered cannot be chosen")
+
+	# Home never lifts the clock above max_clock and never lowers a fuller one.
+	for row: Array in [[9.8, 10.0], [10.0, 10.0], [13.2, 13.2]]:
+		sim = evening.call(row[0], 0)
+		var label := sim.night_label(by_id["home"])
+		sim.choose_night("home")
+		var none: bool = row[0] >= 10.0
+		check(is_equal_approx(sim.scores["clock"], row[1]) and label.contains("gives you") != none and (sim.night_answer()[1] == data["rested_full"]) == none, "night: home at %.1f years ends at %.1f, and says so (%s)" % [row[0], row[1], sim.night_answer()])
+
+	# The chalk needs an invitation and the sleep to spend; a night never kills.
+	check(ids.call(evening.call(6.0, 0)) == ["review", "home"] and evening.call(6.0, 0).night_tired_line() == "", "night: no chalk, no word about it")
+	for clock: float in [0.3, 0.5]:
+		sim = evening.call(clock, 3)
+		check(ids.call(sim) == ["review", "home"] and sim.night_tired_line() == data["tired"], "night: at %.1f years the chalk is out of reach, and the card says why" % clock)
+	check(ids.call(evening.call(0.51, 3)).has("meet"), "night: just enough sleep left to go")
+
+	# Evenings with nothing to choose.
+	check(evening.call(6.0, 3, "comply", 1).night_options().is_empty(), "night: none on the first evening")
+	check(evening.call(0.0, 3).night_options().is_empty(), "night: none for a dead clerk")
+	check(evening.call(6.0, 3, "comply", SLICE_DAYS).night_options().is_empty(), "night: none after the last shift")
+	check(evening.call(6.0, 3, "comply", 4).night_options().is_empty() and evening.call(6.0, 3, "fudge", 4).night_options().is_empty() and ids.call(evening.call(6.0, 3, "refuse", 4)).size() == 3, "night: working late or reading the archive takes the evening, going home does not")
+	sim = evening.call(6.0, 3)
+	sim.start_shift()
+	check(sim.night_options().is_empty() and sim.night_answer().is_empty(), "night: not in the middle of a shift, and yesterday's answer is gone")
+	# The answer: this shift's own line, and the warning when what is left will not cover tomorrow.
+	sim = evening.call(6.0, 3)
+	check(sim.night_answer().is_empty(), "night: no answer before the choice")
+	sim.choose_night("meet")
+	check(sim.night_answer().size() == 1 and sim.night_answer()[0] == by_id["meet"]["after"]["2"], "night: the answer is that evening's line")
+	sim = evening.call(2.0, 3)
+	sim.choose_night("meet")
+	check(sim.night_answer().back() == content["shifts"]["summary"]["clock"]["credits"]["low"], "night: a night out that leaves too little for tomorrow says so")
+	var bare := content.duplicate(true)
+	bare.erase("night")
+	sim = ShiftSim.new(bare, 7)
+	sim.day = 1
+	sim.start_shift()
+	sim.end_shift()
+	check(sim.night_options().is_empty() and sim.choose_night("home").is_empty() and sim.night_title() == "", "night: without data/night.json there is no night card")
+
+
+## Direction B2.2a: the people of tests/plausible_player.gd with an evening habit. Home and the chalk leave every
+## persona's ending in reach; Board reviews every night may cost the Caretaker theirs (intended, panel 2026-12-26), no one else's.
+func _test_night_players() -> void:
+	const RUNS := 40
+	for key: String in PlausiblePlayer.PERSONAS:
+		var ending := key.trim_prefix("plausible_")
+		for night: String in ["home", "meet", "review"]:
+			var persona: Dictionary = (PlausiblePlayer.PERSONAS[key] as Dictionary).duplicate(true)
+			persona["night"] = night
+			var hits := 0
+			var deaths := 0
+			for s in RUNS:
+				var r: Dictionary = PlausiblePlayer.run(content, s, persona, 5000 + s)
+				hits += 1 if r["ending"] == ending else 0
+				deaths += 1 if r["ending"] == "empty_desk" else 0
+			print("  measured: %s, %s every night -> %s on %d of %d (dead %d)" % [key, night, ending, hits, RUNS, deaths])
+			check(hits * 2 >= RUNS or (night == "review" and ending == "caretaker" and hits > 0), "night players: %s, %s every night, still ends %s on half the seeds (%d of %d)" % [key, night, ending, hits, RUNS])
+
+
+## Direction B2.2a: the night card on the desk, both text sizes, by keys; no key ever leaves the clerk stuck.
+func _test_desk_night() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.set_process(false)
+	desk._title_screen.begin_button.pressed.emit()
+	var was_large: bool = GameSettings.large_text
+	var data: Dictionary = content["night"]
+	# To shift `day`'s summary with this Trust and clock.
+	var to_summary := func(day: int, trust: int, clock: float) -> void:
+		desk.sim = ShiftSim.new(content, 7)
+		desk.sim.day = day - 1
+		desk._show_intro()
+		desk._begin_cases()
+		desk._show_directive()
+		desk._directive_chosen("refuse")
+		desk.sim.tracks["trust"] = trust
+		desk.sim.scores["clock"] = clock
+		desk._show_summary()
+	var fits := true
+	var told := true
+	for day in range(2, SLICE_DAYS):
+		for row: Array in [[0, 6.0, 2], [3, 6.0, 3], [3, 0.5, 2], [3, 11.0, 3]]:
+			for pick in int(row[2]):
+				to_summary.call(day, row[0], row[1])
+				var what := "desk night: shift %d, trust %d, clock %.1f, key %d" % [day, row[0], row[1], pick + 1]
+				told = _check_soft(desk._overlay_buttons.get_child_count() == 1 and desk._overlay_buttons.get_child(0).text.begins_with(data["leave"]), what + ": the summary leads to the evening") and told
+				desk.handle_key(KEY_ENTER)
+				for large: bool in [false, true]:
+					GameSettings.large_text = large
+					desk._apply_settings()
+					for i in 3:
+						await process_frame
+					fits = _large_card_ok(desk, "night card") and fits
+				var card: String = desk.shown_card()
+				told = _check_soft(card.contains(data["title"]) and card.contains(data["tired"]) == (row[1] == 0.5) and desk._overlay_buttons.get_child_count() == int(row[2]), what + ": the title and its ways to go") and told
+				# Enter alone, a stamp key, or the key of a missing option does nothing.
+				for k: Key in [KEY_ENTER, KEY_A, KEY_D, KEY_G, KEY_4] + ([KEY_3] if int(row[2]) == 2 else []):
+					told = _check_soft(not desk.handle_key(k) and desk.sim.day == day and desk.sim.night_log.is_empty(), what + ": %s does nothing here" % OS.get_keycode_string(k)) and told
+				told = _check_soft(desk.handle_key([KEY_1, KEY_2, KEY_3][pick]) and desk.sim.night_log.size() == 1 and desk.sim.night_log[0]["night"] == data["options"][pick]["id"], what + ": goes where it says") and told
+				for large: bool in [false, true]:
+					GameSettings.large_text = large
+					desk._apply_settings()
+					for i in 3:
+						await process_frame
+					fits = _large_card_ok(desk, "night answer") and fits
+				card = desk.shown_card()
+				told = _check_soft(desk.sim.night_answer().all(func(l: String) -> bool: return card.contains(l)) and not desk.sim.night_answer().is_empty(), what + ": the answer shows") and told
+				told = _check_soft(desk.handle_key(KEY_ENTER) and desk.sim.day == day + 1 and desk._overlay.visible, what + ": then the next shift") and told
+	check(told, "desk night: every key on every evening leads on to the next shift, and only the offered ones choose")
+	check(fits, "desk night: the card and its answer fit at both text sizes")
+	# The clock counts what the night did; the robot and the hush stay behind the summary.
+	to_summary.call(2, 3, 6.0)
+	desk.handle_key(KEY_ENTER)
+	check(not desk._interlude.is_open and not desk._lounge.ducked and desk._dim.visible, "desk night: the robot is behind the summary only")
+	desk.handle_key(KEY_3)
+	check(desk.shown_clock_tick() == "-10 CC", "desk night: the clock shows what the night cost (%s)" % desk.shown_clock_tick())
+	var stale: Array = desk.sim.night_log.duplicate()
+	desk._night_chosen("home")
+	check(desk.sim.night_log == stale, "desk night: a second press changes nothing")
+	# Shift 1 and a night of overtime go straight on.
+	to_summary.call(1, 3, 6.0)
+	check(desk._overlay_buttons.get_child(0).text == desk.NEXT_TEXT and desk.handle_key(KEY_ENTER) and desk.sim.day == 2, "desk night: shift 1 has no evening to choose")
+	desk._start_over()
+	check(desk.sim.night_log.is_empty() and desk.sim.rested == 0.0 and desk.sim.night_options().is_empty(), "desk night: Start over forgets every night")
+	GameSettings.large_text = was_large
+	desk._apply_settings()
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	frame.queue_free()
+	await process_frame
+
+
 func _test_auto_words() -> void:
 	var lines: Array[String] = []
 	for lv: Dictionary in (content["glass"]["levels"] as Dictionary).values():
@@ -11624,6 +11827,8 @@ func _test_auto_words() -> void:
 	lines.append_array([content["tracks"]["quota"]["hit_line"], content["tracks"]["quota"]["missed_line"]])
 	for sign: Dictionary in content["tracks"]["signs"].values():
 		lines.append_array(sign.values())
+	for o: Dictionary in content["night"]["options"]:
+		lines.append_array(o["after"].values())
 	var e: Dictionary = content["endings"]
 	lines.append(String(e["recap"]["files"]))
 	lines.append(String(e["recap"]["late_change"]["line"]))
@@ -12808,8 +13013,9 @@ func _test_demo_mode() -> void:
 			_play_shift_by_keys(desk, verdict)
 			check(desk.shown_card().contains(desk.sim.summary_title()), "%s: shift %d's summary" % [what, day])
 			var label: String = desk._overlay_buttons.get_child(0).text
-			check(label == ("Clock out  (Enter)" if day == 3 else "Next shift  (Enter)"), "%s: shift %d's button is '%s'" % [what, day, label])
-			desk.handle_key(KEY_ENTER)
+			# MIGRATED (Direction B2.2a): shift 2 is the first evening with a choice; the demo's last shift has none.
+			check(label == ["Next shift  (Enter)", "Leave the desk  (Enter)", "Clock out  (Enter)"][day - 1], "%s: shift %d's button is '%s'" % [what, day, label])
+			_leave_by_keys(desk)
 		var shown: String = desk.shown_card()
 		check(shown.contains(String(demo["title"])) and (demo["lines"] as Array).all(func(l: String) -> bool: return shown.contains(l)), "%s: the demo card shows its words" % what)
 		check(desk.sim.day == 3 and not desk.sim.is_finished() and desk._overlay.visible and desk._dim.visible, "%s: still shift 3" % what)
@@ -12842,7 +13048,7 @@ func _test_demo_mode() -> void:
 		if day == 3:
 			desk.sim.scores["clock"] = 1.0
 		_play_shift_by_keys(desk, KEY_D)
-		desk.handle_key(KEY_ENTER)
+		_leave_by_keys(desk)
 	check(desk.sim.day == 3 and desk.sim.clock_empty() and desk.shown_card().contains(String(demo["title"])) and desk.shown_card().contains("your replacement") and not desk.shown_card().contains("your next shift") and not desk._roll_text.visible, "demo on: dying on shift 3 still ends on the demo card")
 	desk._start_over()
 	DemoMode.forced = false
@@ -12850,7 +13056,7 @@ func _test_demo_mode() -> void:
 		check(desk.sim.day == day, "demo off: shift %d is reached" % day)
 		_keep_clerk_alive(desk.sim)  # no file is stamped here, so the drain would end the run before shift 7
 		_play_shift_by_keys(desk, KEY_D)
-		desk.handle_key(KEY_ENTER)
+		_leave_by_keys(desk)
 	check(desk._ending_sky.visible and desk._roll_text.visible and desk.sim.is_finished(), "demo off: day 7 leads to the ending")
 	desk._show_intro()
 	desk._heartbeat.stop()
@@ -12873,6 +13079,14 @@ func _play_shift_by_keys(desk: Control, verdict: Key) -> void:
 	if desk._overlay_buttons.get_child_count() > 1:
 		desk.handle_key(KEY_1)
 	else:
+		desk.handle_key(KEY_ENTER)
+
+
+## From a shift's summary to the next card: Enter, and a night at home when there is one to choose (Direction B2.2a).
+func _leave_by_keys(desk: Control) -> void:
+	desk.handle_key(KEY_ENTER)
+	if not desk.sim.night_options().is_empty():
+		desk.handle_key(KEY_2)
 		desk.handle_key(KEY_ENTER)
 
 

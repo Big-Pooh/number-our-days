@@ -1,0 +1,38 @@
+{
+  "_doc": "Where do you go tonight? (Direction B2.2a): one card between a shift's summary and the next shift, no timer. first: the first shift with such a night; none after the last shift, for a dead clerk, or after a directive option with night_spent (directives.json). options, in button order (keys 1, 2, 3; the one that can be missing is last, so the others never change keys): deltas = score changes, tracks = changes to the hidden tracks, rest = years given back to the clerk's clock, never above max_clock (a fuller clock keeps what it has) and always less than scoring.clock_drain. trust_min: offered only from this much Trust on; an option whose deltas would empty the clock is not offered either, and `tired` says so. cost / gives: the end of a button ({n} = clock_amount); the hidden tracks are never spelled out there. after: the one line that answers the choice, by shift: no years, life or death words before shift 5, and nobody gives the other side a name. rested / rested_full: what a night at home did to the clock.",
+  "first": 2,
+  "max_clock": 10,
+  "title": "Where do you go tonight?",
+  "leave": "Leave the desk",
+  "cost": "  (costs you {n})",
+  "gives": "  (gives you {n})",
+  "tired": "The chalk points somewhere. You are too tired to follow it.",
+  "rested": "Rest gives you back {n}.",
+  "rested_full": "You were not tired. Rest gives you nothing back.",
+  "options": [
+    {"id": "review", "label": "The Board's evening review. There is cake.", "deltas": {"conscience": -1}, "tracks": {"favor": 1, "trust": -1},
+      "after": {
+        "2": "There is cake. A citizen's file is shown on the wall. Everyone laughs before you have read it.",
+        "3": "The cake says THANK YOU, ILIE. Ilie is not there. You are given the slice with his name.",
+        "4": "They play a recording of someone waving goodbye. The Board waves back. You hold the plates.",
+        "5": "They watch the numbers fall, one citizen at a time. After each one, somebody claps. Then you do.",
+        "6": "Tonight's film is your desk, seen from above. Every stamp. The applause is for you."
+      }},
+    {"id": "home", "label": "Home. Nobody will ask.", "rest": 0.5, "tracks": {"suspicion": -1},
+      "after": {
+        "2": "You sleep well. The flat next door is quiet tonight. It was never quiet before.",
+        "3": "Someone knocks across the hall, very politely. You keep your light off.",
+        "4": "You dream of a form with your name on it. Every box is already filled in.",
+        "5": "You lie awake and count. Not sheep.",
+        "6": "Outside the dome, something small and lit is moving. You close the curtain."
+      }},
+    {"id": "meet", "label": "Follow the chalk.", "trust_min": 1, "deltas": {"clock": -0.5}, "tracks": {"trust": 1, "suspicion": 1},
+      "after": {
+        "2": "The chalk leads to a laundry. Eleven people stop talking. Someone moves over to make room.",
+        "3": "They fold sheets and read out names. You know two of them from your desk. Nobody asks how.",
+        "4": "A woman chalks a flower inside your cuff. \"So we know whose hand it was.\" She does not smile.",
+        "5": "They knew what the credits were. They had been waiting to see how long you would take.",
+        "6": "Someone asks how many people crossed your desk today. The dryers turn. Nobody else does."
+      }}
+  ]
+}

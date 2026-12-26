@@ -18,6 +18,8 @@ const DISSENT := ["refuse", "fudge"]
 ##               "Too few" is a line of their own, LINE_MIN..LINE_MAX years, drawn once a run.
 ##   peek        chance per shift of looking into the Glass
 ##   timeout     (optional) chance per file of not stamping it in time, so it approves itself (B1.3a)
+##   night       (optional) where they go every evening there is a choice (data/night.json id), home when it is not
+##               offered (Direction B2.2a); without it the night is never chosen, as before
 ##   directives  per shift, the options they could live with; one is picked at random
 const PERSONAS := {
 	"plausible_whistleblower": {  # careful on paper, curious at the Glass; no directive here earns truth, so only looking can (QA 12-15)
@@ -90,6 +92,8 @@ static func run(content: Dictionary, sim_seed: int, persona: Dictionary, player_
 			out["unknown"] += 1
 		out["directives"].append(pick)
 		sim.end_shift()
+		if persona.has("night") and sim.choose_night(String(persona["night"])).is_empty():
+			sim.choose_night("home")
 		if sim.is_finished():
 			break
 	out["ending"] = String(sim.ending()["id"])
