@@ -1476,6 +1476,13 @@ func _tracks_data() -> Dictionary:
 	return content.get("tracks", {})
 
 
+## What the desk says when the object of `track` has changed by `change` (data/tracks.json signs). Pure.
+func track_line(track: String, change: int) -> String:
+	if change == 0:
+		return ""
+	return String(_tracks_data().get("signs", {}).get(track, {}).get("up" if change > 0 else "down", ""))
+
+
 ## Moves the hidden tracks by {track: change}, kept within data/tracks.json min..max. Returns what really moved
 ## ({} when nothing did), so no line can claim a loss that a clamp swallowed.
 func _move_tracks(change: Dictionary) -> Dictionary:

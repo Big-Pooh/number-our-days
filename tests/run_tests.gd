@@ -192,6 +192,8 @@ func _run() -> void:
 	_test_tracks_sim()
 	_test_quota_judged()
 	await _test_desk_tracks()
+	_test_track_shapes()
+	await _test_track_objects()
 	await _test_desk_consent()
 	await _test_desk_file_timer()
 	await _test_desk_timer_setting()
@@ -11318,6 +11320,171 @@ func _test_quota_judged() -> void:
 		check(sim.quota_met() == (denied == 1), "quota: %d of 10 approved" % (10 - denied))
 
 
+## The hidden tracks drawn as things (Direction B2.1b): every level looks different from the one before, all of it stays
+## in its box, nothing broken is drawn, and Favor 0 is a bare lapel.
+func _test_track_shapes() -> void:
+	var names: Array = content["tracks"]["start"].keys()
+	check(TrackObject.SIZES.keys().all(func(k: String) -> bool: return k in names) and TrackObject.SIZES.size() == names.size() \
+		and int(content["tracks"]["max"]) == TrackObject.STEPS and TrackObject.STROKES.size() == TrackObject.STEPS, "track objects: one per track, a step for each point")
+	for k: String in TrackObject.SIZES:
+		var sz: Vector2 = TrackObject.SIZES[k]
+		var ok := true
+		var before := ""
+		for step in TrackObject.STEPS * 2 + 1:  # half steps too: a change under way
+			var made := TrackObject.shapes(k, sz, step / 2.0)
+			for sh: Dictionary in made:
+				ok = _check_soft(not Geometry2D.triangulate_polygon(sh["points"]).is_empty(), "track objects: %s %.1f %s can be drawn" % [k, step / 2.0, sh["name"]]) and ok
+				for p: Vector2 in sh["points"]:
+					ok = _check_soft(p.is_finite() and p.x >= -2.0 and p.y >= -2.0 and p.x <= sz.x + 2.0 and p.y <= sz.y + 2.0, "track objects: %s %.1f %s stays in its box (%s)" % [k, step / 2.0, sh["name"], p]) and ok
+			if step % 2 == 0:
+				ok = _check_soft(str(made) != before, "track objects: %s %d looks different from one less" % [k, step / 2]) and ok
+				before = str(made)
+		check(ok, "track objects: %s draws every level inside its box" % k)
+	var count := func(k: String, lv: int, n: String) -> int:
+		return TrackObject.shapes(k, TrackObject.SIZES[k], lv).filter(func(sh: Dictionary) -> bool: return String(sh["name"]).begins_with(n)).size()
+	check(count.call("favor", 0, "pin") == 0 and count.call("favor", 0, "hole") == 10 and count.call("favor", 4, "pin") == 4 and count.call("favor", 10, "hole") == 0, "track objects: a pin for each point of Favor, a bare lapel at 0")
+	check(TrackObject.shapes("trust", TrackObject.SIZES["trust"], 0.0).is_empty(), "track objects: nothing is chalked before the first Trust")
+	var height := func(lv: int) -> float:
+		var ys: Array = []
+		for sh: Dictionary in TrackObject.shapes("suspicion", TrackObject.SIZES["suspicion"], lv):
+			ys.append_array(Array(sh["points"]).map(func(p: Vector2) -> float: return p.y))
+		return ys.max() - ys.min()
+	check(range(1, 11).all(func(lv: int) -> bool: return height.call(lv) > height.call(lv - 1)), "track objects: the chair grows with every point of Suspicion")
+
+
+## The same on the desk: each object follows its track, says so in words, covers no control, and Start over resets it.
+func _test_track_objects() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.set_process(false)
+	var was_large: bool = GameSettings.large_text
+	var was_still: bool = GameSettings.reduced_motion
+	GameSettings.reduced_motion = false
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	var objects: Dictionary[String, TrackObject] = desk._track_objects
+	var signs: Dictionary = content["tracks"]["signs"]
+	var follows := func() -> bool:
+		return objects.keys().all(func(k: String) -> bool: return objects[k].target == int(desk.sim.tracks[k]))
+	check(objects.size() == 3 and follows.call() and objects["favor"].level == 1.0, "track objects (desk): a new run starts with one pin, at once")
+	desk._begin_cases()
+	check(desk._track_sign.text == "", "track objects (desk): nothing has changed yet, so nothing is said")
+	# A real consent DENY: one chalk stroke draws itself, and the desk says so beside it.
+	var asked := {}
+	for sd in range(1, 40):
+		desk.sim = ShiftSim.new(content, sd)
+		desk.sim.day = 1
+		desk._show_intro()
+		if desk.sim.cases.any(func(c: Dictionary) -> bool: return c.has("consent")):
+			break
+	desk._begin_cases()
+	while desk.case_index < desk.sim.cases.size() and asked.is_empty():
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		if c.has("consent"):
+			asked = c
+		desk._stamp("deny" if c.has("consent") else Rules.correct_verdict(c, desk.sim.shift["rules"]))
+	check(not asked.is_empty() and objects["trust"].target == 1 and objects["trust"].level < 1.0 and desk._track_sign.text == String(signs["trust"]["up"]), "track objects (desk): denying someone who asked draws a chalk line, and says so (%s)" % desk._track_sign.text)
+	objects["trust"]._tween.custom_step(TrackObject.MOVE_TIME + 0.1)
+	check(is_equal_approx(objects["trust"].level, 1.0), "track objects (desk): the stroke is whole after its moment")
+	# A mistake takes a pin at once; the slip says it, so the desk does not say it twice.
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	desk._begin_cases()
+	var first: Dictionary = desk.sim.cases[0]
+	desk._stamp("deny" if Rules.correct_verdict(first, desk.sim.shift["rules"]) == "approve" else "approve")
+	check(objects["favor"].target == 0 and desk._citation.visible and desk._track_sign.text == "" and desk._citation.get_index() > desk._track_sign.get_index(), "track objects (desk): a citation takes the pin, under its own slip")
+	# What a directive and the evening changed is shown when the next files begin, not behind the cards.
+	while desk.case_index < desk.sim.cases.size():
+		desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+	_last_beat(desk)
+	desk.finish_typing()
+	desk._directive_chosen("comply")
+	desk.sim.tracks = {"favor": 3, "trust": 2, "suspicion": 4}
+	desk._show_intro()
+	check(desk._track_sign.text == "" and not follows.call(), "track objects (desk): nothing moves behind the cards")
+	desk._begin_cases()
+	var up := "%s\n%s\n%s" % [signs["favor"]["up"], signs["trust"]["up"], signs["suspicion"]["up"]]
+	check(follows.call() and desk._track_sign.text == up, "track objects (desk): all three move as the files begin, each with its line")
+	desk.sim.tracks["trust"] = 3
+	desk._update_track_objects()
+	check(objects["trust"].target == 3 and desk._track_sign.text == "", "track objects (desk): the second time only the object moves")
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		desk._apply_settings()
+		for lv: int in [0, 10]:
+			desk._signs_said.clear()  # the fullest words
+			desk.sim.tracks = {"favor": lv, "trust": lv, "suspicion": lv}
+			desk._update_track_objects()
+			for i in 3:
+				await process_frame
+			var size_name := "large" if large else "normal"
+			var clear := true
+			for o: Control in [objects["favor"], objects["trust"], objects["suspicion"], desk._track_sign]:
+				var r := o.get_global_rect()
+				check(o.mouse_filter == Control.MOUSE_FILTER_IGNORE and o.focus_mode == Control.FOCUS_NONE and desk.get_global_rect().encloses(r), "track objects (desk): %s never takes the mouse, on screen" % r)
+				for other: Control in [desk._approve, desk._deny, desk._glass_btn, desk._glass_view, desk._file_slot, desk._rules_text, desk._window, desk._clock, desk._lamp, desk._consequence, desk._status]:
+					clear = _check_soft(not r.intersects(other.get_global_rect()), "track objects: %s lies clear of %s (%s text)" % [r, other.get_global_rect(), size_name]) and clear
+			for o: Control in [objects["trust"], objects["suspicion"]]:
+				clear = _check_soft(not o.get_global_rect().intersects(desk._track_sign.get_global_rect()), "track objects: the words lie clear of %s" % o.kind) and clear
+			var words: Label = desk._track_sign
+			clear = _check_soft(words.get_line_count() == words.get_visible_line_count() and words.get_combined_minimum_size().y <= desk.CITATION_H, "track objects: three lines fit (%s text)" % size_name) and clear
+			check(clear, "track objects (desk): they cover nothing at level %d (%s text)" % [lv, size_name])
+	var title_w: float = desk._title.get_theme_font("font").get_string_size("COMFORT BUREAU  -  SHIFT 7", HORIZONTAL_ALIGNMENT_LEFT, -1, desk._title.get_theme_font_size("font_size")).x
+	check(objects["favor"].get_global_rect().position.x > desk._title.get_global_rect().position.x + title_w + GameSkin.PAD, "track objects (desk): the pins are clear of the title's words")
+	# The played route: a clean shift 1 and "Thank the Board" are two pins at once; the words are true for both.
+	desk.sim = ShiftSim.new(content, 7)
+	desk._show_intro()
+	desk._begin_cases()
+	while desk.case_index < desk.sim.cases.size():
+		desk._stamp(Rules.correct_verdict(desk.sim.cases[desk.case_index], desk.sim.shift["rules"]))
+	_last_beat(desk)
+	desk.finish_typing()
+	desk._directive_chosen("comply")
+	desk._show_intro()
+	check(objects["favor"].target == 1, "track objects (desk): the evening's pins wait for the next files")
+	desk._begin_cases()
+	check(objects["favor"].target == 3 and desk._track_sign.text == String(signs["favor"]["up"]) and not String(signs["favor"]["up"]).contains("A new pin"), "track objects (desk): two pins at once, and no line that counts one")
+	# A consent DENY on a shift's last file: the directive card would cover it, so the next shift's files show it.
+	while desk.case_index < desk.sim.cases.size() - 1:
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		desk._stamp("approve" if c.has("consent") else Rules.correct_verdict(c, desk.sim.shift["rules"]))
+	desk.sim.cases[desk.case_index] = asked
+	desk._stamp("deny")
+	check(desk.sim.tracks["trust"] == 1 and objects["trust"].target == 0 and desk._track_sign.text == "", "track objects (desk): on the last file the chalk waits")
+	_last_beat(desk)
+	desk.finish_typing()
+	desk._directive_chosen("comply")
+	desk._show_intro()
+	desk._begin_cases()
+	check(objects["trust"].target == 1 and desk._track_sign.text.contains(String(signs["trust"]["up"])), "track objects (desk): and is drawn, with its words, as the next files begin")
+	# Reduced motion, also switched on half way: the object is simply there.
+	desk.sim.tracks = {"favor": 5, "trust": 5, "suspicion": 5}
+	desk._update_track_objects()
+	GameSettings.reduced_motion = true
+	desk._apply_settings()
+	check(objects.values().all(func(o: TrackObject) -> bool: return o.level == 5.0), "track objects (desk): reduced motion ends a move under way")
+	desk.sim.tracks["suspicion"] = 6
+	desk._update_track_objects()
+	check(objects["suspicion"].level == 6.0 and desk._track_sign.text == String(signs["suspicion"]["up"]), "track objects (desk): with reduced motion the change is just there, and said")
+	GameSettings.reduced_motion = false
+	desk._apply_settings()
+	desk._start_over()
+	check(follows.call() and objects["favor"].level == 1.0 and objects["trust"].level == 0.0 and objects["suspicion"].level == 0.0 and desk._track_sign.text == "", "track objects (desk): Start over puts all three back, silently")
+	GameSettings.large_text = was_large
+	GameSettings.reduced_motion = was_still
+	desk._apply_settings()
+	await _settle()
+	desk._stamp_sound.stop()
+	desk._heartbeat.stop()
+	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
 ## The tracks on the desk: the slip says when a mistake cost Favor and fits both text sizes, shift 3's card shows the
 ## pledge once, right above the reply, and Start over puts every track back.
 func _test_desk_tracks() -> void:
@@ -11455,6 +11622,8 @@ func _test_auto_words() -> void:
 	lines.append(String(content["citizens"]["consent"]["after"]["approve"]))
 	lines.append_array(content["citizens"]["consent"]["after"]["approve_again"])
 	lines.append_array([content["tracks"]["quota"]["hit_line"], content["tracks"]["quota"]["missed_line"]])
+	for sign: Dictionary in content["tracks"]["signs"].values():
+		lines.append_array(sign.values())
 	var e: Dictionary = content["endings"]
 	lines.append(String(e["recap"]["files"]))
 	lines.append(String(e["recap"]["late_change"]["line"]))
