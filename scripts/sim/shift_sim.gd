@@ -462,19 +462,16 @@ func price_text(req: Dictionary, level := "") -> String:
 
 
 ## What the Glass shows when the clerk peeks (data/glass.json). The latest unnamed citizen approved this
-## shift or the previous one: their request's outcome at TODAY's calibration level. Otherwise an idle line, (day - 1) % count of
+## shift or the previous one whose line is not already under the file (_glass_approved_entry; a look is paid for):
+## their request's outcome at TODAY's calibration level. Otherwise an idle line, (day - 1) % count of
 ## [calibration.json glass_peek] + glass.json idle. No rng (peeking never changes the deal).
 func glass_peek_line() -> String:
 	var vg: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {})
-	var outcomes: Dictionary = vg.get("approved", {})
 	# Today's latest unnamed approval, else yesterday's (so the first peek of a shift shows what last
 	# shift's stamp did, worded at TODAY's calibration level); older shifts never carry over.
 	var h := _glass_approved_entry()
 	if not h.is_empty():
-		# An approval that spent their last years shows the level's died line, as the consequence line did.
-		var died := String(vg.get("died", ""))
-		var text := died if bool(h.get("killed", false)) and died != "" else String(outcomes[h["request"]])
-		return text.replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
+		return _glass_outcome(h).replace("{name}", String(h["name"])).replace("{glass}", glass_noun())
 	var idle: Array[String] = []
 	for lv: Dictionary in content["calibration"]["levels"]:
 		if lv["id"] == calibration_id() and String(lv.get("glass_peek", "")) != "":
@@ -584,15 +581,28 @@ func glass_yesterday_cue(kind: String) -> String:
 	return String(content.get("glass", {}).get("yesterday_cue", ""))
 
 
+## An unnamed approval's raw Glass line at TODAY's level: the request's outcome, or the level's died line when it
+## spent their last years; "" when the level has no outcome for the request.
+func _glass_outcome(entry: Dictionary) -> String:
+	var vg: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {})
+	var outcome := String(vg.get("approved", {}).get(String(entry.get("request", "")), ""))
+	var died := String(vg.get("died", ""))
+	return died if outcome != "" and bool(entry.get("killed", false)) and died != "" else outcome
+
+
 ## The history entry glass_peek_line shows: the latest unnamed approval this shift or the previous one
-## whose request has an outcome at today's level; {} when the Glass is idle.
+## whose request has an outcome at today's level, but never the sentence consequence_line shows right now for
+## the last stamp (a consent file has its own words there, so it does not count); {} when the Glass is idle.
 func _glass_approved_entry() -> Dictionary:
-	var outcomes: Dictionary = content.get("glass", {}).get("levels", {}).get(calibration_id(), {}).get("approved", {})
+	var on_screen := ""
+	var last: Dictionary = history.back() if not history.is_empty() else {}
+	if int(last.get("day", 0)) == day and last.get("verdict", "") == "approve" and not bool(last.get("named", false)) and not bool(last.get("consent", false)):
+		on_screen = _glass_outcome(last)
 	for i in range(history.size() - 1, -1, -1):
 		var h: Dictionary = history[i]
 		if int(h["day"]) < day - 1:
 			break
-		if h["verdict"] == "approve" and not bool(h.get("named", false)) and outcomes.has(String(h.get("request", ""))):
+		if h["verdict"] == "approve" and not bool(h.get("named", false)) and not _glass_outcome(h) in ["", on_screen]:
 			return h
 	return {}
 

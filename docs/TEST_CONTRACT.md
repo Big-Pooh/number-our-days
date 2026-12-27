@@ -180,6 +180,14 @@ Under the owner's Direction B rule; intent kept, none looser:
 - The answer's button ignores a press in its first SKIP_ARM seconds; tests that press at once, the never-stamping clerk's loop included, reset `desk._answered_at`. The guard itself is tested in `_test_desk_night`.
 New: `_test_night_sim`, `_test_night_players` (7 personas x 3 habits x 40 seeds), `_test_desk_night`; `_test_auto_words` scans the night lines. No golden change.
 
+## Direction B2.2c: migrated checks (2026-12-27)
+The item allows it; intent kept, none looser. A paid look never repeats the sentence standing under the file, so right after a stranger's approval it shows the approval before it (today's or yesterday's) or an idle line:
+- `_test_glass_vignettes`: the expected line is counted by the test from its own list of approvals; still an exact match after every stamp. Added: never equal to the consequence line.
+- Unnamed deaths: the died line shows in the Glass after the next stamp, not at once (both checked).
+- The "Yesterday: " cue: stays while today's only approval stands under the file; checked after every stamp against the test's own count of approvals.
+- Desk: `_test_desk_glass_vignette` and `_test_desk_glass_yesterday` stamp one more file before reading today's outcome, and check that a look at once does not repeat.
+No golden change.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.

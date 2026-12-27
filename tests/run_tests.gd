@@ -2918,16 +2918,20 @@ func _test_glass_vignettes() -> void:
 			known = known or lv["id"] == id
 		check(known, "glass.json level %s is a calibration level" % id)
 	# Behaviour, every shift: the first peek shows yesterday's latest unnamed approval (at TODAY's level),
-	# else idle; the latest unnamed approval's outcome after each stamp. The ghost denies everything: idle.
+	# else idle; after each stamp the latest unnamed approval's outcome that is not the sentence under the file
+	# (MIGRATED, Direction B2.2c, 2026-12-27, logged; still exact, counted here). The ghost denies everything: idle.
 	var sim := ShiftSim.new(content, 42)
 	var ghost := ShiftSim.new(content, 42)
 	var seen_idle := {}
 	var last_unnamed := {}
 	var prev_level := ""
 	var crossed_level := false
+	var approved: Array[Dictionary] = []  # yesterday's and today's unnamed approvals, oldest first
+	var repeats := 0  # stamps whose own line would have been repeated
 	for d in SLICE_DAYS:
 		sim.start_shift()
 		ghost.start_shift()
+		approved = approved.filter(func(a: Dictionary) -> bool: return a["day"] == sim.day - 1)
 		var vg: Dictionary = levels.get(sim.calibration_id(), {})
 		var idle := ghost.glass_peek_line()
 		check(idle != "" and not idle.contains("{"), "day %d: idle Glass line is filled" % sim.day)
@@ -2945,17 +2949,22 @@ func _test_glass_vignettes() -> void:
 		var named_only := true
 		for c: Dictionary in sim.cases:
 			var killed := sim.approval_kills(c)
-			sim.decide(c, "approve")
+			var entry := sim.decide(c, "approve")
 			ghost.decide(c, "deny")
+			var under_file := ""
 			if not c["named"]:
 				named_only = false
 				last_unnamed = c.duplicate()
 				last_unnamed["_killed"] = killed
-				# INTENT CHANGE (2026-12-10 unnamed-death dealing): from shift 4 one unnamed approval kills, and the
-				# Glass then shows the level's died line (ShiftSim.glass_peek_line, unchanged). Same exact comparison.
-				var line := String(vg.get("died", "")) if killed and String(vg.get("died", "")) != "" else String(vg["approved"][c["request"]["id"]])
-				expect = line.replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
-			check(sim.glass_peek_line() == expect, "day %d: Glass shows the latest unnamed approval (or idle)" % sim.day)
+				approved.append({"day": sim.day, "name": String(c["name"]), "request": c["request"]["id"], "killed": killed})
+				under_file = "" if c.has("consent") else _glass_want(vg, approved.back())
+				repeats += int(under_file != "")
+			expect = idle
+			for a: Dictionary in approved:
+				if _glass_want(vg, a) != under_file:
+					expect = _glass_want(vg, a).replace("{name}", a["name"]).replace("{glass}", sim.glass_noun())
+			check(sim.glass_peek_line() == expect, "day %d: Glass shows the latest unnamed approval not already under the file (or idle)" % sim.day)
+			check(sim.glass_peek_line() != sim.consequence_line(entry), "day %d: a look never repeats the line under the file" % sim.day)
 		check(named_only or sim.glass_peek_line() != idle, "day %d: approving changes what the Glass shows" % sim.day)
 		check(ghost.glass_peek_line() == idle, "day %d: denying everything keeps the idle line" % sim.day)
 		var before := sim.rng.state
@@ -2966,6 +2975,7 @@ func _test_glass_vignettes() -> void:
 		ghost.choose_directive(String(Content.directive_by_id(content, String(ghost.shift["directive"]))["options"][0]["id"]))
 		sim.end_shift()
 		ghost.end_shift()
+	check(repeats >= 20, "most stamps of an approve-all run would have repeated their own line (%d)" % repeats)
 	check(seen_idle.size() >= 5, "idle Glass lines vary across the week (%d different)" % seen_idle.size())
 	check(crossed_level, "a carried-over approval was shown across a calibration change (in the new level's words)")
 	# Carry-over is exactly one shift: yesterday's latest unnamed approval shows on today's first peek
@@ -2998,9 +3008,15 @@ func _test_glass_vignettes() -> void:
 	var bare := content.duplicate()
 	bare.erase("glass")
 	var fb := ShiftSim.new(bare, 3)
+	check(fb.glass_peek_line() != "", "a look before the first shift is idle, not an error")
 	fb.start_shift()
 	fb.decide(fb.cases[0], "approve")
 	check(fb.glass_peek_line() == String(content["calibration"]["levels"][0]["glass_peek"]), "no glass.json: the level's glass_peek still shows")
+
+
+## The raw Glass line for one unnamed approval ({request, killed}) from a level's glass.json block.
+func _glass_want(vg: Dictionary, a: Dictionary) -> String:
+	return String(vg["died"]) if a["killed"] and String(vg.get("died", "")) != "" else String(vg["approved"][a["request"]])
 
 
 ## A death on the desk, slice 2a (2026-12-07): ShiftSim.consequence_line(entry) says what each stamp did;
@@ -3112,7 +3128,12 @@ func _test_consequence_lines() -> void:
 						unnamed_deaths += 1
 						var died_line := String(vg["died"]).replace("{name}", String(c["name"])).replace("{glass}", a.glass_noun())
 						kill_ok = _check_soft(a.consequence_line(e) == died_line, "seed %d day %d: unnamed death shows the died line" % [seed_value, a.day]) and kill_ok
-						kill_ok = _check_soft(a.glass_peek_line() == died_line, "seed %d day %d: a peek after an unnamed death shows the died line too" % [seed_value, a.day]) and kill_ok
+						# MIGRATED (Direction B2.2c, 2026-12-27, logged): the look no longer repeats the line under the file. The
+						# death shows again in the Glass once another file has taken that line's place.
+						kill_ok = _check_soft(a.glass_peek_line() != died_line, "seed %d day %d: a look right after an unnamed death shows something else" % [seed_value, a.day]) and kill_ok
+						a.history.append({"day": a.day, "verdict": "deny", "named": true, "request": ""})
+						kill_ok = _check_soft(a.glass_peek_line() == died_line, "seed %d day %d: a later peek shows the died line" % [seed_value, a.day]) and kill_ok
+						a.history.pop_back()
 			a.choose_directive("comply")
 			a.end_shift()
 	check(kill_ok and mira_deaths == 20 and unnamed_deaths > 0, "approve-all, 20 seeds: 'killed' = the approval spent the last years; Mira dies once per run (%d), %d unnamed deaths show the died line" % [mira_deaths, unnamed_deaths])
@@ -3688,7 +3709,8 @@ func _test_desk_glass_denial() -> void:
 	await process_frame
 
 
-## The desk shows the vignette: approve an unnamed file, press G, see that citizen's outcome; the longest
+## The desk shows the vignette: approve an unnamed file, stamp the next, press G, see the first citizen's outcome
+## (G at once shows an idle line: their outcome is already under the file); the longest
 ## outcome at every level, with the longest generated name, fits the Glass panel.
 func _test_desk_glass_vignette() -> void:
 	var packed: PackedScene = load("res://scenes/main.tscn")
@@ -3711,6 +3733,17 @@ func _test_desk_glass_vignette() -> void:
 	desk.handle_key(KEY_G)
 	await process_frame
 	var want := String(content["glass"]["levels"][desk.sim.calibration_id()]["approved"][c["request"]["id"]]).replace("{name}", String(c["name"]))
+	check(desk.shown_consequence() == want and _glass_idle_lines(desk.sim.content, desk.sim).has(desk.shown_glass()), "desk glass: G right after approving %s does not repeat the line under the file" % c["name"])
+	# MIGRATED (Direction B2.2c, 2026-12-27, logged): the outcome is looked at after the next stamp; same comparison.
+	desk.sim = ShiftSim.new(Content.load_all(), 11)
+	desk._show_intro()
+	desk._begin_cases()
+	while desk.case_index < idx:
+		desk._stamp("deny")
+	desk._stamp("approve")
+	desk._stamp("deny")
+	desk.handle_key(KEY_G)
+	await process_frame
 	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
 	check(desk.shown_glass() == want, "desk glass: G after approving %s shows their outcome" % c["name"])
 	# Fit: longest line per level, longest name seen over many deals.
@@ -4824,9 +4857,12 @@ func _test_glass_yesterday_cue() -> void:
 	for i in first_unnamed:
 		sim.decide(sim.cases[i], "approve")
 	sim.decide(sim.cases[first_unnamed], "approve")
-	check(sim.glass_yesterday_cue("approved") == "", "cue: gone once today has its own unnamed approval")
+	# MIGRATED (Direction B2.2c, 2026-12-27, logged): while today's own approval still stands under the file, the look
+	# shows yesterday's, so the cue stays; it is gone once the next stamp has replaced that line.
+	check(sim.glass_yesterday_cue("approved") == cue, "cue: stays while today's only unnamed approval is under the file")
 	for i in range(first_unnamed + 1, sim.cases.size()):
 		sim.decide(sim.cases[i], "deny")
+		check(sim.glass_yesterday_cue("approved") == "", "cue: gone once today has its own unnamed approval to show")
 	_finish_shift(sim)
 	# Pinned: seed 7, shift 1 all denied -> shift 2's first peek: idle top line, yesterday's denial cued;
 	# then today's own unnamed denial: no cue.
@@ -4861,8 +4897,10 @@ func _test_glass_yesterday_cue() -> void:
 	# denied line) is yesterday's, so it has the cue; the line about a stamp just made today never does.
 	var s2 := ShiftSim.new(content, 42)
 	var cued := 0
+	var approved: Array[Dictionary] = []  # unnamed approvals of the run, oldest first
 	for d in SLICE_DAYS:
 		s2.start_shift()
+		var vg: Dictionary = content["glass"]["levels"][s2.calibration_id()]
 		var idle := _glass_idle_lines(content, s2)
 		var carried := not idle.has(s2.glass_peek_line())
 		check((s2.glass_yesterday_cue("approved") == cue) == carried, "day %d: approved cue iff the first peek is not idle" % s2.day)
@@ -4870,9 +4908,21 @@ func _test_glass_yesterday_cue() -> void:
 		if carried:
 			cued += 1
 		for i in s2.cases.size():
-			s2.decide(s2.cases[i], "approve" if (i + d) % 2 == 0 else "deny")
-			if not s2.cases[i]["named"]:
-				check(s2.glass_yesterday_cue("approved" if (i + d) % 2 == 0 else "denied") == "", "day %d: no cue on the line about today's stamp" % s2.day)
+			var c: Dictionary = s2.cases[i]
+			var e := s2.decide(c, "approve" if (i + d) % 2 == 0 else "deny")
+			var under_file := ""
+			if not c["named"] and e["verdict"] == "approve":
+				approved.append({"day": s2.day, "request": c["request"]["id"], "killed": e["killed"]})
+				under_file = "" if c.has("consent") else _glass_want(vg, approved.back())
+			# MIGRATED (Direction B2.2c, 2026-12-27, logged): the approved line may now be yesterday's right after today's
+			# stamp; the day of the approval it is about is counted here, and checked after every stamp, named ones too.
+			var shown_day := 0
+			for a: Dictionary in approved:
+				if a["day"] >= s2.day - 1 and _glass_want(vg, a) != under_file:
+					shown_day = a["day"]
+			check((s2.glass_yesterday_cue("approved") == cue) == (shown_day > 0 and shown_day == s2.day - 1), "day %d: approved cue iff the citizen shown was stamped yesterday" % s2.day)
+			if not s2.cases[i]["named"] and (i + d) % 2 == 1:
+				check(s2.glass_yesterday_cue("denied") == "", "day %d: no cue on the line about today's stamp" % s2.day)
 		_finish_shift(s2)
 	check(cued >= 5, "the cue shows on most first peeks of the week (%d)" % cued)
 	# No yesterday_cue in data: nothing in front, no crash.
@@ -4952,7 +5002,14 @@ func _test_desk_glass_yesterday() -> void:
 			break
 	while desk.case_index <= idx:
 		desk._stamp("approve")
-	check(desk._glass_cued("approved", desk.sim.glass_peek_line()) == desk.sim.glass_peek_line(), "desk glass: today's approval has no cue")
+	# MIGRATED (Direction B2.2c, 2026-12-27, logged): today's line stands under the file, so the look still shows
+	# yesterday's; once the next file is stamped it shows today's, without the cue.
+	var under: String = desk.shown_consequence()
+	var looked: String = desk._glass_cued("approved", desk.sim.glass_peek_line())
+	check(under != "" and looked.begins_with(cue) and not looked.contains(under), "desk glass: a look right after an approval does not repeat '%s'" % under)
+	desk._stamp("deny")
+	looked = desk._glass_cued("approved", desk.sim.glass_peek_line())
+	check(looked == desk.sim.glass_peek_line() and looked == under, "desk glass: today's approval has no cue")
 	check(desk._glass_cued("denied", "") == "", "desk glass: an empty line stays empty (no lone cue)")
 	# Denied cue on the desk: shift 1 all denied, shift 2's first G shows "Yesterday: " + the denied line.
 	desk.sim = ShiftSim.new(Content.load_all(), 11)
