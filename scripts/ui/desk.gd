@@ -22,6 +22,7 @@ const WINDOW_CENTRE_X := 70.0  ## the wall window's centre, px right of the titl
 const CONCLUDED_RIGHT := 266.0  ## px from the screen's right edge to the concluded tag: between window and clock (room for ONE name)
 const PAD := GameSkin.PAD
 const STAMP_SIZE := Vector2(240, 72)
+const STAMP_SIZE_THREE := 200.0  ## least width of each stamp when the forged one lies beside them
 const STAMP_FONT := GameSkin.STAMP_FONT
 ## Named citizens' portraits: on their file card, and in the Glass after an approval.
 const PORTRAIT_SIZE := Vector2(150, 180)
@@ -119,6 +120,7 @@ const C_ROLL_DEAD := C_INK  ## dead names stand out from the muted living ones
 ## Overlay cards: Enter presses the card's only button; with several (directives) 1-9 pick one.
 const KEY_APPROVE := KEY_A
 const KEY_DENY := KEY_D
+const KEY_FORGE := KEY_F
 const KEY_GLASS := KEY_G
 ## The player's settings (GameSettings): these work at any moment, on every card; the start screen shows them as switches.
 const KEY_SOUND := KEY_M
@@ -182,6 +184,7 @@ var _shake_tween: Tween  ## test hook
 var _tilt_tween: Tween  ## test hook
 var _approve: Button
 var _deny: Button
+var _forge: Button  ## the forged stamp, only on a shift that has it (ShiftSim.forge_ready; test hook)
 var _rules_text: RichTextLabel
 var _glass_btn: Button
 var _glass_view: ColorRect
@@ -307,10 +310,11 @@ func _input(event: InputEvent) -> void:
 	var k := event as InputEventKey
 	var m := event as InputEventMouseButton
 	if k:
-		aimed = k.keycode in [KEY_APPROVE, KEY_DENY] and not (k.ctrl_pressed or k.meta_pressed or k.alt_pressed)
+		aimed = (k.keycode in [KEY_APPROVE, KEY_DENY] or (k.keycode == KEY_FORGE and _forge.visible)) and not (k.ctrl_pressed or k.meta_pressed or k.alt_pressed)
 	elif m.button_index == MOUSE_BUTTON_LEFT:
 		var at := m.position
-		aimed = _approve.get_global_rect().has_point(at) or _deny.get_global_rect().has_point(at)
+		aimed = _approve.get_global_rect().has_point(at) or _deny.get_global_rect().has_point(at) \
+			or (_forge.visible and _forge.get_global_rect().has_point(at))
 	if aimed:
 		get_viewport().set_input_as_handled()
 		if not event.is_echo() and _late_stamp <= 0.0:  # a press just after the file approved itself was meant for that file
@@ -580,6 +584,9 @@ func _build_ui() -> void:
 	_deny = _stamp_button("DENY  (D)", C_DENY, func(): _stamp("deny"))
 	stamps.add_child(_approve)
 	stamps.add_child(_deny)
+	_forge = _stamp_button("", C_RECAP, func(): _stamp("forge"))
+	_forge.visible = false
+	stamps.add_child(_forge)
 	_build_citation_slip()
 
 	# Right: rules + the Glass
@@ -929,7 +936,7 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 	_stop_tilt()  # the ghost is drawn upright, so the card under it stands up too (also for "concluded")
 	if _ghost_tween:
 		_ghost_tween.kill()
-	var col := C_DEAD if dead else (C_GOOD if verdict == "approve" else C_DENY)
+	var col := C_DEAD if dead else (C_DENY if verdict == "deny" else C_GOOD)  # a forged APPROVED looks like any other
 	_ghost_text.text = old_text
 	TextFit.copy_rich(_file_text, _ghost_text)
 	_ghost_portrait.visible = old_wear >= 0.0
@@ -970,7 +977,7 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 	_ghost_leaves()
 	if verdict != "concluded" and not GameSettings.reduced_motion:
 		if not auto:
-			_bump(_approve if verdict == "approve" else _deny)
+			_bump({"approve": _approve, "deny": _deny, "forge": _forge}[verdict])
 		_shake_desk(SLAM_TIME, SHAKE_DEAD if dead else minf(1.0 + moved * GameSkin.SHAKE_PER_YEAR, SHAKE_LIVING))
 
 
@@ -1323,6 +1330,7 @@ func _clear_overlay_buttons() -> void:
 func _set_desk_enabled(on: bool) -> void:
 	_approve.disabled = not on
 	_deny.disabled = not on
+	_forge.disabled = not on
 	_glass_btn.disabled = not on or sim.peeked_this_shift
 
 
@@ -1470,6 +1478,8 @@ func handle_key(keycode: Key) -> bool:
 			return _press(_approve)
 		KEY_DENY:
 			return _press(_deny)
+		KEY_FORGE:
+			return _press(_forge)
 		KEY_GLASS:
 			return _press(_glass_btn)
 	return false
@@ -1539,6 +1549,10 @@ func _show_intro() -> void:
 	sim.timer_mode = GameSettings.timer_mode  # every new sim opens its first shift here
 	var shift := sim.start_shift()
 	_update_fuse()
+	_forge.visible = sim.forge_ready
+	_forge.text = sim.forge_label()
+	for b: Button in [_approve, _deny, _forge]:  # three stamps share the row two had
+		b.custom_minimum_size.x = STAMP_SIZE_THREE if sim.forge_ready else STAMP_SIZE.x
 	case_index = 0
 	_file_touched = false
 	_swap_from = -1
@@ -1598,6 +1612,7 @@ func _begin_cases() -> void:
 	_update_track_objects()
 	_lounge.start_loop()  # the music starts with the first shift's files and runs until Clock out
 	_show_case()
+	_show_consequence(sim.forge_notice())  # the third stamp has come, or gone
 
 
 func _show_case() -> void:
@@ -1744,6 +1759,8 @@ func _stop_conclude() -> void:
 func _stamp(verdict: String, auto := false) -> void:
 	if case_index >= sim.cases.size():
 		return
+	if verdict == "forge" and not sim.forge_ready:
+		return
 	if _late_stamp > 0.0 and not auto:  # aimed at the file that just approved itself, not at this unread one
 		return
 	if sim.clock_empty():  # the clerk is dead: nothing on this desk can be stamped again
@@ -1765,8 +1782,8 @@ func _stamp(verdict: String, auto := false) -> void:
 	var dies := bool(entry["killed"])
 	if not _heartbeat.is_flatlining():
 		_heartbeat.stop()  # the next price beats at its own pace; a flatline plays out
-	# A death gets no approval chime: the thunk, then (once the heartbeat exists) the flatline.
-	_stamp_sound.play_stamp(verdict, 0.0 if dies else _chime_hz, _jingle_hz, StampSound.heart_blend(sim.day, _heart_full_day))
+	# A death gets no approval chime: the thunk, then (once the heartbeat exists) the flatline. Nor does a forged stamp: only the clerk hears that.
+	_stamp_sound.play_stamp("approve" if verdict == "forge" else verdict, 0.0 if dies or verdict == "forge" else _chime_hz, _jingle_hz, StampSound.heart_blend(sim.day, _heart_full_day))
 	if dies and sim.heartbeat_active():
 		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
 	var new_wear := sim.named_wear(String(c["citizen"])) if c["named"] else -1.0
