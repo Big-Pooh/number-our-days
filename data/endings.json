@@ -23,7 +23,7 @@
       },
       "d_overtime": {
         "comply": "You worked the overtime. It was never paid. The hours came out of your own years.",
-        "refuse": "You went home. For one evening, nobody's years crossed your desk.",
+        "refuse": "You refused the overtime. For one evening, the years crossed somebody else's desk.",
         "fudge": "You stayed late with the archive. Most of the names in it were marked dead."
       },
       "d_glass_audit": {
@@ -40,6 +40,7 @@
       "code_copied": "You kept a copy of the code, folded small, where the Board never looked."
     },
     "files": "Files approved: {approved}. Files denied: {denied}.",
+    "files_forged": "Files approved: {approved}, {forged} of them forged. Files denied: {denied}.",
     "directives": "Answers that displeased the Board: {refused} of {total}.",
     "late_change": {
       "ending": "empty_tray",

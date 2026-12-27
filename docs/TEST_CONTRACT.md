@@ -174,6 +174,28 @@ New: `_test_tracks_sim` (also: no score, rng or ending moves), `_test_quota_judg
 ## Direction B2.1b: added checks (2026-12-26)
 Nothing migrated. New: `_test_track_shapes`, `_test_track_objects`; `_test_auto_words` scans the signs too. No golden change.
 
+## Direction B2.2a: migrated checks (2026-12-27)
+Under the owner's Direction B rule; intent kept, none looser:
+- From shift 2 the summary leads to the night card, so Enter alone no longer opens the next shift: the keyboard run (also checks that Enter picks nothing and counts 4 evenings; its bot spends them at home too), `_test_demo_mode` (shift 2's button is "Leave the desk"; new helper `_leave_by_keys`), `_test_desk_interlude`.
+- The answer's button ignores a press in its first SKIP_ARM seconds; tests that press at once, the never-stamping clerk's loop included, reset `desk._answered_at`. The guard itself is tested in `_test_desk_night`.
+New: `_test_night_sim`, `_test_night_players` (7 personas x 3 habits x 40 seeds), `_test_desk_night`; `_test_auto_words` scans the night lines. No golden change.
+
+## Direction B2.2c: migrated checks (2026-12-27)
+The item allows it; intent kept, none looser. A paid look never repeats the sentence standing under the file, so right after a stranger's approval it shows the approval before it (today's or yesterday's) or an idle line:
+- `_test_glass_vignettes`: the expected line is counted by the test from its own list of approvals; still an exact match after every stamp. Added: never equal to the consequence line.
+- Unnamed deaths: the died line shows in the Glass after the next stamp, not at once (both checked).
+- The "Yesterday: " cue: stays while today's only approval stands under the file; checked after every stamp against the test's own count of approvals.
+- Desk: `_test_desk_glass_vignette` and `_test_desk_glass_yesterday` stamp one more file before reading today's outcome, and check that a look at once does not repeat.
+No golden change.
+
+## Direction B2.3a: added checks (2026-12-27)
+Nothing migrated. New: `_test_forge_sim` (what every reader of the history makes of a forged file, shifts 2-7), `_test_desk_forge`; `_test_desk_consequence` measures the forged lines too. No golden change.
+
+## Direction B2.4: migrated check (2026-12-27)
+- `_test_night_sim`: "That is enough for one more day" is checked at Suspicion 0 (it was 4), because with Suspicion left an audit could break that promise. `_test_audit_sim` checks when it is said and when not. None looser.
+- `tests/plausible_player.gd` now goes through audits like the desk, so every persona floor holds with them; the floors are unchanged. The golden bots and `play()` do not call audits (their own sim call, like the night).
+New: `_test_audit_sim`, `_test_audit_players`, `_test_desk_audit`. No golden change.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.

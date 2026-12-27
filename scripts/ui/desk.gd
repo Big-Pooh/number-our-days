@@ -22,6 +22,7 @@ const WINDOW_CENTRE_X := 70.0  ## the wall window's centre, px right of the titl
 const CONCLUDED_RIGHT := 266.0  ## px from the screen's right edge to the concluded tag: between window and clock (room for ONE name)
 const PAD := GameSkin.PAD
 const STAMP_SIZE := Vector2(240, 72)
+const STAMP_SIZE_THREE := 200.0  ## least width of each stamp when the forged one lies beside them
 const STAMP_FONT := GameSkin.STAMP_FONT
 ## Named citizens' portraits: on their file card, and in the Glass after an approval.
 const PORTRAIT_SIZE := Vector2(150, 180)
@@ -108,6 +109,7 @@ const REVEAL_FADE := GameSkin.REVEAL_FADE
 const REVEAL_SILENCE := GameSkin.REVEAL_SILENCE  ## after Mira, before the ending title
 const REVEAL_MAX := GameSkin.REVEAL_MAX
 const REVEAL_BPM := GameSkin.REVEAL_BPM  ## the soft beat under each dead name (one lub-dub, ~0.8 s)
+const NEXT_TEXT := "Next shift  (Enter)"
 const START_OVER_TEXT := "Start over  (Enter)"
 const SKIP_TEXT := "Skip  (Enter)"
 const SKIP_ARM := GameSkin.SKIP_ARM  ## a press this soon after the ending card opens is ignored (a double Enter/click on Clock out)
@@ -118,6 +120,7 @@ const C_ROLL_DEAD := C_INK  ## dead names stand out from the muted living ones
 ## Overlay cards: Enter presses the card's only button; with several (directives) 1-9 pick one.
 const KEY_APPROVE := KEY_A
 const KEY_DENY := KEY_D
+const KEY_FORGE := KEY_F
 const KEY_GLASS := KEY_G
 ## The player's settings (GameSettings): these work at any moment, on every card; the start screen shows them as switches.
 const KEY_SOUND := KEY_M
@@ -181,6 +184,7 @@ var _shake_tween: Tween  ## test hook
 var _tilt_tween: Tween  ## test hook
 var _approve: Button
 var _deny: Button
+var _forge: Button  ## the forged stamp, only on a shift that has it (ShiftSim.forge_ready; test hook)
 var _rules_text: RichTextLabel
 var _glass_btn: Button
 var _glass_view: ColorRect
@@ -217,6 +221,7 @@ var _rolling_up := false  ## _roll_tween is past its pause and moving the list
 var _roll_user_scrolled := false  ## the player scrolled the roll call this ending: no automatic scroll pulls it back
 var _named_revealed := false  ## _reveal_named ran for this ending (a skip calls it too, never twice)
 var _reveal_living := 0  ## the "others" count shown after the dead
+var _answered_at := 0.0  ## when the night card answered or an audit card opened, ms (test hook)
 var _ending_button: Button  ## the ending card's only button: "Skip" during the names reveal, else "Start over"
 var _overlay_buttons: BoxContainer
 var _recal_box: VBoxContainer
@@ -305,10 +310,11 @@ func _input(event: InputEvent) -> void:
 	var k := event as InputEventKey
 	var m := event as InputEventMouseButton
 	if k:
-		aimed = k.keycode in [KEY_APPROVE, KEY_DENY] and not (k.ctrl_pressed or k.meta_pressed or k.alt_pressed)
+		aimed = (k.keycode in [KEY_APPROVE, KEY_DENY] or (k.keycode == KEY_FORGE and _forge.visible)) and not (k.ctrl_pressed or k.meta_pressed or k.alt_pressed)
 	elif m.button_index == MOUSE_BUTTON_LEFT:
 		var at := m.position
-		aimed = _approve.get_global_rect().has_point(at) or _deny.get_global_rect().has_point(at)
+		aimed = _approve.get_global_rect().has_point(at) or _deny.get_global_rect().has_point(at) \
+			or (_forge.visible and _forge.get_global_rect().has_point(at))
 	if aimed:
 		get_viewport().set_input_as_handled()
 		if not event.is_echo() and _late_stamp <= 0.0:  # a press just after the file approved itself was meant for that file
@@ -578,6 +584,9 @@ func _build_ui() -> void:
 	_deny = _stamp_button("DENY  (D)", C_DENY, func(): _stamp("deny"))
 	stamps.add_child(_approve)
 	stamps.add_child(_deny)
+	_forge = _stamp_button("", C_RECAP, func(): _stamp("forge"))
+	_forge.visible = false
+	stamps.add_child(_forge)
 	_build_citation_slip()
 
 	# Right: rules + the Glass
@@ -927,7 +936,7 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 	_stop_tilt()  # the ghost is drawn upright, so the card under it stands up too (also for "concluded")
 	if _ghost_tween:
 		_ghost_tween.kill()
-	var col := C_DEAD if dead else (C_GOOD if verdict == "approve" else C_DENY)
+	var col := C_DEAD if dead else (C_DENY if verdict == "deny" else C_GOOD)  # a forged APPROVED looks like any other
 	_ghost_text.text = old_text
 	TextFit.copy_rich(_file_text, _ghost_text)
 	_ghost_portrait.visible = old_wear >= 0.0
@@ -968,7 +977,7 @@ func _play_stamp(verdict: String, old_text: String, old_wear := -1.0, dead := fa
 	_ghost_leaves()
 	if verdict != "concluded" and not GameSettings.reduced_motion:
 		if not auto:
-			_bump(_approve if verdict == "approve" else _deny)
+			_bump({"approve": _approve, "deny": _deny, "forge": _forge}[verdict])
 		_shake_desk(SLAM_TIME, SHAKE_DEAD if dead else minf(1.0 + moved * GameSkin.SHAKE_PER_YEAR, SHAKE_LIVING))
 
 
@@ -984,10 +993,15 @@ func _ghost_leaves() -> void:
 
 
 ## The shift's last stamped file has left and its pay is counted: only now does the Board's directive come. Until then
-## there is no card and nothing to press (_show_case). After any other file, or with a card already up, it does nothing.
+## there is no card and nothing to press (_show_case); an audit between two files waits for the same beat. After any other
+## file, or with a card already up, it does nothing.
 func _last_file_gone() -> void:
-	if case_index >= sim.cases.size() and not _overlay.visible:
+	if _overlay.visible:
+		return
+	if case_index >= sim.cases.size():
 		_show_directive()
+	elif sim.audit_waits():
+		_show_audit()
 
 
 ## The player does not wait for her face: it is as old as it will get, the file leaves and the next one comes.
@@ -1004,7 +1018,7 @@ func _end_ageing() -> void:
 	_ghost_tween.kill()
 	_ghost_tween = create_tween()
 	_ghost_leaves()
-	if case_index < sim.cases.size() and not sim.is_concluded(sim.cases[case_index]):  # a pre-stamped file's own hold is already counting
+	if case_index < sim.cases.size() and not sim.audit_waits() and not sim.is_concluded(sim.cases[case_index]):  # the inspector comes first; a pre-stamped file's own hold is already counting
 		_slide_in_card(0.0)
 
 
@@ -1321,6 +1335,7 @@ func _clear_overlay_buttons() -> void:
 func _set_desk_enabled(on: bool) -> void:
 	_approve.disabled = not on
 	_deny.disabled = not on
+	_forge.disabled = not on
 	_glass_btn.disabled = not on or sim.peeked_this_shift
 
 
@@ -1468,6 +1483,8 @@ func handle_key(keycode: Key) -> bool:
 			return _press(_approve)
 		KEY_DENY:
 			return _press(_deny)
+		KEY_FORGE:
+			return _press(_forge)
 		KEY_GLASS:
 			return _press(_glass_btn)
 	return false
@@ -1537,6 +1554,10 @@ func _show_intro() -> void:
 	sim.timer_mode = GameSettings.timer_mode  # every new sim opens its first shift here
 	var shift := sim.start_shift()
 	_update_fuse()
+	_forge.visible = sim.forge_ready
+	_forge.text = sim.forge_label()
+	for b: Button in [_approve, _deny, _forge]:  # three stamps share the row two had
+		b.custom_minimum_size.x = STAMP_SIZE_THREE if sim.forge_ready else STAMP_SIZE.x
 	case_index = 0
 	_file_touched = false
 	_swap_from = -1
@@ -1558,7 +1579,9 @@ func _show_intro() -> void:
 	var has_welcome := String(sim.shift.get("welcome", "")) != ""
 	var intro := sim.intro_line() if changes_txt == "" or recal.is_empty() or has_welcome else ""
 	var body := _bb_escape(intro) + changes_txt if intro != "" else changes_txt.trim_prefix("\n\n")
-	_overlay_text.text = "[center][b]%s[/b]\n\n%s\n\n%s[/center]" % [_bb_escape(sim.shift_title()), body, _bb_escape(sim.waiting_line())]
+	var warning := sim.audit_warning()  # what a wrong stamp may cost today, on a shift the inspector could come
+	var last_line := _bb_escape(sim.waiting_line()) if warning == "" else "[color=#%s]%s[/color]" % [C_CITATION.to_html(false), _bb_escape(warning)]
+	_overlay_text.text = "[center][b]%s[/b]\n\n%s\n\n%s[/center]" % [_bb_escape(sim.shift_title()), body, last_line]
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Begin shift  (Enter)", _begin_cases))
 	_show_recalibration(recal)
@@ -1596,6 +1619,7 @@ func _begin_cases() -> void:
 	_update_track_objects()
 	_lounge.start_loop()  # the music starts with the first shift's files and runs until Clock out
 	_show_case()
+	_show_consequence(sim.forge_notice())  # the third stamp has come, or gone
 
 
 func _show_case() -> void:
@@ -1603,6 +1627,13 @@ func _show_case() -> void:
 		_empty_desk()
 		if not _file_ghost.visible:  # else the last file gets its beat first (_last_file_gone)
 			_show_directive()
+		return
+	if sim.audit_waits():  # the inspector comes before the next file, once the last one has left (_last_file_gone)
+		_empty_desk()
+		_file_text.text = ""  # no price of a file already stamped to hover
+		_file_portrait.visible = false
+		if not _file_ghost.visible:
+			_show_audit()
 		return
 	var c: Dictionary = sim.cases[case_index]
 	var concluded := sim.is_concluded(c)
@@ -1724,7 +1755,9 @@ func _conclude_current() -> void:
 	_touch_file()  # belt: the departing file always reads today's words
 	_stop_swap_type()
 	var old_text := String(_file_text.text)
-	_show_consequence(sim.consequence_line(sim.conclude(c)))  # nobody stamped it: clears the line
+	var line := sim.consequence_line(sim.conclude(c))  # nobody stamped it: clears the line
+	if case_index > 0 or line != "":  # but the shift's first file leaves the word about the third stamp (_begin_cases)
+		_show_consequence(line)
 	_play_stamp("concluded", old_text, 1.0, true)
 	_file_mark.visible = false
 	case_index += 1
@@ -1741,6 +1774,8 @@ func _stop_conclude() -> void:
 ## THE one way a file gets its verdict: a pressed stamp, or auto = its time ran out (_burn_fuse).
 func _stamp(verdict: String, auto := false) -> void:
 	if case_index >= sim.cases.size():
+		return
+	if verdict == "forge" and not sim.forge_ready:
 		return
 	if _late_stamp > 0.0 and not auto:  # aimed at the file that just approved itself, not at this unread one
 		return
@@ -1763,8 +1798,8 @@ func _stamp(verdict: String, auto := false) -> void:
 	var dies := bool(entry["killed"])
 	if not _heartbeat.is_flatlining():
 		_heartbeat.stop()  # the next price beats at its own pace; a flatline plays out
-	# A death gets no approval chime: the thunk, then (once the heartbeat exists) the flatline.
-	_stamp_sound.play_stamp(verdict, 0.0 if dies else _chime_hz, _jingle_hz, StampSound.heart_blend(sim.day, _heart_full_day))
+	# A death gets no approval chime: the thunk, then (once the heartbeat exists) the flatline. Nor does a forged stamp: only the clerk hears that.
+	_stamp_sound.play_stamp("approve" if verdict == "forge" else verdict, 0.0 if dies or verdict == "forge" else _chime_hz, _jingle_hz, StampSound.heart_blend(sim.day, _heart_full_day))
 	if dies and sim.heartbeat_active():
 		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
 	var new_wear := sim.named_wear(String(c["citizen"])) if c["named"] else -1.0
@@ -1965,6 +2000,68 @@ func finish_typing() -> void:
 	_overlay_text.visible_characters = -1
 
 
+## An audit (Direction B2.4, data/audit.json): one card between two files. First whose file and which stamp, then, when the
+## clerk hands it over, what the inspector finds. It uses _overlay, so no fuse burns under it.
+func _show_audit() -> void:
+	var file := sim.audit_file()
+	if file.is_empty():
+		_show_case()
+		return
+	if not _heartbeat.is_flatlining():
+		_heartbeat.stop()
+	var words: Dictionary = sim.content["audit"]
+	var lines: Array[String] = [sim.audit_file_line(file)]
+	if bool(file["forged"]):
+		lines.append(String(words["remember"]))
+	_audit_card(lines, String(words["open"]), _open_audit)
+
+
+func _open_audit() -> void:
+	var found := sim.open_audit()
+	if found.is_empty():
+		return
+	var file: Dictionary = found["entry"]
+	var words: Dictionary = sim.content["audit"]
+	var lines: Array[String] = [sim.audit_file_line(file), "\n".join(sim.audit_answer(found))]
+	SmokeTrace.say("audit %s took %.2f" % [found["result"], found["took"]])
+	_show_consequence("")  # the last stamp's line may just have become untrue
+	if bool(found["gone"]) and bool(file["named"]):
+		_refresh_glass(sim.named_glass_line(String(file["citizen"])), 1.0, "", true)
+	if found["result"] != "clean":
+		_stamp_sound.play_stamp("deny", 0.0, _jingle_hz, 0.0)  # the same thunk, on the clerk this time
+	if sim.clock_empty():
+		_lounge.stop()
+		_own_heart.stop()
+	if (bool(found["gone"]) or sim.clock_empty()) and sim.heartbeat_active():
+		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
+	if sim.clock_empty():
+		_audit_card(lines, "Clock out  (Enter)", _show_ending)
+	else:
+		_audit_card(lines, String(words["back"]), _close_audit)
+	_update_status()  # the clock counts to what is left
+	_update_concluded_slot()
+
+
+## The audit card with these paragraphs and its one button, which lies where the last one was: a press in its first
+## SKIP_ARM seconds is ignored, so a double Enter skips nothing.
+func _audit_card(lines: Array[String], button: String, then: Callable) -> void:
+	_set_overlay_full(false)
+	_overlay_text.text = "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(String(sim.content["audit"]["title"])), _bb_escape("\n\n".join(lines))]
+	_clear_overlay_buttons()
+	_answered_at = Time.get_ticks_msec()
+	_overlay_buttons.add_child(_button(button, func() -> void:
+		if Time.get_ticks_msec() - _answered_at >= SKIP_ARM * 1000.0:
+			then.call()))
+	_overlay.visible = true
+	_dim.visible = true
+
+
+func _close_audit() -> void:
+	_overlay.visible = false
+	_dim.visible = false
+	_show_case()
+
+
 func _directive_chosen(option_id: String) -> void:
 	if _late_stamp > 0.0:  # the last file just approved itself: this press was meant for it
 		return
@@ -2009,9 +2106,42 @@ func _show_summary() -> void:
 		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_demo_end))
 	elif sim.is_finished():
 		_overlay_buttons.add_child(_button("Clock out  (Enter)", _show_ending))
+	elif sim.night_options().is_empty():
+		_overlay_buttons.add_child(_button(NEXT_TEXT, _show_intro))
 	else:
-		_overlay_buttons.add_child(_button("Next shift  (Enter)", _show_intro))
+		_overlay_buttons.add_child(_button("%s  (Enter)" % String(sim.content["night"]["leave"]), _show_night))
 	_update_status()
+
+
+## Where do you go tonight? (Direction B2.2a, data/night.json) One card, keys 1, 2 (3), no timer: Enter alone picks
+## nothing. The same card then answers with a line or two, and its one button opens the next shift.
+func _show_night() -> void:
+	_set_overlay_full(false)
+	var words: Array[String] = ["[b]%s[/b]" % _bb_escape(sim.night_title())]
+	var tired := sim.night_tired_line()
+	if tired != "":
+		words.append(_bb_escape(tired))
+	_overlay_text.text = "[center]%s[/center]" % "\n\n".join(words)
+	_clear_overlay_buttons()
+	_overlay_buttons.vertical = true
+	var opts := sim.night_options()
+	for i in opts.size():
+		var id := String(opts[i]["id"])
+		_overlay_buttons.add_child(_button("%d  %s" % [i + 1, sim.night_label(opts[i])], func() -> void: _night_chosen(id)))
+	_update_status()
+
+
+func _night_chosen(option_id: String) -> void:
+	if sim.choose_night(option_id).is_empty():
+		return
+	_set_overlay_full(false)
+	_overlay_text.text = "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(sim.night_title()), _bb_escape("\n\n".join(sim.night_answer()))]
+	_clear_overlay_buttons()
+	_answered_at = Time.get_ticks_msec()
+	_overlay_buttons.add_child(_button(NEXT_TEXT, func() -> void:
+		if Time.get_ticks_msec() - _answered_at >= SKIP_ARM * 1000.0:  # it lies where the last option was: a double click must not skip the answer
+			_show_intro()))
+	_update_status()  # the clock counts to what the night cost or gave
 
 
 ## The demo's last card (DemoMode; words in data/shifts.json demo), after the last demo shift's summary: no ending,
@@ -2333,7 +2463,7 @@ func _update_status() -> void:
 	# The shift and the files still waiting (ShiftSim.status_line): the sky in the Glass panel shows the
 	# planet, the heartbeat is heard on the price.
 	_status.text = sim.status_line()
-	# Every score change passes here (stamp, Glass, directive, new shift): the loop's next phrase plays at it.
+	# Every score change passes here (stamp, Glass, directive, night, new shift): the loop's next phrase plays at it.
 	_lounge.bpm = sim.tempo_bpm()
 	_lamp.flicker = sim.lamp_flicker()
 	_lamp.out = sim.clock_empty()  # the clerk is dead: the lamp goes out (a new run lights it again)

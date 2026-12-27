@@ -194,6 +194,14 @@ func _run() -> void:
 	await _test_desk_tracks()
 	_test_track_shapes()
 	await _test_track_objects()
+	_test_forge_sim()
+	await _test_desk_forge()
+	_test_audit_sim()
+	_test_audit_players()
+	await _test_desk_audit()
+	_test_night_sim()
+	_test_night_players()
+	await _test_desk_night()
 	await _test_desk_consent()
 	await _test_desk_file_timer()
 	await _test_desk_timer_setting()
@@ -614,7 +622,8 @@ func _test_sim() -> void:
 
 # ---------- bots ----------
 
-func play(seed_value: int, stamp_policy: String, directive_choices: Array, peek: bool) -> ShiftSim:
+## night (Direction B2.2a): where the clerk goes every evening there is a choice; "" = the night is never chosen, as before.
+func play(seed_value: int, stamp_policy: String, directive_choices: Array, peek: bool, night := "") -> ShiftSim:
 	var sim := ShiftSim.new(content, seed_value)
 	for d in SLICE_DAYS:
 		sim.start_shift()
@@ -639,6 +648,8 @@ func play(seed_value: int, stamp_policy: String, directive_choices: Array, peek:
 			sim.decide(c, verdict)
 		sim.choose_directive(directive_choices[d])
 		sim.end_shift()
+		if night != "":
+			sim.choose_night(night)
 		if sim.is_finished():
 			break  # the last shift, or the clerk's clock is empty (Empty Desk)
 	return sim
@@ -1439,6 +1450,7 @@ func _test_desk_keys() -> void:
 	check(not desk.handle_key(KEY_X), "unmapped keys do nothing")
 	var keys_ok := true
 	var days := 0
+	var nights := 0
 	while days < SLICE_DAYS:
 		keys_ok = keys_ok and desk.handle_key(KEY_G)
 		keys_ok = keys_ok and desk.sim.peeked_this_shift
@@ -1466,10 +1478,17 @@ func _test_desk_keys() -> void:
 		days += 1
 		if days < SLICE_DAYS:
 			keys_ok = keys_ok and desk.handle_key(KEY_KP_ENTER)
+			if not desk.sim.night_options().is_empty():  # MIGRATED (Direction B2.2a): the night card, home by key 2
+				nights += 1
+				keys_ok = keys_ok and not desk.handle_key(KEY_ENTER) and int(desk.sim.day) == days
+				keys_ok = keys_ok and desk.handle_key(KEY_2 if days % 2 == 0 else KEY_KP_2)
+				desk._answered_at = -9999.0  # the double-click guard, _test_desk_night
+				keys_ok = keys_ok and desk.handle_key(KEY_KP_ENTER)
 			keys_ok = keys_ok and int(desk.sim.day) == days + 1
 			keys_ok = keys_ok and desk.handle_key(KEY_ENTER) and not desk._overlay.visible
 	check(keys_ok, "keys alone play all 7 shifts (G once per shift, A/D stamp, 1 / numpad 1 picks, Enter continues)")
-	var bot := play(4242, "correct", ["comply", "comply", "comply", "comply", "comply", "comply", "comply"], true)
+	check(nights == 4, "keys: a night to choose after shifts 2, 3, 5 and 6 (4 is worked through; got %d)" % nights)
+	var bot := play(4242, "correct", ["comply", "comply", "comply", "comply", "comply", "comply", "comply"], true, "home")
 	check(desk.sim.scores == bot.scores, "keyboard run ends with the same scores as the same choices made via sim calls")
 	check(desk.sim.history.size() == bot.history.size(), "keyboard run logs the same number of decisions")
 	check(desk.sim.is_finished(), "keyboard run reaches the end of the slice")
@@ -2904,16 +2923,20 @@ func _test_glass_vignettes() -> void:
 			known = known or lv["id"] == id
 		check(known, "glass.json level %s is a calibration level" % id)
 	# Behaviour, every shift: the first peek shows yesterday's latest unnamed approval (at TODAY's level),
-	# else idle; the latest unnamed approval's outcome after each stamp. The ghost denies everything: idle.
+	# else idle; after each stamp the latest unnamed approval's outcome that is not the sentence under the file
+	# (MIGRATED, Direction B2.2c, 2026-12-27, logged; still exact, counted here). The ghost denies everything: idle.
 	var sim := ShiftSim.new(content, 42)
 	var ghost := ShiftSim.new(content, 42)
 	var seen_idle := {}
 	var last_unnamed := {}
 	var prev_level := ""
 	var crossed_level := false
+	var approved: Array[Dictionary] = []  # yesterday's and today's unnamed approvals, oldest first
+	var repeats := 0  # stamps whose own line would have been repeated
 	for d in SLICE_DAYS:
 		sim.start_shift()
 		ghost.start_shift()
+		approved = approved.filter(func(a: Dictionary) -> bool: return a["day"] == sim.day - 1)
 		var vg: Dictionary = levels.get(sim.calibration_id(), {})
 		var idle := ghost.glass_peek_line()
 		check(idle != "" and not idle.contains("{"), "day %d: idle Glass line is filled" % sim.day)
@@ -2931,17 +2954,22 @@ func _test_glass_vignettes() -> void:
 		var named_only := true
 		for c: Dictionary in sim.cases:
 			var killed := sim.approval_kills(c)
-			sim.decide(c, "approve")
+			var entry := sim.decide(c, "approve")
 			ghost.decide(c, "deny")
+			var under_file := ""
 			if not c["named"]:
 				named_only = false
 				last_unnamed = c.duplicate()
 				last_unnamed["_killed"] = killed
-				# INTENT CHANGE (2026-12-10 unnamed-death dealing): from shift 4 one unnamed approval kills, and the
-				# Glass then shows the level's died line (ShiftSim.glass_peek_line, unchanged). Same exact comparison.
-				var line := String(vg.get("died", "")) if killed and String(vg.get("died", "")) != "" else String(vg["approved"][c["request"]["id"]])
-				expect = line.replace("{name}", String(c["name"])).replace("{glass}", sim.glass_noun())
-			check(sim.glass_peek_line() == expect, "day %d: Glass shows the latest unnamed approval (or idle)" % sim.day)
+				approved.append({"day": sim.day, "name": String(c["name"]), "request": c["request"]["id"], "killed": killed})
+				under_file = "" if c.has("consent") else _glass_want(vg, approved.back())
+				repeats += int(under_file != "")
+			expect = idle
+			for a: Dictionary in approved:
+				if _glass_want(vg, a) != under_file:
+					expect = _glass_want(vg, a).replace("{name}", a["name"]).replace("{glass}", sim.glass_noun())
+			check(sim.glass_peek_line() == expect, "day %d: Glass shows the latest unnamed approval not already under the file (or idle)" % sim.day)
+			check(sim.glass_peek_line() != sim.consequence_line(entry), "day %d: a look never repeats the line under the file" % sim.day)
 		check(named_only or sim.glass_peek_line() != idle, "day %d: approving changes what the Glass shows" % sim.day)
 		check(ghost.glass_peek_line() == idle, "day %d: denying everything keeps the idle line" % sim.day)
 		var before := sim.rng.state
@@ -2952,6 +2980,7 @@ func _test_glass_vignettes() -> void:
 		ghost.choose_directive(String(Content.directive_by_id(content, String(ghost.shift["directive"]))["options"][0]["id"]))
 		sim.end_shift()
 		ghost.end_shift()
+	check(repeats >= 20, "most stamps of an approve-all run would have repeated their own line (%d)" % repeats)
 	check(seen_idle.size() >= 5, "idle Glass lines vary across the week (%d different)" % seen_idle.size())
 	check(crossed_level, "a carried-over approval was shown across a calibration change (in the new level's words)")
 	# Carry-over is exactly one shift: yesterday's latest unnamed approval shows on today's first peek
@@ -2984,9 +3013,15 @@ func _test_glass_vignettes() -> void:
 	var bare := content.duplicate()
 	bare.erase("glass")
 	var fb := ShiftSim.new(bare, 3)
+	check(fb.glass_peek_line() != "", "a look before the first shift is idle, not an error")
 	fb.start_shift()
 	fb.decide(fb.cases[0], "approve")
 	check(fb.glass_peek_line() == String(content["calibration"]["levels"][0]["glass_peek"]), "no glass.json: the level's glass_peek still shows")
+
+
+## The raw Glass line for one unnamed approval ({request, killed}) from a level's glass.json block.
+func _glass_want(vg: Dictionary, a: Dictionary) -> String:
+	return String(vg["died"]) if a["killed"] and String(vg.get("died", "")) != "" else String(vg["approved"][a["request"]])
 
 
 ## A death on the desk, slice 2a (2026-12-07): ShiftSim.consequence_line(entry) says what each stamp did;
@@ -3098,7 +3133,12 @@ func _test_consequence_lines() -> void:
 						unnamed_deaths += 1
 						var died_line := String(vg["died"]).replace("{name}", String(c["name"])).replace("{glass}", a.glass_noun())
 						kill_ok = _check_soft(a.consequence_line(e) == died_line, "seed %d day %d: unnamed death shows the died line" % [seed_value, a.day]) and kill_ok
-						kill_ok = _check_soft(a.glass_peek_line() == died_line, "seed %d day %d: a peek after an unnamed death shows the died line too" % [seed_value, a.day]) and kill_ok
+						# MIGRATED (Direction B2.2c, 2026-12-27, logged): the look no longer repeats the line under the file. The
+						# death shows again in the Glass once another file has taken that line's place.
+						kill_ok = _check_soft(a.glass_peek_line() != died_line, "seed %d day %d: a look right after an unnamed death shows something else" % [seed_value, a.day]) and kill_ok
+						a.history.append({"day": a.day, "verdict": "deny", "named": true, "request": ""})
+						kill_ok = _check_soft(a.glass_peek_line() == died_line, "seed %d day %d: a later peek shows the died line" % [seed_value, a.day]) and kill_ok
+						a.history.pop_back()
 			a.choose_directive("comply")
 			a.end_shift()
 	check(kill_ok and mira_deaths == 20 and unnamed_deaths > 0, "approve-all, 20 seeds: 'killed' = the approval spent the last years; Mira dies once per run (%d), %d unnamed deaths show the died line" % [mira_deaths, unnamed_deaths])
@@ -3349,8 +3389,11 @@ func _test_desk_consequence() -> void:
 	for l: String in _consent_after_lines():  # MIGRATED (Direction B2.1, 2026-12-26, logged): approve_again is a list
 		lines.append(l.replace("{name}", long_name))
 	var mira: Dictionary = content["citizens"]["named"][0]
-	for l: Variant in (mira["glass_after_approval"] as Array) + [mira["summary_denied"], mira["glass_death"]]:
+	for l: Variant in (mira["glass_after_approval"] as Array) + [mira["summary_denied"], mira["glass_death"], content["tracks"]["forge"]["named"]]:
 		lines.append(String(l).replace("{name}", String(mira["name"])))
+	var forge: Dictionary = content["tracks"]["forge"]
+	for l: String in forge["after"]["credits"] + forge["after"]["years"] + [forge["consent"], forge["found"], forge["lost"]]:
+		lines.append(l.replace("{name}", long_name))
 	var worst := 0.0
 	var worst_line := ""
 	for l: String in lines:
@@ -3674,7 +3717,8 @@ func _test_desk_glass_denial() -> void:
 	await process_frame
 
 
-## The desk shows the vignette: approve an unnamed file, press G, see that citizen's outcome; the longest
+## The desk shows the vignette: approve an unnamed file, stamp the next, press G, see the first citizen's outcome
+## (G at once shows an idle line: their outcome is already under the file); the longest
 ## outcome at every level, with the longest generated name, fits the Glass panel.
 func _test_desk_glass_vignette() -> void:
 	var packed: PackedScene = load("res://scenes/main.tscn")
@@ -3697,6 +3741,17 @@ func _test_desk_glass_vignette() -> void:
 	desk.handle_key(KEY_G)
 	await process_frame
 	var want := String(content["glass"]["levels"][desk.sim.calibration_id()]["approved"][c["request"]["id"]]).replace("{name}", String(c["name"]))
+	check(desk.shown_consequence() == want and _glass_idle_lines(desk.sim.content, desk.sim).has(desk.shown_glass()), "desk glass: G right after approving %s does not repeat the line under the file" % c["name"])
+	# MIGRATED (Direction B2.2c, 2026-12-27, logged): the outcome is looked at after the next stamp; same comparison.
+	desk.sim = ShiftSim.new(Content.load_all(), 11)
+	desk._show_intro()
+	desk._begin_cases()
+	while desk.case_index < idx:
+		desk._stamp("deny")
+	desk._stamp("approve")
+	desk._stamp("deny")
+	desk.handle_key(KEY_G)
+	await process_frame
 	# INTENT CHANGE (Test contract slice 3, 2026-12-11): read through desk.shown_glass(); same comparison.
 	check(desk.shown_glass() == want, "desk glass: G after approving %s shows their outcome" % c["name"])
 	# Fit: longest line per level, longest name seen over many deals.
@@ -4810,9 +4865,12 @@ func _test_glass_yesterday_cue() -> void:
 	for i in first_unnamed:
 		sim.decide(sim.cases[i], "approve")
 	sim.decide(sim.cases[first_unnamed], "approve")
-	check(sim.glass_yesterday_cue("approved") == "", "cue: gone once today has its own unnamed approval")
+	# MIGRATED (Direction B2.2c, 2026-12-27, logged): while today's own approval still stands under the file, the look
+	# shows yesterday's, so the cue stays; it is gone once the next stamp has replaced that line.
+	check(sim.glass_yesterday_cue("approved") == cue, "cue: stays while today's only unnamed approval is under the file")
 	for i in range(first_unnamed + 1, sim.cases.size()):
 		sim.decide(sim.cases[i], "deny")
+		check(sim.glass_yesterday_cue("approved") == "", "cue: gone once today has its own unnamed approval to show")
 	_finish_shift(sim)
 	# Pinned: seed 7, shift 1 all denied -> shift 2's first peek: idle top line, yesterday's denial cued;
 	# then today's own unnamed denial: no cue.
@@ -4847,8 +4905,10 @@ func _test_glass_yesterday_cue() -> void:
 	# denied line) is yesterday's, so it has the cue; the line about a stamp just made today never does.
 	var s2 := ShiftSim.new(content, 42)
 	var cued := 0
+	var approved: Array[Dictionary] = []  # unnamed approvals of the run, oldest first
 	for d in SLICE_DAYS:
 		s2.start_shift()
+		var vg: Dictionary = content["glass"]["levels"][s2.calibration_id()]
 		var idle := _glass_idle_lines(content, s2)
 		var carried := not idle.has(s2.glass_peek_line())
 		check((s2.glass_yesterday_cue("approved") == cue) == carried, "day %d: approved cue iff the first peek is not idle" % s2.day)
@@ -4856,9 +4916,21 @@ func _test_glass_yesterday_cue() -> void:
 		if carried:
 			cued += 1
 		for i in s2.cases.size():
-			s2.decide(s2.cases[i], "approve" if (i + d) % 2 == 0 else "deny")
-			if not s2.cases[i]["named"]:
-				check(s2.glass_yesterday_cue("approved" if (i + d) % 2 == 0 else "denied") == "", "day %d: no cue on the line about today's stamp" % s2.day)
+			var c: Dictionary = s2.cases[i]
+			var e := s2.decide(c, "approve" if (i + d) % 2 == 0 else "deny")
+			var under_file := ""
+			if not c["named"] and e["verdict"] == "approve":
+				approved.append({"day": s2.day, "request": c["request"]["id"], "killed": e["killed"]})
+				under_file = "" if c.has("consent") else _glass_want(vg, approved.back())
+			# MIGRATED (Direction B2.2c, 2026-12-27, logged): the approved line may now be yesterday's right after today's
+			# stamp; the day of the approval it is about is counted here, and checked after every stamp, named ones too.
+			var shown_day := 0
+			for a: Dictionary in approved:
+				if a["day"] >= s2.day - 1 and _glass_want(vg, a) != under_file:
+					shown_day = a["day"]
+			check((s2.glass_yesterday_cue("approved") == cue) == (shown_day > 0 and shown_day == s2.day - 1), "day %d: approved cue iff the citizen shown was stamped yesterday" % s2.day)
+			if not s2.cases[i]["named"] and (i + d) % 2 == 1:
+				check(s2.glass_yesterday_cue("denied") == "", "day %d: no cue on the line about today's stamp" % s2.day)
 		_finish_shift(s2)
 	check(cued >= 5, "the cue shows on most first peeks of the week (%d)" % cued)
 	# No yesterday_cue in data: nothing in front, no crash.
@@ -4938,7 +5010,14 @@ func _test_desk_glass_yesterday() -> void:
 			break
 	while desk.case_index <= idx:
 		desk._stamp("approve")
-	check(desk._glass_cued("approved", desk.sim.glass_peek_line()) == desk.sim.glass_peek_line(), "desk glass: today's approval has no cue")
+	# MIGRATED (Direction B2.2c, 2026-12-27, logged): today's line stands under the file, so the look still shows
+	# yesterday's; once the next file is stamped it shows today's, without the cue.
+	var under: String = desk.shown_consequence()
+	var looked: String = desk._glass_cued("approved", desk.sim.glass_peek_line())
+	check(under != "" and looked.begins_with(cue) and not looked.contains(under), "desk glass: a look right after an approval does not repeat '%s'" % under)
+	desk._stamp("deny")
+	looked = desk._glass_cued("approved", desk.sim.glass_peek_line())
+	check(looked == desk.sim.glass_peek_line() and looked == under, "desk glass: today's approval has no cue")
 	check(desk._glass_cued("denied", "") == "", "desk glass: an empty line stays empty (no lone cue)")
 	# Denied cue on the desk: shift 1 all denied, shift 2's first G shows "Yesterday: " + the denied line.
 	desk.sim = ShiftSim.new(Content.load_all(), 11)
@@ -10387,7 +10466,11 @@ func _test_desk_interlude() -> void:
 	check(robot_below, "desk interlude: the robot and the heaps are never hidden by the card")
 	il._tween.custom_step(il.seconds + 0.1)
 	check(is_equal_approx(il.progress, 1.0) and il.visible, "desk interlude: after %.0f s the robot rests, still in view" % il.seconds)
-	check(desk.handle_key(KEY_ENTER) and desk.sim.day == day + 1 and not il.visible, "desk interlude: Enter on the summary still starts the next shift at once and ends it")
+	# MIGRATED (Direction B2.2a): this is shift 2, so the evening's choice comes between the summary and the next shift.
+	check(desk.handle_key(KEY_ENTER) and not il.visible, "desk interlude: Enter on the summary still leaves it at once and ends it")
+	check(desk.handle_key(KEY_2) and not il.visible, "desk interlude: not behind the evening's answer")
+	desk._answered_at = -9999.0  # the double-click guard, _test_desk_night
+	check(desk.handle_key(KEY_ENTER) and desk.sim.day == day + 1 and not il.visible, "desk interlude: the evening and the next shift stay without the robot")
 	# The tallest summary (cited stranger + Mira's lines): the card keeps its fixed size, so the strip stays clear.
 	desk.sim = play(9, "approve_all", _all("comply"), true)
 	desk._show_summary()
@@ -11609,6 +11692,790 @@ func _test_desk_consent() -> void:
 	await process_frame
 
 
+## Direction B2.3a, the forged stamp: the Board reads an APPROVE, nothing happens to the citizen. Every reader of
+## ShiftSim.history is asked what it makes of one.
+func _forge_run(day: int, trust := 3) -> ShiftSim:
+	var sim := ShiftSim.new(content, 7)
+	sim.day = day - 1
+	sim.tracks["trust"] = trust
+	sim.start_shift()
+	return sim
+
+
+func _test_forge_sim() -> void:
+	var f: Dictionary = content["tracks"]["forge"]
+	var need := int(f["trust_min"])
+	check(not _forge_run(4, need - 1).forge_ready and _forge_run(4, need).forge_ready and _forge_run(4, 10).forge_ready, "forge: on the desk from Trust %d" % need)
+	var moved_line := content.duplicate(true)
+	moved_line["tracks"]["forge"]["trust_min"] = 0
+	var early := ShiftSim.new(moved_line, 7)
+	early.start_shift()
+	check(early.forge_ready, "forge: the threshold is the data's")
+	var without := _forge_run(4, 0)
+	var before := [without.scores.duplicate(), without.tracks.duplicate()]
+	check(without.decide(without.cases[0], "forge").is_empty() and without.history.is_empty() and [without.scores, without.tracks] == before, "forge: without the stamp nothing happens")
+	# Found and lost are said once each, on the shift it changes; the Trust of a day's own stamps counts from the next.
+	var sim := _forge_run(4, need)
+	check(sim.forge_notice() == f["found"], "forge: the shift it comes says so")
+	sim.tracks["trust"] = 0
+	check(sim.forge_ready, "forge: it stays the whole shift")
+	sim.start_shift()
+	check(not sim.forge_ready and sim.forge_notice() == f["lost"], "forge: gone the next shift, and said")
+	sim.start_shift()
+	check(sim.forge_notice() == "", "forge: said once")
+	check(not ShiftSim.new(content, 7).forge_ready, "forge: a new run starts without it")
+	# Every file of shifts 2-7 forged: what the Board sees moves, nothing else does.
+	var ok := true
+	var kinds := {"named": 0, "consent": 0, "cited": 0, "fatal": 0}
+	for day in range(2, SLICE_DAYS + 1):
+		sim = _forge_run(day)
+		var years: Dictionary = sim.named_years.duplicate()
+		var strangers := 0
+		for c: Dictionary in sim.cases:
+			var was: Dictionary = sim.scores.duplicate()
+			var tracks: Dictionary = sim.tracks.duplicate()
+			var consent := bool(c.get("consent", false))
+			var right := consent or Rules.correct_verdict(c, sim.shift["rules"]) == "approve"
+			var cites := sim.citations_on_day(day)
+			var e := sim.decide(c, "forge")
+			was["compliance"] += 0 if consent else sim.compliance_delta("approve", "approve" if right else "deny")
+			tracks["suspicion"] = mini(int(tracks["suspicion"]) + int(f["tracks"]["suspicion"]), 10)
+			if not right and cites < int(content["tracks"]["citation_max"]):
+				tracks["favor"] = maxi(int(tracks["favor"]) + int(content["tracks"]["citation"]["favor"]), 0)
+			var at := "shift %d %s" % [day, c["name"]]
+			ok = _check_soft(sim.scores == was, "%s: only compliance moves (%s, want %s)" % [at, sim.scores, was]) and ok
+			ok = _check_soft(sim.tracks == tracks, "%s: Suspicion rises, a citation still costs Favor" % at) and ok
+			ok = _check_soft(e["forged"] and e["verdict"] == "approve" and e["cited"] == not right and not e["killed"] and not e["spared"] and e["years_before"] == e["years_after"], "%s: the entry reads APPROVE, and no years moved" % at) and ok
+			ok = _check_soft(sim.citation(e).is_empty() == right, "%s: the slip is an approval's" % at) and ok
+			var want := String(f["consent"])
+			if c["named"]:
+				want = String(f["named"])
+			elif not consent:
+				var pool: Array = f["after"]["years" if day >= 5 else "credits"]
+				want = String(pool[strangers % pool.size()])
+				strangers += 1
+			ok = _check_soft(sim.consequence_line(e) == want.replace("{name}", c["name"]), "%s: its own line" % at) and ok
+			kinds["named"] += int(c["named"])
+			kinds["consent"] += int(consent)
+			kinds["cited"] += int(not right)
+			kinds["fatal"] += int(sim.approval_kills(c))
+		var all := sim.cases.size()
+		ok = _check_soft(sim.named_years == years and sim.years_spent() == 0.0 and sim.commission_earned == 0.0, "shift %d: nobody pays and nobody is paid" % day) and ok
+		ok = _check_soft(sim.shift_summary()[0].contains("%d of %d" % [all, all]), "shift %d: the Board counts them as approved" % day) and ok
+		ok = _check_soft(sim.named_summary_line("mira") == String(f["named_summary"]).replace("{name}", "Mira Calder"), "shift %d: Mira's line" % day) and ok
+		var idle := ShiftSim.new(content, 7)
+		idle.day = day - 1
+		idle.start_shift()
+		ok = _check_soft(sim.glass_peek_line() == idle.glass_peek_line() and sim.glass_denied_line() == "", "shift %d: the Glass has nothing to show of it" % day) and ok
+		var roll := sim.roll_call()
+		ok = _check_soft((roll["lines"] as Array).is_empty() and roll["title"] == content["endings"]["roll_call"]["title_none"], "shift %d: no name on the roll call" % day) and ok
+		ok = _check_soft(sim.recap()[0] == String(content["endings"]["recap"]["files_forged"]).replace("{approved}", str(all)).replace("{forged}", str(all)).replace("{denied}", "0"), "shift %d: the record says how many" % day) and ok
+	check(ok, "forge: every kind of file, shifts 2-7")
+	check(kinds.values().min() > 0, "forge: the sweep met every kind of file (%s)" % kinds)
+	# Beside real stamps: the Glass and the turns of the lines skip it.
+	sim = _forge_run(4)
+	var plain: Array = sim.cases.filter(func(c: Dictionary) -> bool: return not c["named"] and not bool(c.get("consent", false)) and String(c.get("cameo", "")) == "")
+	sim.decide(plain[0], "approve")
+	var real := sim.consequence_line(sim.history.back())
+	sim.decide(plain[1], "forge")
+	check(sim.glass_peek_line() == real and sim.glass_yesterday_cue("approved") == "", "forge: a look shows the last approval that happened")
+	check((sim.roll_call()["lines"] as Array).size() == 1, "forge: the roll call lists the real one alone")
+	var turn := _forge_run(4)
+	var asked := {}
+	for c: Dictionary in turn.cases:
+		if bool(c.get("consent", false)):
+			asked = c
+	turn.decide(asked, "forge")
+	var again := asked.duplicate(true)
+	again["id"] = "again"
+	turn.decide(again, "approve")
+	check(turn.consequence_line(turn.history.back()) == String(content["citizens"]["consent"]["after"]["approve"]).replace("{name}", asked["name"]), "forge: a consent file's next real approval still has the first line")
+	# The pledge is the Board's: forged approvals keep it.
+	var pledge := _forge_run(3)
+	pledge.directive_log.append({"day": 2, "directive": content["tracks"]["quota"]["directive"], "option": content["tracks"]["quota"]["option"], "defied": false})
+	for c: Dictionary in pledge.cases:
+		pledge.decide(c, "forge")
+	check(pledge.quota_judged() and pledge.quota_met(), "forge: the quota counts forged approvals")
+	# "The files before it had already gone through" is untrue once one of them was forged early.
+	var turned := _late_change_run(_late_change_seed(), 5, "fudge")
+	var had := turned.late_change_line()
+	var first_deny := turned.history.filter(func(h: Dictionary) -> bool: return h["verdict"] == "deny")[0] as Dictionary
+	for forged_on: int in [2, int(first_deny["day"])]:
+		var marked: Dictionary = turned.history.filter(func(h: Dictionary) -> bool: return int(h["day"]) == forged_on and h["verdict"] == "approve")[0]
+		var real_place := turned.history.duplicate()
+		marked["forged"] = true
+		if forged_on != 2:  # before the first DENY, whatever order the shift had
+			turned.history.erase(marked)
+			turned.history.insert(turned.history.find(first_deny), marked)
+		check(had != "" and turned.late_change_line() == "", "forge: no late-change line once a file before the first DENY was forged (shift %d)" % forged_on)
+		marked.erase("forged")
+		turned.history = real_place
+		check(turned.late_change_line() == had, "forge: and it is back without the forgery (shift %d)" % forged_on)
+	# A forgery leaves the last denial's news in the Glass.
+	var after_deny := _forge_run(4)
+	after_deny.decide(plain[0], "deny")
+	var news := after_deny.glass_denied_line()
+	after_deny.decide(plain[1], "forge")
+	check(news != "" and after_deny.glass_denied_line() == news, "forge: the Glass still tells of the last denial")
+	# Words: nothing about years or lives while the desk still says credits.
+	var soft := RegEx.create_from_string("(?i)\\b(year|years|life|lives|die|died|dead|death)\\b")
+	var loose: Array = (f["after"]["credits"] + [f["found"], f["lost"], f["consent"], f["named"], f["named_summary"]]).filter(func(l: String) -> bool: return soft.search(l) != null)
+	check(loose.is_empty(), "forge: no line gives the reveal away (%s)" % [loose])
+
+
+func _test_desk_forge() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.set_process(false)
+	desk._title_screen.begin_button.pressed.emit()
+	var f: Dictionary = content["tracks"]["forge"]
+	var was_large: bool = GameSettings.large_text
+	var open := func(day: int, trust: int) -> void:
+		desk.sim = ShiftSim.new(content, 7)
+		desk.sim.day = day - 1
+		desk.sim.tracks["trust"] = trust
+		desk._show_intro()
+	open.call(4, int(f["trust_min"]) - 1)
+	desk._begin_cases()
+	for i in 3:
+		await process_frame
+	var slot: Vector2 = desk._file_slot.size
+	check(not desk._forge.visible and not desk.handle_key(KEY_F) and desk.sim.history.is_empty() and desk.shown_consequence() == "", "desk forge: no third stamp below the Trust it takes")
+	desk._stamp("forge")
+	check(desk.sim.history.is_empty(), "desk forge: and no way round the button")
+	open.call(4, int(f["trust_min"]))
+	check(not desk.handle_key(KEY_F) and desk.sim.history.is_empty(), "desk forge: F does nothing under a card")
+	desk._begin_cases()
+	check(desk.shown_consequence() == f["found"] and desk._forge.text == f["button"], "desk forge: the desk says it has come")
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		desk._apply_settings()
+		for i in 3:
+			await process_frame
+		var fits: bool = desk._file_slot.size.is_equal_approx(slot) and desk._stamps_row.size.x <= desk._file_slot.size.x + 0.5
+		for b: Button in [desk._approve, desk._deny, desk._forge]:
+			var words: float = b.get_theme_font("font").get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, b.get_theme_font_size("font_size")).x
+			fits = fits and b.is_visible_in_tree() and words + 8.0 <= b.size.x and is_equal_approx(b.size.y, desk._approve.size.y)
+		check(fits, "desk forge: three stamps fit the row two had, the file keeps its size (%s text)" % ("large" if large else "normal"))
+	GameSettings.large_text = was_large
+	desk._apply_settings()
+	# A late press was meant for the file that approved itself.
+	desk._late_stamp = 0.1
+	desk.handle_key(KEY_F)
+	check(desk.sim.history.is_empty(), "desk forge: F just after a file approved itself does nothing")
+	desk._late_stamp = 0.0
+	var at := 0
+	var clock: float = desk.sim.scores["clock"]
+	var shown := true
+	while desk.case_index < desk.sim.cases.size():
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		shown = _check_soft(desk.handle_key(KEY_F) and desk.sim.history.size() == at + 1 and desk.sim.history.back()["forged"], "file %d: F forges it" % (at + 1)) and shown
+		at += 1
+		shown = _check_soft(desk._stamp_mark.text == desk.sim.stamp_mark("approve") and desk._stamp_mark.get_theme_color("font_color") == desk.C_GOOD, "file %d: the mark is APPROVE's own" % at) and shown
+		shown = _check_soft(not desk._ageing and desk.shown_consequence() == desk.sim.consequence_line(desk.sim.history.back()), "file %d: its line, and no face ages" % at) and shown
+		if desk._tick_tween:
+			desk._tick_tween.custom_step(10.0)
+		shown = _check_soft(desk.ghost_years() == {} or String(desk._ghost_text.text).contains(desk._years_bb(c)), "file %d: the years on it stand still" % at) and shown
+	check(shown and at == desk.sim.cases.size(), "desk forge: F stamps every file of a shift")
+	check(desk.sim.scores["clock"] == clock and desk.shown_clock_tick() == "", "desk forge: no pay")
+	check(desk._track_objects["suspicion"].target > 0, "desk forge: the chair comes closer")
+	_last_beat(desk)
+	check(desk._overlay.visible and not desk.handle_key(KEY_F), "desk forge: the directive still comes, and F does nothing under it")
+	# A pre-stamped file takes no stamp at all.
+	desk.sim = ShiftSim.new(content, 7)
+	desk.sim.day = 3
+	desk.sim.tracks["trust"] = 9
+	desk.sim.named_years["mira"] = 0.0
+	desk._show_intro()
+	desk._begin_cases()
+	while not desk.sim.is_concluded(desk.sim.cases[desk.case_index]):
+		desk.handle_key(KEY_D)
+	var stamped: int = desk.sim.history.size()
+	desk.handle_key(KEY_F)
+	desk._stamp("forge")
+	check(desk.sim.history.size() == stamped, "desk forge: a concluded file cannot be forged")
+	# While Mira's face ages, F brings the next file instead of stamping it unread.
+	open.call(4, 9)
+	desk._begin_cases()
+	while not desk.sim.cases[desk.case_index]["named"]:
+		desk.handle_key(KEY_D)
+	desk.handle_key(KEY_A)
+	stamped = desk.sim.history.size()
+	check(desk._ageing and desk.case_index < desk.sim.cases.size(), "desk forge: her face ages after a real approval, with files left")
+	desk._input(_key_event(KEY_F))
+	check(not desk._ageing and desk.sim.history.size() == stamped, "desk forge: F then ends the ageing, it stamps nothing")
+	# The word about the stamp outlives a pre-stamped first file.
+	open.call(4, 9)
+	desk.sim.named_years["mira"] = 0.0
+	desk.sim.cases = desk.sim.cases.filter(func(c: Dictionary) -> bool: return c["named"]) + desk.sim.cases.filter(func(c: Dictionary) -> bool: return not c["named"])
+	desk._begin_cases()
+	desk._conclude_current()
+	check(desk.case_index == 1 and desk.shown_consequence() == f["found"], "desk forge: a pre-stamped first file leaves the word about it")
+	desk.sim.tracks["trust"] = 0
+	desk._show_intro()
+	desk._begin_cases()
+	check(not desk._forge.visible and desk.shown_consequence() == f["lost"], "desk forge: the desk says it is gone")
+	open.call(4, 9)
+	desk._start_over()
+	check(not desk._forge.visible and not desk.sim.forge_ready and desk._approve.custom_minimum_size.x == desk.STAMP_SIZE.x, "desk forge: Start over takes it away")
+	await _settle()
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	frame.queue_free()
+	await process_frame
+
+
+## A sim on shift `day` where the inspector comes after `after` files (Direction B2.4); shift `day` - 1 left no files.
+func _audit_run(day: int, after := 2) -> ShiftSim:
+	var sim := _forge_run(day)
+	sim.audit_after = after
+	return sim
+
+
+## Stamps today's files with `verdict` until the inspector is here.
+func _to_audit(sim: ShiftSim, verdict: String) -> void:
+	for c: Dictionary in sim.cases:
+		if sim.audit_waits():
+			return
+		sim.decide(c, Rules.correct_verdict(c, sim.shift["rules"]) if verdict == "right" else verdict)
+
+
+## Direction B2.4: audits in the sim. The balance values (audit.json) are pinned here on purpose.
+func _test_audit_sim() -> void:
+	var a: Dictionary = content["audit"]
+	var soft := RegEx.create_from_string("(?i)\\b(years?|life|lives|lived|die[sd]?|dead|death|dying)\\b")
+	var early: Array = [a["title"], a["file"], a["open"], a["back"], a["wrong_approval"], a["wrong_denial"], a["forged"]["credits"], a["forged_all"], a["forged_none"], a["remember"]] + a["clean"] + (a["warn"] as Dictionary).values()
+	check(early.filter(func(l: Variant) -> bool: return l is String and soft.search(l) != null).is_empty(), "audit: no early line gives the reveal away")
+	check(float(a["odds"]) == 0.1 and float(a["cost"]) == 1.0 and int(a["shifts"]) == 2 and int(a["after"]) == 2, "audit: one point of Suspicion is one chance in ten, a find costs a year, two shifts of files")
+
+	# When: never without Suspicion, never on shift 1, about odds x Suspicion otherwise, always between two files.
+	var ok := true
+	for suspicion: int in [0, 3, 10]:
+		var came := 0
+		for s in 400:
+			var sim := ShiftSim.new(content, s)
+			sim.day = 1 + s % (SLICE_DAYS - 1)
+			sim.tracks["suspicion"] = suspicion
+			sim.start_shift()
+			came += 1 if sim.audit_after > 0 else 0
+			ok = ok and (sim.audit_after == 0 or (sim.audit_after >= int(a["after"]) and sim.audit_after < sim.cases.size()))
+		var want := 40.0 * suspicion
+		ok = _check_soft((came == int(want)) if suspicion in [0, 10] else absf(came - want) < 40.0, "Suspicion %d: %d of 400 shifts, want about %.0f" % [suspicion, came, want]) and ok
+	var first := ShiftSim.new(content, 3)
+	first.tracks["suspicion"] = 10
+	first.start_shift()
+	check(ok and first.audit_after == 0 and first.audit_warning() == "", "audit: the chair decides how often, never on shift 1, never after the last file")
+	# Same seed, same stamps, same audit; and the deal is the one a clerk nobody watches gets.
+	var runs: Array[ShiftSim] = []
+	for suspicion: int in [10, 10, 0]:
+		var sim := ShiftSim.new(content, 11)
+		for d in 3:
+			sim.start_shift()
+			sim.tracks["suspicion"] = suspicion
+			for c: Dictionary in sim.cases:
+				sim.open_audit()
+				sim.decide(c, "deny")
+			sim.choose_directive("fudge")
+			sim.end_shift()
+		runs.append(sim)
+	check(runs[0].audit_log == runs[1].audit_log and runs[0].audit_log.size() == 2, "audit: deterministic per seed")
+	check(runs[0].history.map(func(h: Dictionary) -> String: return h["case"] + h["name"] + h["request"]) == runs[2].history.map(func(h: Dictionary) -> String: return h["case"] + h["name"] + h["request"]) and runs[0].rng.state == runs[2].rng.state, "audit: it never moves the deal")
+
+	# What it finds. A file in order costs nothing, whatever the chair does.
+	var sim := _audit_run(4)
+	check(sim.open_audit().is_empty() and sim.audit_file().is_empty(), "audit: nobody waits before the files are handled")
+	_to_audit(sim, "right")
+	var was := [sim.scores.duplicate(), sim.tracks.duplicate(), sim.named_years.duplicate()]
+	var asked := sim.audit_file()
+	check(sim.audit_waits() and sim.history.size() == 2 and not asked.is_empty() and is_same(asked, sim.audit_file()), "audit: after its file count he asks for one stamp, and does not change his mind")
+	var found := sim.open_audit()
+	check(found["result"] == "clean" and [sim.scores, sim.tracks, sim.named_years] == was and sim.audit_answer(found) == [a["clean"][0]], "audit: a file in order costs nothing")
+	check(not sim.audit_waits() and sim.open_audit().is_empty() and sim.audit_log.size() == 1, "audit: once a shift")
+	check(not sim.audit_pool().has(asked) and sim.audit_pool().size() == 1, "audit: no file is read twice")
+	# A stamp against the rules, both ways.
+	for verdict: String in ["approve", "deny"]:
+		sim = _audit_run(4)
+		for c: Dictionary in sim.cases:
+			var right := Rules.correct_verdict(c, sim.shift["rules"])
+			if right != verdict and not bool(c.get("consent", false)) and not c["named"] and sim.history.is_empty():
+				sim.decide(c, verdict)
+		sim.audit_after = 1
+		was = [sim.scores.duplicate(), sim.tracks.duplicate()]
+		found = sim.open_audit()
+		was[0]["clock"] = snappedf(float(was[0]["clock"]) - 1.0, 0.01)
+		check(found["result"] == "wrong" and [sim.scores, sim.tracks] == was and sim.audit_answer(found)[0] == String(a["wrong_approval" if verdict == "approve" else "wrong_denial"]).replace("{n}", "20 CC"), "audit: a wrong %s costs a year and nothing else (%s)" % [verdict, sim.audit_answer(found)])
+	# A caught forgery: the clerk pays, then the citizen does after all, and still gets nothing.
+	ok = true
+	for day in range(3, SLICE_DAYS + 1):
+		sim = _audit_run(day)
+		_to_audit(sim, "forge")
+		var file := sim.audit_file()
+		var left := float(file["years_before"])
+		var price := minf(float(Content.request_by_id(content, file["request"])["years_cost"]), left)
+		was = [sim.scores.duplicate(), sim.commission_earned]
+		found = sim.open_audit()
+		was[0]["clock"] = snappedf(float(was[0]["clock"]) - 1.0, 0.01)
+		ok = _check_soft(found["result"] == "forged" and [sim.scores, sim.commission_earned] == was, "shift %d: the clerk pays a year, nobody is paid" % day) and ok
+		ok = _check_soft(is_equal_approx(float(found["price"]), price) and is_equal_approx(sim.years_spent(), price), "shift %d: the citizen pays the price" % day) and ok
+		var said := "\n".join(sim.audit_answer(found))
+		ok = _check_soft(said.contains(file["name"]) and said.contains(sim.clock_amount(price)) and not said.contains("{"), "shift %d: by name (%s)" % [day, said]) and ok
+		var roll := sim.roll_call()
+		ok = _check_soft((roll["lines"] as Array).size() == (0 if file["named"] else 1), "shift %d: the roll call lists them now" % day) and ok
+		ok = _check_soft(sim.glass_peek_line() != "" and sim._glass_approved_entry().is_empty(), "shift %d: the Glass still has nothing good to show of it" % day) and ok
+	check(ok, "audit: a caught forgery, shifts 3-7")
+
+	# Mira: her forged file of yesterday is caught while today's still waits, with years to spare and with none.
+	for left: float in [9.0, 0.4]:
+		sim = _forge_run(4)
+		sim.named_years["mira"] = left
+		sim.start_shift()
+		var hers: Dictionary = sim.cases.filter(func(c: Dictionary) -> bool: return c["named"])[0]
+		var others: Array = sim.cases.filter(func(c: Dictionary) -> bool: return not c["named"])
+		sim.history.append({"day": 4, "case": "old", "name": "Mira Calder", "verdict": "approve", "correct": "approve", "delta": {}, "request": "sun_lamp" if not Content.request_by_id(content, "sun_lamp").is_empty() else String(hers["request"]["id"]),
+			"named": true, "citizen": "mira", "district": 3, "cameo": "", "cited": false, "broken": [], "killed": false, "spared": false, "auto": false, "consent": false, "forged": true, "years_before": left, "years_after": left, "tracks": {}})
+		var pips := sim.vitality_pips(hers, left)
+		sim.decide(others[0], "deny")
+		sim.audit_after = 1
+		sim._audit_file = sim.history[0]
+		found = sim.open_audit()
+		var now := float(sim.named_years["mira"])
+		check(is_equal_approx(now, maxf(left - float(found["price"]), 0.0)) and hers["years_left"] == now and bool(found["gone"]) == (left < 1.0), "audit: Mira pays out of what she has now, and today's file shows it (%.1f -> %.1f)" % [left, now])
+		check(sim.is_concluded(hers) == (left < 1.0) and (left < 1.0 or sim.vitality_pips(hers, now) < pips), "audit: her bar or her file says so")
+		if left < 1.0:
+			check(sim.audit_answer(found).back() == "It was all Mira Calder had. Status: Concluded.", "audit: and when it was all she had (%s)" % [sim.audit_answer(found)])
+			sim.conclude(hers)
+			check(sim.named_fate_line("mira") == String(content["endings"]["recap"]["named_fate"]["gone"]).replace("{name}", "Mira Calder").replace("{glass}", sim.glass_noun()), "audit: the ending knows she is gone")
+	# Caught on the shift she was forged or denied: her end-of-shift line must not have her waiting at home.
+	sim = _audit_run(4)
+	sim.named_years["mira"] = 0.4
+	var her_file: Dictionary = sim.cases.filter(func(c: Dictionary) -> bool: return c["named"])[0]
+	her_file["years_left"] = 0.4
+	sim.decide(her_file, "forge")
+	sim.audit_after = 1
+	sim.open_audit()
+	check(sim.named_summary_line("mira").contains("asleep when they took her out"), "audit: the end card tells of her death, not of waiting (%s)" % sim.named_summary_line("mira"))
+
+	# She has spent it all since: there is nothing left to take, and the card does not name a price of nothing.
+	sim = _audit_run(6)
+	her_file = sim.cases.filter(func(c: Dictionary) -> bool: return c["named"])[0]
+	sim.decide(her_file, "forge")
+	sim.named_years["mira"] = 0.0
+	sim.audit_after = 1
+	found = sim.open_audit()
+	check(found["price"] == 0.0 and not found["gone"] and sim.audit_answer(found) == [String(a["forged_none"]).replace("{n}", "1 year").replace("{name}", "Mira Calder")], "audit: nothing left to collect (%s)" % [sim.audit_answer(found)])
+	# A night at home promises one more day only if an audit could not break that; the end card names a fine.
+	for row: Array in [[0, true], [1, true], [6, false]]:  # home moves the chair back by one, so 1 is nobody
+		sim = _forge_run(3, 0)
+		sim.choose_directive("fudge")
+		sim.end_shift()
+		sim.scores["clock"] = 1.6
+		sim.tracks["suspicion"] = row[0]
+		sim.choose_night("home")
+		check(sim.night_answer().has(content["night"]["rested_saved"]) == row[1], "audit: 'enough for one more day' at Suspicion %d: %s" % row)
+	sim = _audit_run(4)
+	_to_audit(sim, "forge")
+	sim.open_audit()
+	sim.end_shift()
+	check(sim.clock_summary_lines()[0].contains("costs and fines 20 CC"), "audit: the end card names the fine (%s)" % sim.clock_summary_lines()[0])
+
+	# Never: a file that approved itself, a pre-stamped one, one older than yesterday, a dead clerk's.
+	sim = _audit_run(4)
+	for i in 2:
+		sim.decide(sim.cases[i], "approve", true)
+	check(sim.audit_pool().is_empty() and not sim.audit_waits() and sim.open_audit().is_empty(), "audit: nobody stamped a file that approved itself")
+	sim = _audit_run(4)
+	_to_audit(sim, "right")
+	sim.start_shift()
+	check(sim.audit_pool().size() == 2, "audit: yesterday's stamps count")
+	sim.start_shift()
+	check(sim.audit_pool().is_empty(), "audit: older ones are forgotten")
+	sim = _audit_run(4)
+	_to_audit(sim, "forge")
+	sim.scores["clock"] = 0.0
+	check(not sim.audit_waits() and sim.open_audit().is_empty(), "audit: nobody audits a dead clerk")
+	# Near 0 it ends the run, cleanly.
+	for day: int in [4, 6]:
+		sim = _audit_run(day)
+		_to_audit(sim, "forge")
+		sim.scores["clock"] = 0.6
+		found = sim.open_audit()
+		check(sim.clock_empty() and sim.is_finished() and sim.ending()["id"] == "empty_desk" and is_equal_approx(found["took"], 0.6) and not sim.audit_waits(), "audit: with 0.6 years left it takes those and the run is over (shift %d)" % day)
+		check(sim.audit_answer(found).back().contains("Concluded: you."), "audit: and says so (%s)" % sim.audit_answer(found).back())
+
+	# The warning: said beforehand, in the day's words, louder when the chair is near, only when it could happen.
+	sim = _audit_run(4)
+	_to_audit(sim, "right")
+	sim.tracks["suspicion"] = 0
+	sim.tracks["trust"] = 0
+	sim.start_shift()
+	check(sim.audit_warning() == "", "audit: no warning without Suspicion")
+	sim.tracks["suspicion"] = 1
+	sim.forge_ready = false
+	check(sim.audit_warning() == "The inspector may open one of your files today, old or new. A wrong stamp costs you 20 CC.", "audit: shift 5's card still speaks of credits (%s)" % sim.audit_warning())
+	sim.tracks["suspicion"] = 6
+	sim.history[0]["forged"] = true
+	sim.scores["clock"] = 1.0
+	check(sim.audit_warning() == "The inspector will probably open one of your files today, old or new. A wrong or forged stamp costs you everything you have left.", "audit: near, with a forgery in the pile and a last year (%s)" % sim.audit_warning())
+	var bare := content.duplicate(true)
+	bare.erase("audit")
+	sim = ShiftSim.new(bare, 7)
+	sim.tracks["suspicion"] = 10
+	sim.start_shift()
+	sim.start_shift()
+	check(sim.audit_after == 0 and sim.audit_warning() == "", "audit: without data/audit.json there are none")
+
+
+## Direction B2.4: what audits do to people who forge. The floors of the other sweeps now hold with audits on.
+func _test_audit_players() -> void:
+	const RUNS := 40
+	var stay := [["comply"], ["comply"], ["comply"], ["comply"], ["comply"], ["comply"], ["comply"]]
+	var base := {"stamps": "rules", "slip": 0.0, "cares_from": 0, "peek": 0.0, "directives": stay, "consent_deny": true}
+	for row: Array in [["home", true, 0.1, 0.0, 0.25], ["meet", true, 0.4, 0.05, 0.7], ["home", false, 0.0, 0.0, 0.0], ["meet", false, 0.0, 0.0, 0.0]]:  # [night, forges, least share caught, least and most share dead]
+		var persona := base.duplicate(true)
+		persona.merge({"night": row[0], "forge": row[1]})
+		var caught := 0
+		var dead := 0
+		for s in RUNS:
+			var r := PlausiblePlayer.run(content, s, persona, 5000 + s)
+			caught += 1 if int(r["caught"]) > 0 else 0
+			dead += 1 if r["ending"] == "empty_desk" else 0
+		print("  measured: rule-follower, %s every night, forging %s -> caught in %d, dead in %d of %d" % [row[0], row[1], caught, dead, RUNS])
+		check(caught >= RUNS * float(row[2]) and (row[1] or caught == 0), "audit players: %s, forging %s: caught in %d of %d" % [row[0], row[1], caught, RUNS])
+		check(dead >= RUNS * float(row[3]) and dead <= RUNS * float(row[4]), "audit players: %s, forging %s: dead in %d of %d" % [row[0], row[1], dead, RUNS])
+
+
+## Direction B2.4: the audit card on the desk, by keys, at both text sizes.
+func _test_desk_audit() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.set_process(false)
+	desk._title_screen.begin_button.pressed.emit()
+	var a: Dictionary = content["audit"]
+	var was_large: bool = GameSettings.large_text
+	var fits := true
+	var told := true
+	for day in range(2, SLICE_DAYS + 1):
+		for verdict: Key in [KEY_F, KEY_A, KEY_D]:
+			for clock: float in [9.0, 0.6]:
+				desk.sim = ShiftSim.new(content, 7)
+				desk.sim.day = day - 1
+				desk.sim.tracks = {"favor": 1, "trust": 9, "suspicion": 9}
+				# Yesterday's file, so the intro warns.
+				desk.sim.history.append({"day": day - 1, "case": "old", "name": "Old Name", "verdict": "deny", "auto": false, "forged": true, "named": false, "citizen": "", "cited": false, "audited": true})
+				desk.sim.history.append(desk.sim.history[0].duplicate())
+				desk.sim.history[1].erase("audited")
+				desk._show_intro()
+				desk.sim.audit_after = 2
+				for large: bool in ([false, true] if verdict == KEY_F and clock == 9.0 else []):
+					GameSettings.large_text = large
+					desk._apply_settings()
+					for i in 3:
+						await process_frame
+					fits = _large_card_ok(desk, "intro with a warning") and fits
+				told = _check_soft(desk.shown_card().contains(desk.sim.audit_warning()) and desk.sim.audit_warning() != "", "shift %d: the intro warns" % day) and told
+				desk.sim.history.clear()
+				desk._begin_cases()
+				desk.handle_key(verdict)
+				told = _check_soft(not desk._overlay.visible and not desk._approve.disabled, "shift %d: the first file as ever" % day) and told
+				desk.handle_key(verdict)
+				var what := "shift %d, key %s, clock %.1f" % [day, OS.get_keycode_string(verdict), clock]
+				told = _check_soft(not desk._overlay.visible and desk._approve.disabled and not desk.handle_key(KEY_A), what + ": the stamped file leaves first, nothing can be pressed") and told
+				desk.sim.scores["clock"] = clock
+				desk._update_status()
+				desk._hide_clock_tick()
+				desk._ghost_tween.custom_step(10.0)
+				var file: Dictionary = desk.sim.audit_file()
+				told = _check_soft(desk._overlay.visible and desk.shown_card().contains(desk.sim.audit_file_line(file)), what + ": whose file, and which stamp") and told
+				desk._burn_fuse(9999.0)
+				desk.handle_key(KEY_ENTER)
+				told = _check_soft(desk.sim.history.size() == 2 and desk.sim.audit_log.is_empty(), what + ": no fuse burns, and a press at once opens nothing") and told
+				for k: Key in [KEY_A, KEY_D, KEY_F, KEY_G, KEY_1]:
+					told = _check_soft(not desk.handle_key(k), what + ": %s does nothing here" % OS.get_keycode_string(k)) and told
+				desk._answered_at = -9999.0
+				desk.handle_key(KEY_ENTER)
+				told = _check_soft(desk.sim.audit_log.size() == 1, what + ": handed over") and told
+				if desk.sim.audit_log.is_empty():
+					continue
+				var found: Dictionary = desk.sim.audit_log[0]
+				told = _check_soft(desk.shown_consequence() == "", what + ": the last stamp's line is gone, it may be untrue now") and told
+				var card: String = desk.shown_card()
+				told = _check_soft(desk.sim.audit_answer(found).all(func(l: String) -> bool: return card.contains(l)), what + ": the answer shows") and told
+				told = _check_soft((desk.shown_clock_tick() != "") == (found["result"] != "clean"), what + ": the clock shows what it took (%s)" % desk.shown_clock_tick()) and told
+				for large: bool in [false, true]:
+					GameSettings.large_text = large
+					desk._apply_settings()
+					for i in 3:
+						await process_frame
+					fits = _large_card_ok(desk, "audit answer") and fits
+				desk._answered_at = -9999.0
+				var over: bool = desk.sim.clock_empty()
+				desk.handle_key(KEY_ENTER)
+				if over:
+					told = _check_soft(desk._ending_button != null and desk._overlay.visible and desk.shown_card().contains("The Empty Desk") and not desk.handle_key(KEY_A) and desk.sim.history.size() == 2, what + ": the run ends on its ending card") and told
+				else:
+					told = _check_soft(not desk._overlay.visible and desk.case_index == 2 and desk.sim.history.size() == 2, what + ": then the third file") and told
+					if not desk.sim.is_concluded(desk.sim.cases[2]):
+						desk._card_tween.custom_step(5.0)
+						told = _check_soft(desk.sim.fuse_burning() and desk.handle_key(KEY_D) and desk.sim.history.size() == 3 and not desk._overlay.visible, what + ": which burns and takes a stamp") and told
+	# Skipping her ageing face right before an audit brings no file back; the end card with a fine fits.
+	desk.sim = ShiftSim.new(content, 7)
+	desk.sim.day = 3
+	desk.sim.tracks["suspicion"] = 5
+	desk._show_intro()
+	desk._begin_cases()
+	while not desk.sim.cases[desk.case_index]["named"]:
+		desk.handle_key(KEY_D)
+	desk.sim.audit_after = desk.case_index + 1
+	desk.handle_key(KEY_A)
+	desk._input(_key_event(KEY_D))
+	check(not desk._ageing and desk._file_card.modulate.a == 0.0 and desk.shown_file() == "" and not desk._overlay.visible, "desk audit: skipping the ageing brings the stamped file back nowhere")
+	desk._ghost_tween.custom_step(10.0)
+	check(desk._overlay.visible and desk.shown_card().contains(a["title"]), "desk audit: and then the inspector comes")
+	for day in range(2, SLICE_DAYS + 1):
+		desk.sim = ShiftSim.new(content, 7)
+		desk.sim.day = day - 1
+		desk.sim.tracks["trust"] = 9
+		desk._show_intro()
+		desk.sim.audit_after = 2
+		for c: Dictionary in desk.sim.cases:
+			desk.sim.open_audit()
+			desk.sim.decide(c, "forge")
+		desk._begin_cases()
+		desk._show_directive()
+		desk._directive_chosen("comply")
+		for large: bool in [false, true]:
+			GameSettings.large_text = large
+			desk._apply_settings()
+			for i in 3:
+				await process_frame
+			fits = _large_card_ok(desk, "summary") and fits
+	check(told, "desk audit: every shift, forged, approved and denied files, alive and dying")
+	check(fits, "desk audit: the cards fit at both text sizes")
+	desk._start_over()
+	check(desk.sim.audit_log.is_empty() and desk.sim.audit_after == 0 and not desk.sim.audit_waits(), "desk audit: Start over forgets it")
+	GameSettings.large_text = was_large
+	desk._apply_settings()
+	await _settle()
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	frame.queue_free()
+	await process_frame
+
+
+## Direction B2.2a: where the clerk goes tonight, in the sim. The balance values (night.json) are pinned here on purpose.
+func _test_night_sim() -> void:
+	var data: Dictionary = content["night"]
+	var opts: Array = data["options"]
+	check(opts.map(func(o: Dictionary) -> String: return o["id"]) == ["review", "home", "meet"], "night: review, home, and last the one that can be missing (no key ever changes its meaning)")
+	var by_id := {}
+	var data_ok := true
+	var years_words := RegEx.create_from_string("(?i)\\b(years?|life|lives|lived|die[sd]?|dead|death|dying|unstamped|resistance)\\b")
+	for o: Dictionary in opts:
+		by_id[o["id"]] = o
+		for k: String in o.get("tracks", {}):
+			data_ok = data_ok and content["tracks"]["start"].has(k) and int(o["tracks"][k]) == o["tracks"][k]
+		data_ok = data_ok and years_words.search(String(o["label"])) == null
+		for d in range(int(data["first"]), SLICE_DAYS):
+			var line := String(o["after"].get(str(d), o.get("first_time", "") if d == int(data["first"]) else ""))
+			data_ok = _check_soft(line != "" and line.split(" ").size() <= 24 and (d >= 5 or years_words.search(line) == null), "night: %s has a short line for shift %d, no years words early (%s)" % [o["id"], d, line]) and data_ok
+	check(data_ok, "night: every option has a line for every evening it can be chosen, and moves known tracks by whole numbers")
+	var rest := float(by_id["home"]["rest"])
+	check(rest > 0.0 and rest < float(content["shifts"]["scoring"]["clock_drain"]), "night: home gives back less than a shift takes")
+
+	# An evening of its own, set up by hand: shift 2, before the directive's answer.
+	var evening := func(clock: float, trust: int, answer := "comply", shift_no := 2) -> ShiftSim:
+		var s := ShiftSim.new(content, 7)
+		s.day = shift_no - 1
+		s.start_shift()
+		s.choose_directive(answer)
+		s.end_shift()
+		s.scores["clock"] = clock
+		s.tracks = {"favor": 4, "trust": trust, "suspicion": 4}
+		return s
+	var ids := func(s: ShiftSim) -> Array:
+		return s.night_options().map(func(o: Dictionary) -> String: return o["id"])
+
+	# What each does, once, and nothing else.
+	var sim: ShiftSim = evening.call(6.0, 1)
+	check(ids.call(sim) == ["review", "home", "meet"], "night: with a chalk line under the desk there are three ways to go")
+	check(sim.night_label(by_id["review"]) == by_id["review"]["label"] and sim.night_label(by_id["home"]).ends_with("(gives you 10 CC)") and sim.night_label(by_id["meet"]).ends_with("(costs you 10 CC)"), "night: what an evening does to the clock is said beforehand, in the words of the day (%s / %s)" % [sim.night_label(by_id["home"]), sim.night_label(by_id["meet"])])
+	var before: Dictionary = sim.scores.duplicate()
+	var dice: int = sim.rng.state
+	sim.choose_night("review")
+	check(sim.tracks == {"favor": 5, "trust": 0, "suspicion": 4} and int(sim.scores["conscience"]) == int(before["conscience"]) - 1 and sim.scores["clock"] == 6.0, "night: the review pins and costs conscience and trust (%s)" % sim.tracks)
+	check(sim.night_options().is_empty() and sim.choose_night("home").is_empty() and sim.scores["clock"] == 6.0 and sim.night_log.size() == 1, "night: one evening is spent once")
+	sim = evening.call(6.0, 1)
+	var lost := sim.clock_drained()
+	sim.choose_night("home")
+	check(sim.tracks == {"favor": 4, "trust": 1, "suspicion": 3} and is_equal_approx(sim.scores["clock"], 6.5) and sim.scores["conscience"] == before["conscience"], "night: home gives the clock a little and moves the chair back")
+	check(is_equal_approx(sim.clock_drained(), lost), "night: rest never slows the music down (clock_drained)")
+	sim = evening.call(6.0, 1)
+	sim.choose_night("meet")
+	check(sim.tracks == {"favor": 4, "trust": 2, "suspicion": 5} and is_equal_approx(sim.scores["clock"], 5.5) and sim.scores["conscience"] == before["conscience"], "night: the chalk costs sleep, wins trust and brings the chair closer")
+	check(sim.rng.state == dice, "night: an evening rolls no dice, so tomorrow's files are the same")
+	check(sim.choose_night("nowhere").is_empty() and evening.call(6.0, 0).choose_night("meet").is_empty(), "night: an option that is not offered cannot be chosen")
+
+	# Home never lifts the clock above max_clock and never lowers a fuller one.
+	for row: Array in [[9.8, 10.0], [9.98, 9.98], [10.0, 10.0], [13.2, 13.2]]:  # 9.98: too little left to show is nothing
+		sim = evening.call(row[0], 0)
+		var label := sim.night_label(by_id["home"])
+		sim.choose_night("home")
+		var none: bool = row[0] == row[1]
+		check(is_equal_approx(sim.scores["clock"], row[1]) and label.contains("gives you") != none and (sim.night_answer()[1] == data["rested_full"]) == none, "night: home at %.1f years ends at %.1f, and says so (%s)" % [row[0], row[1], sim.night_answer()])
+
+	# The chalk needs an invitation and the sleep to spend; a night never kills.
+	check(ids.call(evening.call(6.0, 0)) == ["review", "home"] and evening.call(6.0, 0).night_tired_line() == "", "night: no chalk, no word about it")
+	for clock: float in [0.3, 0.5]:
+		sim = evening.call(clock, 3)
+		check(ids.call(sim) == ["review", "home"] and sim.night_tired_line() == data["tired"], "night: at %.1f years the chalk is out of reach, and the card says why" % clock)
+	check(ids.call(evening.call(0.51, 3)).has("meet"), "night: just enough sleep left to go")
+
+	# Evenings with nothing to choose.
+	check(evening.call(6.0, 3, "comply", 1).night_options().is_empty(), "night: none on the first evening")
+	check(evening.call(0.0, 3).night_options().is_empty(), "night: none for a dead clerk")
+	check(evening.call(6.0, 3, "comply", SLICE_DAYS).night_options().is_empty(), "night: none after the last shift")
+	check(evening.call(6.0, 3, "comply", 4).night_options().is_empty() and evening.call(6.0, 3, "fudge", 4).night_options().is_empty() and ids.call(evening.call(6.0, 3, "refuse", 4)).size() == 3, "night: working late or reading the archive takes the evening, going home does not")
+	sim = evening.call(6.0, 3)
+	sim.start_shift()
+	check(sim.night_options().is_empty() and sim.night_answer().is_empty(), "night: not in the middle of a shift, and yesterday's answer is gone")
+	# The answer: this shift's own line, and the warning when what is left will not cover tomorrow.
+	sim = evening.call(6.0, 3)
+	check(sim.night_answer().is_empty(), "night: no answer before the choice")
+	sim.choose_night("meet")
+	check(sim.night_answer().size() == 1 and sim.night_answer()[0] == by_id["meet"]["first_time"], "night: the first time at the laundry has its own words")
+	sim = evening.call(6.0, 3, "comply", 5)
+	sim.choose_night("meet")
+	check(sim.night_answer()[0] == by_id["meet"]["first_time"], "night: also when it comes late")
+	sim = evening.call(6.0, 3, "comply", 5)
+	sim.night_log.append({"day": 3, "night": "meet", "rest": 0.0, "tracks": {}})
+	sim.choose_night("meet")
+	check(sim.night_answer()[0] == by_id["meet"]["after"]["5"], "night: later the answer is that evening's line")
+	# The summary has just said tomorrow is the last day: a night that changes that says so.
+	for row: Array in [[1.6, true], [1.75, true], [1.2, false], [4.0, false]]:
+		sim = evening.call(row[0], 0)
+		sim.tracks["suspicion"] = 0  # MIGRATED (Direction B2.4, logged): with Suspicion left an audit could break the promise (_test_audit_sim)
+		sim.choose_night("home")
+		check(sim.night_answer().has(data["rested_saved"]) == row[1], "night: home at %.2f years, enough for one more day: %s" % row)
+	sim = evening.call(2.0, 3)
+	sim.choose_night("meet")
+	check(sim.night_answer().back() == content["shifts"]["summary"]["clock"]["credits"]["low"], "night: a night out that leaves too little for tomorrow says so")
+	var bare := content.duplicate(true)
+	bare.erase("night")
+	sim = ShiftSim.new(bare, 7)
+	sim.day = 1
+	sim.start_shift()
+	sim.end_shift()
+	check(sim.night_options().is_empty() and sim.choose_night("home").is_empty() and sim.night_title() == "", "night: without data/night.json there is no night card")
+
+
+## Direction B2.2a: the people of tests/plausible_player.gd with an evening habit. Home and the chalk leave every
+## persona's ending in reach; Board reviews every night may cost the Caretaker theirs (intended, panel 2026-12-26), no one else's.
+func _test_night_players() -> void:
+	const RUNS := 40
+	for key: String in PlausiblePlayer.PERSONAS:
+		var ending := key.trim_prefix("plausible_")
+		for night: String in ["home", "meet", "review"]:
+			var persona: Dictionary = (PlausiblePlayer.PERSONAS[key] as Dictionary).duplicate(true)
+			persona["night"] = night
+			var hits := 0
+			var deaths := 0
+			for s in RUNS:
+				var r: Dictionary = PlausiblePlayer.run(content, s, persona, 5000 + s)
+				hits += 1 if r["ending"] == ending else 0
+				deaths += 1 if r["ending"] == "empty_desk" else 0
+			print("  measured: %s, %s every night -> %s on %d of %d (dead %d)" % [key, night, ending, hits, RUNS, deaths])
+			check(hits * 2 >= RUNS or (night == "review" and ending == "caretaker" and hits > 0), "night players: %s, %s every night, still ends %s on half the seeds (%d of %d)" % [key, night, ending, hits, RUNS])
+
+
+## Direction B2.2a: the night card on the desk, both text sizes, by keys; no key ever leaves the clerk stuck.
+func _test_desk_night() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.set_process(false)
+	desk._title_screen.begin_button.pressed.emit()
+	var was_large: bool = GameSettings.large_text
+	var data: Dictionary = content["night"]
+	# To shift `day`'s summary with this Trust and clock.
+	var to_summary := func(day: int, trust: int, clock: float) -> void:
+		desk.sim = ShiftSim.new(content, 7)
+		desk.sim.day = day - 1
+		desk._show_intro()
+		desk._begin_cases()
+		desk._show_directive()
+		desk._directive_chosen("refuse")
+		desk.sim.tracks["trust"] = trust
+		desk.sim.scores["clock"] = clock
+		desk._show_summary()
+	var fits := true
+	var told := true
+	for day in range(2, SLICE_DAYS):
+		for row: Array in [[0, 6.0, 2], [3, 6.0, 3], [3, 0.5, 2], [3, 11.0, 3]]:
+			for pick in int(row[2]):
+				to_summary.call(day, row[0], row[1])
+				var what := "desk night: shift %d, trust %d, clock %.1f, key %d" % [day, row[0], row[1], pick + 1]
+				told = _check_soft(desk._overlay_buttons.get_child_count() == 1 and desk._overlay_buttons.get_child(0).text.begins_with(data["leave"]), what + ": the summary leads to the evening") and told
+				desk.handle_key(KEY_ENTER)
+				for large: bool in [false, true]:
+					GameSettings.large_text = large
+					desk._apply_settings()
+					for i in 3:
+						await process_frame
+					fits = _large_card_ok(desk, "night card") and fits
+				var card: String = desk.shown_card()
+				told = _check_soft(card.contains(data["title"]) and card.contains(data["tired"]) == (row[1] == 0.5) and desk._overlay_buttons.get_child_count() == int(row[2]), what + ": the title and its ways to go") and told
+				# Enter alone, a stamp key, or the key of a missing option does nothing.
+				for k: Key in [KEY_ENTER, KEY_A, KEY_D, KEY_G, KEY_4] + ([KEY_3] if int(row[2]) == 2 else []):
+					told = _check_soft(not desk.handle_key(k) and desk.sim.day == day and desk.sim.night_log.is_empty(), what + ": %s does nothing here" % OS.get_keycode_string(k)) and told
+				told = _check_soft(desk.handle_key([KEY_1, KEY_2, KEY_3][pick]) and desk.sim.night_log.size() == 1 and desk.sim.night_log[0]["night"] == data["options"][pick]["id"], what + ": goes where it says") and told
+				for large: bool in [false, true]:
+					GameSettings.large_text = large
+					desk._apply_settings()
+					for i in 3:
+						await process_frame
+					fits = _large_card_ok(desk, "night answer") and fits
+				card = desk.shown_card()
+				told = _check_soft(desk.sim.night_answer().all(func(l: String) -> bool: return card.contains(l)) and not desk.sim.night_answer().is_empty(), what + ": the answer shows") and told
+				desk._answered_at = Time.get_ticks_msec()
+				desk.handle_key(KEY_ENTER)
+				told = _check_soft(desk.sim.day == day and desk.shown_card() == card, what + ": a press right on the choice's heels does not skip the answer") and told
+				desk._answered_at = -9999.0
+				told = _check_soft(desk.handle_key(KEY_ENTER) and desk.sim.day == day + 1 and desk._overlay.visible, what + ": then the next shift") and told
+	check(told, "desk night: every key on every evening leads on to the next shift, and only the offered ones choose")
+	check(fits, "desk night: the card and its answer fit at both text sizes")
+	# The clock counts what the night did; the robot and the hush stay behind the summary.
+	to_summary.call(2, 3, 6.0)
+	desk.handle_key(KEY_ENTER)
+	check(not desk._interlude.is_open and not desk._lounge.ducked and desk._dim.visible, "desk night: the robot is behind the summary only")
+	desk.handle_key(KEY_3)
+	check(desk.shown_clock_tick() == "-10 CC", "desk night: the clock shows what the night cost (%s)" % desk.shown_clock_tick())
+	var stale: Array = desk.sim.night_log.duplicate()
+	desk._night_chosen("home")
+	check(desk.sim.night_log == stale, "desk night: a second press changes nothing")
+	# Shift 1 and a night of overtime go straight on.
+	to_summary.call(1, 3, 6.0)
+	check(desk._overlay_buttons.get_child(0).text == desk.NEXT_TEXT and desk.handle_key(KEY_ENTER) and desk.sim.day == 2, "desk night: shift 1 has no evening to choose")
+	desk._start_over()
+	check(desk.sim.night_log.is_empty() and desk.sim.rested == 0.0 and desk.sim.night_options().is_empty(), "desk night: Start over forgets every night")
+	GameSettings.large_text = was_large
+	desk._apply_settings()
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	frame.queue_free()
+	await process_frame
+
+
 ## Every line a file that approved itself can lead to is true: nobody signed, stamped or chose it (Direction B1.3b).
 func _test_auto_words() -> void:
 	var lines: Array[String] = []
@@ -11624,6 +12491,9 @@ func _test_auto_words() -> void:
 	lines.append_array([content["tracks"]["quota"]["hit_line"], content["tracks"]["quota"]["missed_line"]])
 	for sign: Dictionary in content["tracks"]["signs"].values():
 		lines.append_array(sign.values())
+	for o: Dictionary in content["night"]["options"]:
+		lines.append_array(o["after"].values())
+		lines.append(String(o.get("first_time", "")))
 	var e: Dictionary = content["endings"]
 	lines.append(String(e["recap"]["files"]))
 	lines.append(String(e["recap"]["late_change"]["line"]))
@@ -11751,6 +12621,7 @@ func _test_desk_file_timer() -> void:
 		if desk._overlay.visible:
 			desk.finish_typing()
 			desk._burn_fuse(1.0)
+			desk._answered_at = -9999.0  # MIGRATED (Direction B2.2a): this loop is faster than the double-click guard
 			desk.handle_key(KEY_1 if desk._overlay_buttons.get_child_count() > 1 else KEY_ENTER)
 		elif desk._conclude_tween != null:
 			desk._conclude_current()
@@ -12808,8 +13679,9 @@ func _test_demo_mode() -> void:
 			_play_shift_by_keys(desk, verdict)
 			check(desk.shown_card().contains(desk.sim.summary_title()), "%s: shift %d's summary" % [what, day])
 			var label: String = desk._overlay_buttons.get_child(0).text
-			check(label == ("Clock out  (Enter)" if day == 3 else "Next shift  (Enter)"), "%s: shift %d's button is '%s'" % [what, day, label])
-			desk.handle_key(KEY_ENTER)
+			# MIGRATED (Direction B2.2a): shift 2 is the first evening with a choice; the demo's last shift has none.
+			check(label == ["Next shift  (Enter)", "Leave the desk  (Enter)", "Clock out  (Enter)"][day - 1], "%s: shift %d's button is '%s'" % [what, day, label])
+			_leave_by_keys(desk)
 		var shown: String = desk.shown_card()
 		check(shown.contains(String(demo["title"])) and (demo["lines"] as Array).all(func(l: String) -> bool: return shown.contains(l)), "%s: the demo card shows its words" % what)
 		check(desk.sim.day == 3 and not desk.sim.is_finished() and desk._overlay.visible and desk._dim.visible, "%s: still shift 3" % what)
@@ -12842,7 +13714,7 @@ func _test_demo_mode() -> void:
 		if day == 3:
 			desk.sim.scores["clock"] = 1.0
 		_play_shift_by_keys(desk, KEY_D)
-		desk.handle_key(KEY_ENTER)
+		_leave_by_keys(desk)
 	check(desk.sim.day == 3 and desk.sim.clock_empty() and desk.shown_card().contains(String(demo["title"])) and desk.shown_card().contains("your replacement") and not desk.shown_card().contains("your next shift") and not desk._roll_text.visible, "demo on: dying on shift 3 still ends on the demo card")
 	desk._start_over()
 	DemoMode.forced = false
@@ -12850,7 +13722,7 @@ func _test_demo_mode() -> void:
 		check(desk.sim.day == day, "demo off: shift %d is reached" % day)
 		_keep_clerk_alive(desk.sim)  # no file is stamped here, so the drain would end the run before shift 7
 		_play_shift_by_keys(desk, KEY_D)
-		desk.handle_key(KEY_ENTER)
+		_leave_by_keys(desk)
 	check(desk._ending_sky.visible and desk._roll_text.visible and desk.sim.is_finished(), "demo off: day 7 leads to the ending")
 	desk._show_intro()
 	desk._heartbeat.stop()
@@ -12873,6 +13745,15 @@ func _play_shift_by_keys(desk: Control, verdict: Key) -> void:
 	if desk._overlay_buttons.get_child_count() > 1:
 		desk.handle_key(KEY_1)
 	else:
+		desk.handle_key(KEY_ENTER)
+
+
+## From a shift's summary to the next card: Enter, and a night at home when there is one to choose (Direction B2.2a).
+func _leave_by_keys(desk: Control) -> void:
+	desk.handle_key(KEY_ENTER)
+	if not desk.sim.night_options().is_empty():
+		desk.handle_key(KEY_2)
+		desk._answered_at = -9999.0  # the double-click guard, _test_desk_night
 		desk.handle_key(KEY_ENTER)
 
 

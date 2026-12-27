@@ -2,6 +2,21 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-27 — merged dev → main (3839 checks passing; web version played automatically to an ending, no errors)
+
+### You choose a side in the evening, and it can catch up with you
+- "Where do you go tonight?" After most shifts: the Board's review (there is cake), home, or wherever the chalk leads.
+- If the people behind the chalk trust you, you find a third stamp under your desk. It prints APPROVED, takes no years and pays you nothing, but the citizen never gets what they asked for.
+- New tonight: audits. The closer the inspector's chair, the likelier you are asked for a file you stamped. A wrong or forged one costs you a year of your own life on the spot, and a forged citizen pays after all.
+- A paid look into the city no longer repeats a line you have just read.
+- Sound has still not been judged by ears.
+
+### Panel summary (full notes: docs/panel/2026-12-27.md)
+- SIMULATED playtest (one computer-played run, not a human verdict): "the forgery catch is the best moment in the game", but no inspector came before shift 5, so the warning felt like a bluff. Shifts 1 and part of 6 were bored.
+- Decided for you: audits come twice as often as first estimated, because at the lower odds a forger was hardly ever caught.
+- Weak spot: the Board's side is still safe and dull. The next gate checks it.
+- Next: the place of the secret meeting, hidden in a file, so more players find the other side.
+
 ## 2026-12-26 — merged dev → main (3599 checks passing; web version played automatically to an ending, no errors)
 
 ### Two sides start keeping score of you

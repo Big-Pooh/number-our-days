@@ -18,6 +18,10 @@ const DISSENT := ["refuse", "fudge"]
 ##               "Too few" is a line of their own, LINE_MIN..LINE_MAX years, drawn once a run.
 ##   peek        chance per shift of looking into the Glass
 ##   timeout     (optional) chance per file of not stamping it in time, so it approves itself (B1.3a)
+##   night       (optional) where they go every evening there is a choice (data/night.json id), home when it is not
+##               offered (Direction B2.2a); without it the night is never chosen, as before
+##   forge       (optional) true: every approval is a forged one while the forged stamp is on the desk (B2.3a)
+##   consent_deny  (optional) true: they turn down everyone who knew the price (it earns Unstamped Trust)
 ##   directives  per shift, the options they could live with; one is picked at random
 const PERSONAS := {
 	"plausible_whistleblower": {  # careful on paper, curious at the Glass; no directive here earns truth, so only looking can (QA 12-15)
@@ -48,14 +52,14 @@ const LINE_MAX := 12
 
 ## Plays a whole run and returns {"ending", "slips" (files stamped against their intent), "spared" (files
 ## the rules allowed but they denied on purpose), "peeks", "directives" (option ids),
-## "timeouts" (files that approved themselves), "day" (last shift played),
+## "timeouts" (files that approved themselves), "audits" and "caught" (audits that found something; B2.4), "day" (last shift played),
 ## "unknown" (option ids the shift's directive does not have), "scores"}.
 static func run(content: Dictionary, sim_seed: int, persona: Dictionary, player_seed: int) -> Dictionary:
 	var sim := ShiftSim.new(content, sim_seed)
 	var dice := RandomNumberGenerator.new()
 	dice.seed = player_seed
 	var line := dice.randi_range(LINE_MIN, LINE_MAX)
-	var out := {"slips": 0, "spared": 0, "peeks": 0, "timeouts": 0, "directives": [], "unknown": 0}
+	var out := {"slips": 0, "spared": 0, "peeks": 0, "timeouts": 0, "audits": 0, "caught": 0, "directives": [], "unknown": 0}
 	while true:
 		sim.start_shift()
 		if dice.randf() < float(persona["peek"]) and sim.peek_glass():
@@ -63,6 +67,11 @@ static func run(content: Dictionary, sim_seed: int, persona: Dictionary, player_
 		if sim.clock_empty():
 			break  # that look took the clerk's last years: the Empty Desk, mid-shift
 		for c: Dictionary in sim.cases:
+			if not sim.open_audit().is_empty():  # between two files, as on the desk (Direction B2.4)
+				out["audits"] += 1
+				out["caught"] += 0 if sim.audit_log.back()["result"] == "clean" else 1
+				if sim.clock_empty():
+					break
 			if sim.is_concluded(c):
 				sim.conclude(c)
 				continue
@@ -70,6 +79,8 @@ static func run(content: Dictionary, sim_seed: int, persona: Dictionary, player_
 			if String(persona["stamps"]) == "approve_all":
 				meant = "approve"
 			elif String(persona["stamps"]) == "deny_all":
+				meant = "deny"
+			elif bool(c.get("consent", false)) and bool(persona.get("consent_deny", false)):
 				meant = "deny"
 			elif meant == "approve" and _cares(sim, persona) and sim.years_after(c, "approve") < float(line):
 				meant = "deny"
@@ -83,13 +94,17 @@ static func run(content: Dictionary, sim_seed: int, persona: Dictionary, player_
 			if dice.randf() < float(persona["slip"]):
 				meant = "deny" if meant == "approve" else "approve"
 				out["slips"] += 1
-			sim.decide(c, meant)
+			sim.decide(c, "forge" if meant == "approve" and bool(persona.get("forge", false)) and sim.forge_ready else meant)
+		if sim.clock_empty():
+			break  # an audit took them, mid-shift
 		var options: Array = persona["directives"][sim.day - 1]
 		var pick := String(options[dice.randi_range(0, options.size() - 1)])
 		if sim.choose_directive(pick).is_empty():
 			out["unknown"] += 1
 		out["directives"].append(pick)
 		sim.end_shift()
+		if persona.has("night") and sim.choose_night(String(persona["night"])).is_empty():
+			sim.choose_night("home")
 		if sim.is_finished():
 			break
 	out["ending"] = String(sim.ending()["id"])
