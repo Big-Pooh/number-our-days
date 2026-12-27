@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Right after an approval, a look into the City View no longer repeats the line already under that file. It shows someone you approved before that, or the city going about its day.
 - "Where do you go tonight?" From shift 2, most evenings are yours to spend: the Board's evening review (there is cake), home, or, if someone has chalked under your desk, wherever the chalk leads. Rest gives a little back to your account, the chalk costs sleep, and each has its own scene every evening. The people who watch you notice where you went.
 - You can now see who is watching you, without a single number. The Board's pins on your lapel, a flower somebody chalks under your desk line by line, and the inspector's chair, which comes closer. Each moves when you give it a reason to; the first time, one line says what changed. Turning down someone who asked knowing the price finally leaves a mark.
 - The Board keeps an opinion of you, and so does someone else. Three things are now counted in secret: how much the Board favours you, whether the other side trusts you, and how closely you are watched. For now only words show it: a citation says when it made "the Board think less of you". Nothing depends on them yet.
