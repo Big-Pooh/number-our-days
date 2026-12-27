@@ -1741,7 +1741,9 @@ func _conclude_current() -> void:
 	_touch_file()  # belt: the departing file always reads today's words
 	_stop_swap_type()
 	var old_text := String(_file_text.text)
-	_show_consequence(sim.consequence_line(sim.conclude(c)))  # nobody stamped it: clears the line
+	var line := sim.consequence_line(sim.conclude(c))  # nobody stamped it: clears the line
+	if case_index > 0 or line != "":  # but the shift's first file leaves the word about the third stamp (_begin_cases)
+		_show_consequence(line)
 	_play_stamp("concluded", old_text, 1.0, true)
 	_file_mark.visible = false
 	case_index += 1

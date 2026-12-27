@@ -12,7 +12,7 @@
     "trust_min": 3,
     "tracks": {"suspicion": 1},
     "button": "FORGE  (F)",
-    "found": "Taped under your desk: a third stamp. It prints APPROVED, and takes nothing.",
+    "found": "Taped under your desk: a third stamp. It prints APPROVED, takes nothing, and sends nothing.",
     "lost": "The tape under your desk is empty. They have taken their stamp back.",
     "after": {
       "credits": [
@@ -20,13 +20,13 @@
         "{name} goes home, humming, to wait for something nobody will send."
       ],
       "years": [
-        "{name} keeps every year. The Board's copy says APPROVED.",
-        "{name} waits by the door for something nobody will send. They have years."
+        "{name} keeps what is left. The Board's copy says APPROVED.",
+        "{name} waits by the door for something nobody will send. You know why. They don't."
       ]
     },
     "consent": "{name} had said yes. You only pretended to.",
     "named": "{name} thanked you twice. What she asked for will never come.",
-    "named_summary": "{name} left smiling. What she asked for will never come."
+    "named_summary": "{name} went home to wait for what she asked for. She thinks it is only late."
   },
   "citation": {"favor": -1},
   "citation_max": 2,

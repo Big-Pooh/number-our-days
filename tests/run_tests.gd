@@ -11759,7 +11759,7 @@ func _test_forge_sim() -> void:
 		var all := sim.cases.size()
 		ok = _check_soft(sim.named_years == years and sim.years_spent() == 0.0 and sim.commission_earned == 0.0, "shift %d: nobody pays and nobody is paid" % day) and ok
 		ok = _check_soft(sim.shift_summary()[0].contains("%d of %d" % [all, all]), "shift %d: the Board counts them as approved" % day) and ok
-		ok = _check_soft(sim.named_summary_line("mira") in ["", String(f["named_summary"]).replace("{name}", "Mira Calder")], "shift %d: Mira's line" % day) and ok
+		ok = _check_soft(sim.named_summary_line("mira") == String(f["named_summary"]).replace("{name}", "Mira Calder"), "shift %d: Mira's line" % day) and ok
 		var idle := ShiftSim.new(content, 7)
 		idle.day = day - 1
 		idle.start_shift()
@@ -11796,11 +11796,24 @@ func _test_forge_sim() -> void:
 	# "The files before it had already gone through" is untrue once one of them was forged early.
 	var turned := _late_change_run(_late_change_seed(), 5, "fudge")
 	var had := turned.late_change_line()
-	for h: Dictionary in turned.history:
-		if int(h["day"]) == 2 and h["verdict"] == "approve":
-			h["forged"] = true
-			break
-	check(had != "" and turned.late_change_line() == "", "forge: no late-change line for a clerk who forged early")
+	var first_deny := turned.history.filter(func(h: Dictionary) -> bool: return h["verdict"] == "deny")[0] as Dictionary
+	for forged_on: int in [2, int(first_deny["day"])]:
+		var marked: Dictionary = turned.history.filter(func(h: Dictionary) -> bool: return int(h["day"]) == forged_on and h["verdict"] == "approve")[0]
+		var real_place := turned.history.duplicate()
+		marked["forged"] = true
+		if forged_on != 2:  # before the first DENY, whatever order the shift had
+			turned.history.erase(marked)
+			turned.history.insert(turned.history.find(first_deny), marked)
+		check(had != "" and turned.late_change_line() == "", "forge: no late-change line once a file before the first DENY was forged (shift %d)" % forged_on)
+		marked.erase("forged")
+		turned.history = real_place
+		check(turned.late_change_line() == had, "forge: and it is back without the forgery (shift %d)" % forged_on)
+	# A forgery leaves the last denial's news in the Glass.
+	var after_deny := _forge_run(4)
+	after_deny.decide(plain[0], "deny")
+	var news := after_deny.glass_denied_line()
+	after_deny.decide(plain[1], "forge")
+	check(news != "" and after_deny.glass_denied_line() == news, "forge: the Glass still tells of the last denial")
 	# Words: nothing about years or lives while the desk still says credits.
 	var soft := RegEx.create_from_string("(?i)\\b(year|years|life|lives|die|died|dead|death)\\b")
 	var loose: Array = (f["after"]["credits"] + [f["found"], f["lost"], f["consent"], f["named"], f["named_summary"]]).filter(func(l: String) -> bool: return soft.search(l) != null)
@@ -11857,11 +11870,10 @@ func _test_desk_forge() -> void:
 	var shown := true
 	while desk.case_index < desk.sim.cases.size():
 		var c: Dictionary = desk.sim.cases[desk.case_index]
-		var years: String = desk.shown_file()
 		shown = _check_soft(desk.handle_key(KEY_F) and desk.sim.history.size() == at + 1 and desk.sim.history.back()["forged"], "file %d: F forges it" % (at + 1)) and shown
 		at += 1
 		shown = _check_soft(desk._stamp_mark.text == desk.sim.stamp_mark("approve") and desk._stamp_mark.get_theme_color("font_color") == desk.C_GOOD, "file %d: the mark is APPROVE's own" % at) and shown
-		shown = _check_soft(not desk._ageing and desk.shown_consequence() == desk.sim.consequence_line(desk.sim.history.back()) and years != "", "file %d: its line, and no face ages" % at) and shown
+		shown = _check_soft(not desk._ageing and desk.shown_consequence() == desk.sim.consequence_line(desk.sim.history.back()), "file %d: its line, and no face ages" % at) and shown
 		if desk._tick_tween:
 			desk._tick_tween.custom_step(10.0)
 		shown = _check_soft(desk.ghost_years() == {} or String(desk._ghost_text.text).contains(desk._years_bb(c)), "file %d: the years on it stand still" % at) and shown
@@ -11889,11 +11901,17 @@ func _test_desk_forge() -> void:
 	while not desk.sim.cases[desk.case_index]["named"]:
 		desk.handle_key(KEY_D)
 	desk.handle_key(KEY_A)
-	if desk.case_index < desk.sim.cases.size():
-		stamped = desk.sim.history.size()
-		check(desk._ageing, "desk forge: her face ages after a real approval")
-		desk._input(_key_event(KEY_F))
-		check(not desk._ageing and desk.sim.history.size() == stamped, "desk forge: F then ends the ageing, it stamps nothing")
+	stamped = desk.sim.history.size()
+	check(desk._ageing and desk.case_index < desk.sim.cases.size(), "desk forge: her face ages after a real approval, with files left")
+	desk._input(_key_event(KEY_F))
+	check(not desk._ageing and desk.sim.history.size() == stamped, "desk forge: F then ends the ageing, it stamps nothing")
+	# The word about the stamp outlives a pre-stamped first file.
+	open.call(4, 9)
+	desk.sim.named_years["mira"] = 0.0
+	desk.sim.cases = desk.sim.cases.filter(func(c: Dictionary) -> bool: return c["named"]) + desk.sim.cases.filter(func(c: Dictionary) -> bool: return not c["named"])
+	desk._begin_cases()
+	desk._conclude_current()
+	check(desk.case_index == 1 and desk.shown_consequence() == f["found"], "desk forge: a pre-stamped first file leaves the word about it")
 	desk.sim.tracks["trust"] = 0
 	desk._show_intro()
 	desk._begin_cases()

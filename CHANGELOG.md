@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- A third stamp. If the people behind the chalk trust you enough, you find it taped under your desk: FORGE (F). It prints APPROVED and the Board believes it, but no years are taken, you are not paid, and what the citizen asked for never comes. The inspector's chair moves closer each time. Lose their trust and the stamp is gone the next morning.
 - Right after an approval, a look into the City View no longer repeats the line already under that file. It shows someone you approved before that, or the city going about its day.
 - "Where do you go tonight?" From shift 2, most evenings are yours to spend: the Board's evening review (there is cake), home, or, if someone has chalked under your desk, wherever the chalk leads. Rest gives a little back to your account, the chalk costs sleep, and each has its own scene every evening. The people who watch you notice where you went.
 - You can now see who is watching you, without a single number. The Board's pins on your lapel, a flower somebody chalks under your desk line by line, and the inspector's chair, which comes closer. Each moves when you give it a reason to; the first time, one line says what changed. Turning down someone who asked knowing the price finally leaves a mark.

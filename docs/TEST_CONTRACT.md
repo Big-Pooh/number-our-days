@@ -188,6 +188,9 @@ The item allows it; intent kept, none looser. A paid look never repeats the sent
 - Desk: `_test_desk_glass_vignette` and `_test_desk_glass_yesterday` stamp one more file before reading today's outcome, and check that a look at once does not repeat.
 No golden change.
 
+## Direction B2.3a: added checks (2026-12-27)
+Nothing migrated. New: `_test_forge_sim` (what every reader of the history makes of a forged file, shifts 2-7), `_test_desk_forge`; `_test_desk_consequence` measures the forged lines too. No golden change.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.

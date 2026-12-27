@@ -625,7 +625,7 @@ func _glass_denied_entry() -> Dictionary:
 		var h: Dictionary = history[i]
 		if int(h["day"]) < day - 1:
 			break
-		if bool(h.get("named", false)):
+		if bool(h.get("named", false)) or bool(h.get("forged", false)):  # nothing came of a forged one: no news to show
 			continue
 		return h if h["verdict"] == "deny" else {}
 	return {}
@@ -1437,10 +1437,9 @@ func late_change_line() -> String:
 	var through := int(lc["approved_through"])
 	var approved_on := {}
 	for h: Dictionary in history:  # in stamping order
-		if bool(h.get("forged", false)):  # it let nothing through; a clerk who forged that early had turned already
-			if int(h["day"]) <= through:
-				return ""
-		elif h["verdict"] == "approve":
+		if bool(h.get("forged", false)):  # it let nothing through: "the files before it had" would be untrue
+			return ""
+		if h["verdict"] == "approve":
 			approved_on[int(h["day"])] = true
 		elif h["verdict"] == "deny":
 			if int(h["day"]) <= through:
