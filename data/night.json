@@ -1,5 +1,5 @@
 {
-  "_doc": "Where do you go tonight? (Direction B2.2a): one card between a shift's summary and the next shift, no timer. first: the first shift with such a night; none after the last shift, for a dead clerk, or after a directive option with night_spent (directives.json). options, in button order (keys 1, 2, 3; the one that can be missing is last, so the others never change keys): deltas = score changes, tracks = changes to the hidden tracks, rest = years given back to the clerk's clock, never above max_clock (a fuller clock keeps what it has) and always less than scoring.clock_drain. trust_min: offered only from this much Trust on; an option whose deltas would empty the clock is not offered either, and `tired` says so. cost / gives: the end of a button ({n} = clock_amount); the hidden tracks are never spelled out there. after: the one line that answers the choice, by shift: no years, life or death words before shift 5, and nobody gives the other side a name. first_time (optional): instead of `after` on the run's first such evening, whatever the shift; the later lines may then assume that visit. rested / rested_full: what a night at home did to the clock; rested_saved follows when it lifted the clock above tomorrow's drain, because the summary had just warned of it.",
+  "_doc": "Where do you go tonight? (Direction B2.2a): one card between a shift's summary and the next shift, no timer. first: the first shift with such a night; none after the last shift, for a dead clerk, or after a directive option with night_spent (directives.json). options, in button order (keys 1, 2, 3; the one that can be missing is last, so the others never change keys): deltas = score changes, tracks = changes to the hidden tracks, rest = years given back to the clerk's clock, never above max_clock (a fuller clock keeps what it has) and always less than scoring.clock_drain. trust_min: offered only from this much Trust on, or with today's folded note in the pocket when by_note is set (then label_note, first_time_note and tired_note replace their namesakes); an option whose deltas would empty the clock is not offered either, and `tired` says so. cost / gives: the end of a button ({n} = clock_amount); the hidden tracks are never spelled out there. after: the one line that answers the choice, by shift: no years, life or death words before shift 5, and nobody gives the other side a name. first_time (optional): instead of `after` on the run's first such evening, whatever the shift; the later lines may then assume that visit. rested / rested_full: what a night at home did to the clock; rested_saved follows when it lifted the clock above tomorrow's drain, because the summary had just warned of it. caught: added once a run, at the first meet after an audit made a citizen pay for a forged stamp ({name}, {price}). note (B2.2b): on a shift with an evening that begins below the meet's trust_min, one stranger's file has something folded behind it: hidden, with the key that takes it, until the clerk does; then taken and one of texts, the next one each time in a run. A file that leaves takes its note along, and a note is good for that evening only. A text may only assume the ones before it, never a visit.",
   "first": 2,
   "max_clock": 10,
   "title": "Where do you go tonight?",
@@ -7,9 +7,20 @@
   "cost": "  (costs you {n})",
   "gives": "  (gives you {n})",
   "tired": "The chalk points somewhere. You are too tired to follow it.",
+  "tired_note": "It is a long walk to the laundry. You are too tired to go.",
   "rested": "Rest gives you back {n}.",
   "rested_saved": "That is enough for one more day.",
   "rested_full": "You were not tired. Rest gives you nothing back.",
+  "note": {
+    "district": 4,
+    "hidden": "Something is folded behind this page. Take it  (N)",
+    "taken": "In your pocket: \"{text}\"",
+    "texts": [
+      "The laundry in District 4. After the last tram. Bring chalk.",
+      "Same laundry, same hour. We left a light on.",
+      "Same laundry. The light is still on."
+    ]
+  },
   "options": [
     {"id": "review", "label": "The Board's evening review. There is cake.", "deltas": {"conscience": -1}, "tracks": {"favor": 1, "trust": -1},
       "after": {
@@ -27,8 +38,10 @@
         "5": "You count until you fall asleep. Not sheep.",
         "6": "Outside the dome, something small and lit is moving. You close the curtain."
       }},
-    {"id": "meet", "label": "Follow the chalk.", "trust_min": 1, "deltas": {"clock": -0.5}, "tracks": {"trust": 1, "suspicion": 1},
+    {"id": "meet", "label": "Follow the chalk.", "label_note": "The laundry in District 4. After the last tram.", "trust_min": 1, "by_note": true, "deltas": {"clock": -0.5}, "tracks": {"trust": 1, "suspicion": 1},
       "first_time": "The chalk leads to a laundry. Eleven people stop talking. Someone moves over to make room.",
+      "first_time_note": "The laundry is still lit. Eleven people stop talking. Someone moves over to make room.",
+      "caught": "They read out a list. {name} paid {price} after all, for nothing. Nobody looks at you.",
       "after": {
         "3": "They fold sheets and read out names. You know two of them from your desk. Nobody asks how.",
         "4": "A woman chalks a flower inside your cuff. \"So we know whose hand it was.\" She does not smile.",

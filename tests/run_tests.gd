@@ -202,6 +202,9 @@ func _run() -> void:
 	_test_night_sim()
 	_test_night_players()
 	await _test_desk_night()
+	_test_note_sim()
+	_test_note_players()
+	await _test_desk_note()
 	await _test_desk_consent()
 	await _test_desk_file_timer()
 	await _test_desk_timer_setting()
@@ -13746,6 +13749,244 @@ func _play_shift_by_keys(desk: Control, verdict: Key) -> void:
 		desk.handle_key(KEY_1)
 	else:
 		desk.handle_key(KEY_ENTER)
+
+
+## Direction B2.2b: a note folded behind a file is a second way to the meet, for the clerk who pockets it.
+func _test_note_sim() -> void:
+	var data: Dictionary = content["night"]
+	var note: Dictionary = data["note"]
+	var meet: Dictionary = data["options"][2]
+	var early := RegEx.create_from_string("(?i)\\b(years?|life|lives|lived|die[sd]?|dead|death|dying|unstamped|resistance)\\b")
+	for l: String in [note["hidden"], note["taken"], data["tired_note"], meet["label_note"], meet["first_time_note"], meet["caught"]] + note["texts"]:
+		check(l != "" and early.search(l) == null, "note: no years words, no names early (%s)" % l)
+	check(String(note["hidden"]).ends_with("(N)") and not note["texts"].any(func(l: String) -> bool: return String(note["hidden"]).contains(l)), "note: the file says how to take it, not what it says")
+
+	# The deal: one a shift for a clerk nobody has invited, on an ordinary file; nothing else moves.
+	var plain := content.duplicate(true)
+	plain["night"].erase("note")
+	var deal_ok := true
+	var same_ok := true
+	var dealt := 0
+	var near := 0
+	for s in 60:
+		var sim := ShiftSim.new(content, s)
+		var twin := ShiftSim.new(plain, s)
+		for d in range(1, SLICE_DAYS + 1):
+			sim.start_shift()
+			twin.start_shift()
+			same_ok = same_ok and sim.cases == twin.cases and sim.rng.state == twin.rng.state and twin.note_case == ""
+			var folded := sim.cases.filter(func(c: Dictionary) -> bool: return sim.note_line(c) != "")
+			deal_ok = deal_ok and folded.size() <= 1 and (folded.is_empty() or (d >= int(data["first"]) and d < SLICE_DAYS))
+			dealt += folded.size()
+			if folded.is_empty():
+				continue
+			var c: Dictionary = folded[0]
+			near += 1 if int(c["district"]) == int(note["district"]) else 0
+			deal_ok = deal_ok and sim.cases.find(c) >= 1 and not c["named"] and not c.has("consent") and String(c.get("cameo", "")) == "" and sim.note_line(c) == note["hidden"]
+	print("  measured: a folded note on %d of %d shifts with an evening, %d of them from the laundry's district" % [dealt, 60 * (SLICE_DAYS - 2), near])
+	check(deal_ok and dealt == 60 * (SLICE_DAYS - 2), "note: exactly one on every shift with an evening, never file 1, Mira, a consent file or a cameo (%d)" % dealt)
+	check(same_ok, "note: the files and the dice are what they are without it")
+
+	# A shift up to its evening, with this Trust; the note's file is met with `take`.
+	var evening := func(sim: ShiftSim, trust: int, take: bool, clock := 6.0) -> void:
+		sim.tracks["trust"] = trust
+		sim.start_shift()
+		for c: Dictionary in sim.cases:
+			sim.open_file(c)
+			if take:
+				sim.take_note(c)
+			sim.decide(c, "deny" if not c.has("consent") else "approve")
+		sim.choose_directive("fudge" if sim.day != 4 else "refuse")
+		sim.end_shift()
+		sim.scores["clock"] = clock
+	var ids := func(s: ShiftSim) -> Array:
+		return s.night_options().map(func(o: Dictionary) -> String: return o["id"])
+	for d in range(2, SLICE_DAYS):
+		for take: bool in [false, true]:
+			var sim := ShiftSim.new(content, 7)
+			sim.day = d - 1
+			evening.call(sim, 0, take)
+			check(ids.call(sim) == (["review", "home", "meet"] if take else ["review", "home"]) and sim.tracks["trust"] == 0, "note: shift %d, taken %s: the evening it opens (%s)" % [d, take, ids.call(sim)])
+			sim.choose_night("home")
+			sim.start_shift()
+			check(sim.note_text == "" and (sim.note_case != "") == (d + 1 < SLICE_DAYS), "note: shift %d: it was good for one evening" % d)
+	var sim := ShiftSim.new(content, 7)
+	sim.day = 1
+	evening.call(sim, 1, true)
+	check(sim.note_case == "" and sim.note_text == "" and sim.night_label(meet).begins_with(meet["label"]), "note: none for a clerk who has the chalk")
+	sim = ShiftSim.new(content, 7)
+	sim.day = 1
+	sim.start_shift()
+	var holder: Dictionary = sim.cases.filter(func(c: Dictionary) -> bool: return sim.note_line(c) != "")[0]
+	var before := [sim.scores.duplicate(), sim.tracks.duplicate(), sim.rng.state]
+	check(sim.cases.all(func(c: Dictionary) -> bool: return is_same(c, holder) or not sim.take_note(c)) and sim.note_text == "", "note: no other file has one")
+	check(sim.take_note(holder) and sim.note_line(holder).contains(note["texts"][0]) and not sim.take_note(holder) and sim.notes_taken == 1, "note: taken once, and then it can be read")
+	var left := ShiftSim.new(content, 7)
+	left.day = 1
+	left.start_shift()
+	for c: Dictionary in left.cases:
+		left.decide(c, "deny")
+	check(not left.cases.any(func(c: Dictionary) -> bool: return left.take_note(c)), "note: a file that has left took its note along")
+	check(before == [sim.scores, sim.tracks, sim.rng.state], "note: pocketing it moves nothing")
+	for k in 4:  # the next ones say something else, the last one stays
+		sim.start_shift()
+		holder = sim.cases.filter(func(c: Dictionary) -> bool: return sim.note_line(c) != "")[0]
+		sim.take_note(holder)
+		check(sim.note_text == note["texts"][mini(k + 1, note["texts"].size() - 1)], "note: number %d has its own words" % (k + 2))
+
+	# The evening's words, and what the laundry knows of a caught forgery.
+	sim = ShiftSim.new(content, 7)
+	sim.day = 1
+	evening.call(sim, 0, true, 0.5)
+	check(ids.call(sim) == ["review", "home"] and sim.night_tired_line() == data["tired_note"], "note: too tired to go says so in its own words")
+	sim.scores["clock"] = 6.0
+	check(sim.night_label(meet).begins_with(meet["label_note"]) and sim.night_label(meet).ends_with("(costs you 10 CC)"), "note: the evening names the place")
+	sim.choose_night("meet")
+	check(sim.night_answer() == [meet["first_time_note"]] and sim.tracks["trust"] == 1, "note: the first visit follows the note, not the chalk")
+	var caught := func(price: float, on_day: int, who: String) -> Dictionary:
+		return {"day": on_day, "result": "forged", "took": 1.0, "price": price, "gone": false, "entry": {"name": who}}
+	evening.call(sim, 1, false)
+	sim.audit_log.append(caught.call(0.0, 3, "Nobody Paid"))
+	sim.audit_log.append({"day": 3, "result": "wrong", "took": 1.0, "price": 0.0, "gone": false, "entry": {"name": "Wrong Stamp"}})
+	sim.choose_night("meet")
+	check(sim.night_answer() == [meet["after"]["3"]], "note: the laundry says nothing of a wrong stamp, or of a catch nobody paid for")
+	evening.call(sim, 1, false)
+	sim.audit_log.append(caught.call(1.5, 4, "Ana Vale"))
+	sim.choose_night("home")
+	check(not "\n".join(sim.night_answer()).contains("Ana Vale"), "note: nor does home")
+	evening.call(sim, 1, false)
+	sim.audit_log.append(caught.call(2.0, 5, "Dan Quill"))
+	sim.choose_night("meet")
+	check(sim.night_answer() == [meet["after"]["5"], String(meet["caught"]).replace("{name}", "Dan Quill").replace("{price}", sim.clock_amount(2.0))], "note: the first meet after a catch names who paid (%s)" % [sim.night_answer()])
+	evening.call(sim, 1, false)
+	sim.audit_log.append(caught.call(2.0, 6, "Rita Pike"))
+	sim.choose_night("meet")
+	check(sim.night_answer() == [meet["after"]["6"]], "note: once a run")
+
+
+## Direction B2.2b: people who pocket every note and go every evening keep their ending in reach.
+func _test_note_players() -> void:
+	const RUNS := 40
+	for key: String in PlausiblePlayer.PERSONAS:
+		var persona: Dictionary = (PlausiblePlayer.PERSONAS[key] as Dictionary).duplicate(true)
+		persona.merge({"night": "meet", "note": true})
+		var ending := key.trim_prefix("plausible_")
+		var hits := 0
+		var met := 0
+		var both := 0  # sides at once: Favor and Trust 3 (for balance, B2.5)
+		for s in RUNS:
+			var r := PlausiblePlayer.run(content, s, persona, 5000 + s)
+			both += 1 if int(r["tracks"]["favor"]) >= 3 and int(r["tracks"]["trust"]) >= 3 else 0
+			hits += 1 if r["ending"] == ending else 0
+			met += 1 if int(r["met"]) > 0 else 0
+		print("  measured: %s, every note and every meet -> %s on %d of %d, met on %d, both sides at 3 on %d" % [key, ending, hits, RUNS, met, both])
+		check(hits * 2 >= RUNS and met >= RUNS * 9 / 10, "note players: %s still ends there on half the seeds, and finds the laundry (%d, %d of %d)" % [key, hits, met, RUNS])
+
+
+## Direction B2.2b: the note on the desk: by key and by click, at both text sizes; missing it never leaves the clerk stuck.
+func _test_desk_note() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.set_process(false)
+	desk._title_screen.begin_button.pressed.emit()
+	var was_large: bool = GameSettings.large_text
+	var note: Dictionary = content["night"]["note"]
+	var told := true
+	var fits := true
+	for day in range(2, SLICE_DAYS):
+		for how: String in ["key", "click", "miss"]:
+			desk.sim = ShiftSim.new(content, 7)
+			desk.sim.day = day - 1
+			desk._show_intro()
+			var what := "desk note: shift %d, %s" % [day, how]
+			told = _check_soft(not desk.handle_key(KEY_N), what + ": N does nothing under a card") and told
+			desk._begin_cases()
+			while desk.case_index < desk.sim.cases.size():
+				var c: Dictionary = desk.sim.cases[desk.case_index]
+				if desk.sim.is_concluded(c):
+					desk._conclude_current()
+					continue
+				var here: bool = c["id"] == desk.sim.note_case
+				told = _check_soft(desk.shown_file().contains(note["hidden"]) == here, what + ": the line is on its file only (%d)" % (desk.case_index + 1)) and told
+				if not here:
+					told = _check_soft(not desk.handle_key(KEY_N), what + ": N does nothing on another file") and told
+				elif how != "miss":
+					for text: String in note["texts"]:  # each of them at both sizes, before and after
+						desk.sim.note_text = ""
+						desk.sim.notes_taken = note["texts"].find(text)
+						for taken: bool in [false, true]:
+							if taken and how == "key":
+								told = _check_soft(desk.handle_key(KEY_N) and not desk.handle_key(KEY_N), what + ": N takes it, once") and told
+							elif taken:
+								desk._file_text.meta_clicked.emit("note")
+							else:
+								desk._show_case()
+							told = _check_soft(desk.shown_file().contains(text) == taken and desk.shown_file().contains(note["hidden"]) != taken, what + ": hidden until it is taken") and told
+							for large: bool in [false, true]:
+								GameSettings.large_text = large
+								desk._apply_settings()
+								for i in 3:
+									await process_frame
+								fits = _check_soft(desk._file_text.get_content_height() <= desk._file_text.size.y, what + ": fits the file, taken %s, large %s (%.0f of %.0f px)" % [taken, large, desk._file_text.get_content_height(), desk._file_text.size.y]) and fits
+				var n: int = desk.case_index
+				desk._stamp("deny")
+				told = _check_soft(desk.case_index == n + 1, what + ": its file takes a stamp like any other") and told
+			_last_beat(desk)
+			desk._directive_chosen("refuse")
+			desk.sim.scores["clock"] = 6.0
+			desk.sim.tracks["trust"] = 0  # a consent DENY above may have earned the chalk
+			desk._show_summary()
+			desk.handle_key(KEY_ENTER)
+			told = _check_soft(desk._overlay_buttons.get_child_count() == (2 if how == "miss" else 3), what + ": the ways to go") and told
+			for large: bool in [false, true]:
+				GameSettings.large_text = large
+				desk._apply_settings()
+				for i in 3:
+					await process_frame
+				fits = _large_card_ok(desk, "night card with the place") and fits
+			desk.sim.audit_log.append({"day": day, "result": "forged", "took": 1.0, "price": 5.0, "gone": false, "entry": {"name": "Mira Calder"}})
+			desk.sim.scores["clock"] = 1.8  # + the warning that tomorrow is the last day: the longest answer
+			told = _check_soft(desk.handle_key(KEY_2 if how == "miss" else KEY_3), what + ": every key leads on") and told
+			told = _check_soft(desk.shown_card().contains("Mira Calder") == (how != "miss"), what + ": the laundry knows who paid") and told
+			for large: bool in [false, true]:
+				GameSettings.large_text = large
+				desk._apply_settings()
+				for i in 3:
+					await process_frame
+				fits = _large_card_ok(desk, "night answer with a caught forgery") and fits
+			desk._answered_at = -9999.0
+			told = _check_soft(desk.handle_key(KEY_ENTER) and desk.sim.day == day + 1, what + ": then the next shift") and told
+	check(told, "desk note: found, taken by key or click, or missed, on every shift")
+	check(fits, "desk note: every line fits at both text sizes")
+	# Not while Mira's face still ages on the file before it; and none on the demo's last shift, which has no evening.
+	var was_forced: bool = DemoMode.forced
+	for day: int in [2, 3]:
+		DemoMode.forced = true
+		desk.sim = ShiftSim.new(content, 7)
+		desk.sim.day = day - 1
+		desk._show_intro()
+		desk._begin_cases()
+		while desk.sim.cases[desk.case_index]["id"] != desk.sim.note_case:
+			desk._stamp("deny")
+		desk._show_case()
+		desk._ageing = true
+		check(not desk.handle_key(KEY_N), "desk note: not before the file is on the desk (shift %d)" % day)
+		desk._ageing = false
+		check(desk.shown_file().contains(note["hidden"]) == (day == 2) and desk.handle_key(KEY_N) == (day == 2), "desk note: the demo has one on shift 2, none on its last shift (%d)" % day)
+	DemoMode.forced = was_forced
+	desk._start_over()
+	check(desk.sim.note_text == "" and desk.sim.note_case == "" and desk.sim.notes_taken == 0, "desk note: Start over empties the pocket")
+	GameSettings.large_text = was_large
+	desk._apply_settings()
+	await _settle()
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	frame.queue_free()
+	await process_frame
 
 
 ## From a shift's summary to the next card: Enter, and a night at home when there is one to choose (Direction B2.2a).

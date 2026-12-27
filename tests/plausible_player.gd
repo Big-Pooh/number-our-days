@@ -20,6 +20,7 @@ const DISSENT := ["refuse", "fudge"]
 ##   timeout     (optional) chance per file of not stamping it in time, so it approves itself (B1.3a)
 ##   night       (optional) where they go every evening there is a choice (data/night.json id), home when it is not
 ##               offered (Direction B2.2a); without it the night is never chosen, as before
+##   note        (optional) true: they pocket every folded note they find (B2.2b), so "meet" does not need an invitation
 ##   forge       (optional) true: every approval is a forged one while the forged stamp is on the desk (B2.3a)
 ##   consent_deny  (optional) true: they turn down everyone who knew the price (it earns Unstamped Trust)
 ##   directives  per shift, the options they could live with; one is picked at random
@@ -86,6 +87,8 @@ static func run(content: Dictionary, sim_seed: int, persona: Dictionary, player_
 				meant = "deny"
 				out["spared"] += 1
 			sim.open_file(c)
+			if bool(persona.get("note", false)):
+				sim.take_note(c)
 			if persona.has("timeout") and dice.randf() < float(persona["timeout"]):  # no extra dice for the others
 				if sim.tick_file(sim.file_seconds()):
 					sim.decide(c, "approve", true)
@@ -110,6 +113,8 @@ static func run(content: Dictionary, sim_seed: int, persona: Dictionary, player_
 	out["ending"] = String(sim.ending()["id"])
 	out["day"] = sim.day
 	out["scores"] = sim.scores.duplicate()
+	out["tracks"] = sim.tracks.duplicate()
+	out["met"] = sim.night_log.filter(func(e: Dictionary) -> bool: return e["night"] == "meet").size()
 	return out
 
 
