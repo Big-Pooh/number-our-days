@@ -60,6 +60,11 @@ var night_log: Array[Dictionary] = []  ## one {"day", "night", "rest", "tracks"}
 var forge_ready := false
 var _forge_was := false  ## and the shift before (forge_notice)
 var _evening := false  ## a shift has ended and its night is not chosen yet
+## The inspector comes once this many of today's files are handled (data/audit.json); 0 = not today, or it is over.
+var audit_after := 0
+var audit_log: Array[Dictionary] = []  ## one {"day", "result", "took", "price", "gone", "entry"} per audit (open_audit)
+var _audit_dice := RandomNumberGenerator.new()  ## apart from `rng`, so an audit never changes a deal
+var _audit_file := {}  ## the history entry on the inspector's table; {} between audits
 var shift_start_compliance := 0  ## compliance when the current shift began, so the summary can judge this shift alone
 
 
@@ -88,6 +93,7 @@ func start_shift() -> Dictionary:
 	_evening = false
 	_forge_was = forge_ready
 	forge_ready = not _forge_data().is_empty() and int(tracks.get("trust", 0)) >= int(_forge_data()["trust_min"])
+	_roll_audit()
 	_close_file()
 	shift_start_compliance = int(scores["compliance"])
 	shift_start_clock = float(scores["clock"])
@@ -406,6 +412,7 @@ func named_summary_line(citizen_id: String) -> String:
 		if int(h["day"]) == day and bool(h.get("named", false)) and String(h.get("citizen", "")) == citizen_id:
 			verdict = String(h["verdict"])
 			forged = bool(h.get("forged", false))
+	var collected := not audit_log.is_empty() and int(audit_log.back()["day"]) == day and String(audit_log.back()["entry"]["citizen"]) == citizen_id and bool(audit_log.back()["gone"])
 	if verdict == "":
 		return ""
 	for n: Dictionary in content["citizens"]["named"]:
@@ -413,6 +420,8 @@ func named_summary_line(citizen_id: String) -> String:
 			var text := ""
 			if verdict == "concluded":
 				text = String(n.get("summary_concluded", ""))
+			elif collected:  # today's audit took her last years, whatever today's stamp was
+				text = String(n.get("summary_death", ""))
 			elif forged:
 				text = String(_forge_data()["named_summary"])
 			elif verdict == "approve":
@@ -873,7 +882,7 @@ func own_heart() -> Dictionary:
 
 
 ## The end-of-shift card's lines about the clerk's own clock (data/shifts.json summary.clock, "credits" or "years"
-## words): what the shift paid, what living and everything else (looks, directives) took, what is left; then what
+## words): what the shift paid, what living and everything else (looks, directives) took, what is left (other_fined: an audit's year is among them); then what
 ## that means: `empty` when the clerk is dead, `low` when it would not cover one more shift's drain. On the first
 ## shift in years, `reveal` says whose years paid them ({n} = all paid so far, spent or not). [] without data. Pure, no rng.
 func clock_summary_lines() -> Array[String]:
@@ -885,7 +894,7 @@ func clock_summary_lines() -> Array[String]:
 	var paid := commission_earned - shift_start_earned
 	var other := snappedf(shift_start_clock + paid - shift_drain - clock, CLOCK_STEP)
 	out.append(String(words["ledger"]).replace("{paid}", _clock_number(paid, "", false)).replace("{drain}", _clock_number(shift_drain, "", false)) \
-		.replace("{other}", String(words["other"]).replace("{n}", _clock_number(other, "", false)) if other > 0.0 else "") \
+		.replace("{other}", String(words["other_fined" if _fined_today() else "other"]).replace("{n}", _clock_number(other, "", false)) if other > 0.0 else "") \
 		.replace("{left}", _clock_number(clock, "", true)))
 	if words.has("reveal") and commission_earned > 0.0 and not clock_in_years(String(Content.shift_for_day(content, day - 1).get("calibration", "none"))):
 		out.append(String(words["reveal"]).replace("{n}", clock_amount(commission_earned)))
@@ -1324,7 +1333,9 @@ func night_answer() -> Array[String]:
 		out.append(String(o["first_time"] if been == 1 and o.has("first_time") else o.get("after", {}).get(str(day), "")))
 		if o.has("rest"):
 			out.append(String(n["rested"]).replace("{n}", clock_amount(chosen["rest"])) if float(chosen["rest"]) > 0.0 else String(n["rested_full"]))
-			if clock_drain() < float(scores["clock"]) and float(scores["clock"]) - float(chosen["rest"]) <= clock_drain():
+			# Not a promise an audit could break tomorrow.
+			var spare := float(_audit_data().get("cost", 0.0)) if audit_odds() > 0.0 else 0.0
+			if clock_drain() + spare < float(scores["clock"]) and float(scores["clock"]) - float(chosen["rest"]) <= clock_drain():
 				out.append(String(n["rested_saved"]))
 	if float(scores["clock"]) <= clock_drain():
 		out.append(String(content["shifts"].get("summary", {}).get("clock", {}).get("years" if clock_in_years() else "credits", {}).get("low", "")))
@@ -1363,7 +1374,7 @@ func _night_rest(option: Dictionary) -> float:
 
 
 ## True once the clerk's own clock is at 0 (exactly: _apply clamps it on the CLOCK_STEP grid): the run is over, even
-## mid-shift. Only a Glass look, a directive or the end-of-shift drain can empty it; a stamp never does. Pure.
+## mid-shift. Only a Glass look, a directive, an audit or the end-of-shift drain can empty it; a stamp never does. Pure.
 func clock_empty() -> bool:
 	return float(scores["clock"]) <= 0.0
 
@@ -1517,7 +1528,12 @@ func named_fate_line(citizen_id: String) -> String:
 	return text.replace("{name}", who).replace("{glass}", glass_noun())
 
 
-## The roll call on the ending card (data/endings.json roll_call; forged approvals took nothing and are not on it), always in the TRUTH labels (the last
+## An approval that took its years: a real one, or a forged one an audit made the citizen pay for after all.
+static func _took_years(entry: Dictionary) -> bool:
+	return entry["verdict"] == "approve" and (not bool(entry.get("forged", false)) or bool(entry.get("collected", false)))
+
+
+## The roll call on the ending card (data/endings.json roll_call; forged approvals took nothing and are not on it, unless an audit caught them), always in the TRUTH labels (the last
 ## calibration level: "Years of Life", "Dead"), whatever the day: {"opening" (roll_call.by_ending: a line above the
 ## title for this run's ending, "" for most), "title", "lines", "dead", "payoffs",
 ## "named", "named_dead", "fates"}. lines: one per approved unnamed file, in the order stamped (a name that
@@ -1539,7 +1555,7 @@ func roll_call() -> Dictionary:
 	var cameo_spent := {}  # cameo id -> years taken over all her approvals
 	var cameo_left := {}  # cameo id -> years left on her latest approved file
 	for h: Dictionary in history:
-		if h["verdict"] == "approve" and not bool(h.get("forged", false)) and not bool(h.get("named", false)):
+		if _took_years(h) and not bool(h.get("named", false)):
 			var cam := String(h.get("cameo", ""))
 			if cam != "":
 				var left_now := float(h.get("years_after", 0.0))
@@ -1551,7 +1567,7 @@ func roll_call() -> Dictionary:
 	var seen := {}  # "name|district" -> lines so far: a second one in the SAME district gets " (2)" (QA 12-08)
 	var cameo_listed := {}
 	for h: Dictionary in history:
-		if h["verdict"] == "approve" and not bool(h.get("forged", false)) and not bool(h.get("named", false)):
+		if _took_years(h) and not bool(h.get("named", false)):
 			var cam := String(h.get("cameo", ""))
 			if cam != "":
 				if not cameo_listed.has(cam):
@@ -1625,6 +1641,149 @@ func _apply(delta: Dictionary) -> void:
 
 func _tracks_data() -> Dictionary:
 	return content.get("tracks", {})
+
+
+# --- Audits (data/audit.json; Direction B2.4) ---
+
+func _audit_data() -> Dictionary:
+	return content.get("audit", {})
+
+
+## The chance of an audit in a shift that begins now, 0..1. Pure.
+func audit_odds() -> float:
+	return clampf(float(_audit_data().get("odds", 0.0)) * int(tracks.get("suspicion", 0)), 0.0, 1.0)
+
+
+## As a shift begins: whether the inspector comes today, and after how many files (never after the last: the directive
+## has that place). Its own dice, seeded by run and shift, so the same seed and stamps meet the same audit.
+func _roll_audit() -> void:
+	audit_after = 0
+	_audit_file = {}
+	_audit_dice.seed = ("audit %d %d" % [seed_value, day]).hash()
+	var first := int(_audit_data().get("after", 1))
+	if _audit_dice.randf() < audit_odds() and day > 1 and cases.size() > first:
+		audit_after = _audit_dice.randi_range(first, cases.size() - 1)
+
+
+## The files the inspector may ask for: the clerk's own stamps of the last audit.json `shifts` shifts, each read once at most. Pure.
+func audit_pool() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for h: Dictionary in history:
+		if int(h["day"]) > day - int(_audit_data().get("shifts", 1)) and h["verdict"] != "concluded" and not bool(h["auto"]) and not h.has("audited"):
+			out.append(h)
+	return out
+
+
+## True when the inspector is here: audit_after of today's files are handled and there is a stamp to read. The caller
+## then shows audit_file() and must call open_audit() before the next file. Pure.
+func audit_waits() -> bool:
+	if audit_after <= 0 or clock_empty():
+		return false
+	var handled := history.filter(func(h: Dictionary) -> bool: return int(h["day"]) == day).size()
+	return handled == audit_after and (not _audit_file.is_empty() or not audit_pool().is_empty())
+
+
+## The history entry the inspector asks for, drawn on the first call; {} when nobody is waiting.
+func audit_file() -> Dictionary:
+	if _audit_file.is_empty() and audit_waits():
+		var pool := audit_pool()
+		_audit_file = pool[_audit_dice.randi_range(0, pool.size() - 1)]
+	return _audit_file if audit_waits() else {}
+
+
+## The inspector reads audit_file(). "clean": nothing moves. "wrong" (the Board had cited it) or "forged": the clerk's
+## clock pays audit.json cost, never below 0, which may end the run. A forged file's citizen then pays the price it had
+## spared them, without the request, and nobody is paid for it. Returns the audit_log entry; {} when nobody waits.
+func open_audit() -> Dictionary:
+	var file := audit_file()
+	if file.is_empty():
+		return {}
+	audit_after = 0
+	_audit_file = {}
+	file["audited"] = true
+	var out := {"day": day, "result": "clean", "took": 0.0, "price": 0.0, "gone": false, "entry": file}
+	if bool(file["forged"]) or bool(file["cited"]):
+		out["result"] = "forged" if bool(file["forged"]) else "wrong"
+		var before := float(scores["clock"])
+		_apply({"clock": -float(_audit_data()["cost"])})
+		out["took"] = snappedf(before - float(scores["clock"]), CLOCK_STEP)
+	if bool(file["forged"]):
+		_collect(file, out)
+	audit_log.append(out)
+	return out
+
+
+## Takes a caught forgery's price from its citizen. A named one pays from what she has now, and her file still waiting
+## on today's pile shows it (at least one pip less, as after an approval).
+func _collect(file: Dictionary, out: Dictionary) -> void:
+	var left := float(file["years_before"])
+	var who := String(file["citizen"])
+	if bool(file["named"]):
+		left = float(named_years[who])
+	var price := minf(float(Content.request_by_id(content, String(file["request"])).get("years_cost", 0.0)), left)
+	file["collected"] = true
+	file["years_before"] = left
+	file["years_after"] = left - price
+	out["price"] = price
+	out["gone"] = left > 0.0 and _roll_dead(left - price)
+	if not bool(file["named"]):
+		return
+	var pips := vitality_pips({"named": true, "citizen": who, "years_left": left}, left - price)
+	named_years[who] = 0.0 if out["gone"] else left - price
+	named_pips[who] = pips
+	if _named_pips_left.has(who):
+		_named_pips_left[who] = mini(int(_named_pips_left[who]), pips)
+	for c: Dictionary in cases:
+		if bool(c["named"]) and c["citizen"] == who and not history.any(func(h: Dictionary) -> bool: return int(h["day"]) == day and h["case"] == c["id"]):
+			c["years_left"] = named_years[who]
+
+
+## The intro card's warning on a shift that could have an audit; "" on every other. In the words the desk uses before
+## the clerk touches the day's first price, so it never gives the reveal away. Pure.
+func audit_warning() -> String:
+	if audit_odds() <= 0.0 or day <= 1 or cases.size() <= int(_audit_data()["after"]):
+		return ""
+	var w: Dictionary = _audit_data()["warn"]
+	var cost := float(_audit_data()["cost"])
+	var forged := audit_pool().any(func(h: Dictionary) -> bool: return bool(h["forged"]))
+	return String(w["near" if int(tracks["suspicion"]) >= int(w["near_from"]) else "far"]).replace("{what}", String(w["what_forged" if forged or forge_ready else "what"])) \
+		.replace("{n}", String(w["all"]) if float(scores["clock"]) <= cost else clock_amount(cost, reveal_from_level()))
+
+
+## True when today's audit took something off the clerk's clock. Pure.
+func _fined_today() -> bool:
+	return not audit_log.is_empty() and int(audit_log.back()["day"]) == day and float(audit_log.back()["took"]) > 0.0
+
+
+## The line that names the file on the inspector's table: whose, what for, and the stamp as the Board reads it. Pure.
+func audit_file_line(file: Dictionary) -> String:
+	return String(_audit_data()["file"]).replace("{day}", str(int(file["day"]))).replace("{name}", String(file["name"])) \
+		.replace("{district}", str(int(file["district"]))).replace("{mark}", stamp_mark(String(file["verdict"]))) \
+		.replace("{request}", String(Content.request_by_id(content, String(file["request"])).get("label", "")))
+
+
+## What the inspector found (an open_audit() result), in lines; a clerk it killed gets the summary's own words last. Pure.
+func audit_answer(found: Dictionary) -> Array[String]:
+	var out: Array[String] = []
+	var a := _audit_data()
+	var file: Dictionary = found["entry"]
+	if found["result"] == "clean":
+		var clean: Array = a["clean"]
+		out.append(String(clean[(audit_log.filter(func(e: Dictionary) -> bool: return e["result"] == "clean").size() - 1) % clean.size()]))
+	elif found["result"] == "wrong":
+		out.append(String(a["wrong_approval" if file["verdict"] == "approve" else "wrong_denial"]))
+	elif float(found["price"]) < 0.05:  # she had spent it all since
+		out.append(String(a["forged_none"]))
+	else:
+		out.append(String(a["forged"]["years" if clock_in_years() else "credits"]))
+		if bool(found["gone"]):
+			out.append(String(a["forged_all"]).replace("{retired}", String(labels()["retired"])))
+	if clock_empty():
+		out[0] = out[0].replace("\n\n", "\n")  # room for one more line at large text
+		out.append(String(content["shifts"]["summary"]["clock"]["years" if clock_in_years() else "credits"]["empty"]).replace("{retired}", String(labels()["retired"])))
+	for i in out.size():
+		out[i] = out[i].replace("{n}", clock_amount(found["took"])).replace("{price}", clock_amount(found["price"])).replace("{name}", String(file["name"]))
+	return out
 
 
 # --- The forged stamp (data/tracks.json forge; Direction B2.3a) ---

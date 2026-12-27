@@ -221,7 +221,7 @@ var _rolling_up := false  ## _roll_tween is past its pause and moving the list
 var _roll_user_scrolled := false  ## the player scrolled the roll call this ending: no automatic scroll pulls it back
 var _named_revealed := false  ## _reveal_named ran for this ending (a skip calls it too, never twice)
 var _reveal_living := 0  ## the "others" count shown after the dead
-var _answered_at := 0.0  ## when the night card answered, ms (test hook)
+var _answered_at := 0.0  ## when the night card answered or an audit card opened, ms (test hook)
 var _ending_button: Button  ## the ending card's only button: "Skip" during the names reveal, else "Start over"
 var _overlay_buttons: BoxContainer
 var _recal_box: VBoxContainer
@@ -993,10 +993,15 @@ func _ghost_leaves() -> void:
 
 
 ## The shift's last stamped file has left and its pay is counted: only now does the Board's directive come. Until then
-## there is no card and nothing to press (_show_case). After any other file, or with a card already up, it does nothing.
+## there is no card and nothing to press (_show_case); an audit between two files waits for the same beat. After any other
+## file, or with a card already up, it does nothing.
 func _last_file_gone() -> void:
-	if case_index >= sim.cases.size() and not _overlay.visible:
+	if _overlay.visible:
+		return
+	if case_index >= sim.cases.size():
 		_show_directive()
+	elif sim.audit_waits():
+		_show_audit()
 
 
 ## The player does not wait for her face: it is as old as it will get, the file leaves and the next one comes.
@@ -1013,7 +1018,7 @@ func _end_ageing() -> void:
 	_ghost_tween.kill()
 	_ghost_tween = create_tween()
 	_ghost_leaves()
-	if case_index < sim.cases.size() and not sim.is_concluded(sim.cases[case_index]):  # a pre-stamped file's own hold is already counting
+	if case_index < sim.cases.size() and not sim.audit_waits() and not sim.is_concluded(sim.cases[case_index]):  # the inspector comes first; a pre-stamped file's own hold is already counting
 		_slide_in_card(0.0)
 
 
@@ -1574,7 +1579,9 @@ func _show_intro() -> void:
 	var has_welcome := String(sim.shift.get("welcome", "")) != ""
 	var intro := sim.intro_line() if changes_txt == "" or recal.is_empty() or has_welcome else ""
 	var body := _bb_escape(intro) + changes_txt if intro != "" else changes_txt.trim_prefix("\n\n")
-	_overlay_text.text = "[center][b]%s[/b]\n\n%s\n\n%s[/center]" % [_bb_escape(sim.shift_title()), body, _bb_escape(sim.waiting_line())]
+	var warning := sim.audit_warning()  # what a wrong stamp may cost today, on a shift the inspector could come
+	var last_line := _bb_escape(sim.waiting_line()) if warning == "" else "[color=#%s]%s[/color]" % [C_CITATION.to_html(false), _bb_escape(warning)]
+	_overlay_text.text = "[center][b]%s[/b]\n\n%s\n\n%s[/center]" % [_bb_escape(sim.shift_title()), body, last_line]
 	_clear_overlay_buttons()
 	_overlay_buttons.add_child(_button("Begin shift  (Enter)", _begin_cases))
 	_show_recalibration(recal)
@@ -1620,6 +1627,13 @@ func _show_case() -> void:
 		_empty_desk()
 		if not _file_ghost.visible:  # else the last file gets its beat first (_last_file_gone)
 			_show_directive()
+		return
+	if sim.audit_waits():  # the inspector comes before the next file, once the last one has left (_last_file_gone)
+		_empty_desk()
+		_file_text.text = ""  # no price of a file already stamped to hover
+		_file_portrait.visible = false
+		if not _file_ghost.visible:
+			_show_audit()
 		return
 	var c: Dictionary = sim.cases[case_index]
 	var concluded := sim.is_concluded(c)
@@ -1984,6 +1998,68 @@ func finish_typing() -> void:
 		_type_tween.kill()
 		_type_tween = null
 	_overlay_text.visible_characters = -1
+
+
+## An audit (Direction B2.4, data/audit.json): one card between two files. First whose file and which stamp, then, when the
+## clerk hands it over, what the inspector finds. It uses _overlay, so no fuse burns under it.
+func _show_audit() -> void:
+	var file := sim.audit_file()
+	if file.is_empty():
+		_show_case()
+		return
+	if not _heartbeat.is_flatlining():
+		_heartbeat.stop()
+	var words: Dictionary = sim.content["audit"]
+	var lines: Array[String] = [sim.audit_file_line(file)]
+	if bool(file["forged"]):
+		lines.append(String(words["remember"]))
+	_audit_card(lines, String(words["open"]), _open_audit)
+
+
+func _open_audit() -> void:
+	var found := sim.open_audit()
+	if found.is_empty():
+		return
+	var file: Dictionary = found["entry"]
+	var words: Dictionary = sim.content["audit"]
+	var lines: Array[String] = [sim.audit_file_line(file), "\n".join(sim.audit_answer(found))]
+	SmokeTrace.say("audit %s took %.2f" % [found["result"], found["took"]])
+	_show_consequence("")  # the last stamp's line may just have become untrue
+	if bool(found["gone"]) and bool(file["named"]):
+		_refresh_glass(sim.named_glass_line(String(file["citizen"])), 1.0, "", true)
+	if found["result"] != "clean":
+		_stamp_sound.play_stamp("deny", 0.0, _jingle_hz, 0.0)  # the same thunk, on the clerk this time
+	if sim.clock_empty():
+		_lounge.stop()
+		_own_heart.stop()
+	if (bool(found["gone"]) or sim.clock_empty()) and sim.heartbeat_active():
+		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
+	if sim.clock_empty():
+		_audit_card(lines, "Clock out  (Enter)", _show_ending)
+	else:
+		_audit_card(lines, String(words["back"]), _close_audit)
+	_update_status()  # the clock counts to what is left
+	_update_concluded_slot()
+
+
+## The audit card with these paragraphs and its one button, which lies where the last one was: a press in its first
+## SKIP_ARM seconds is ignored, so a double Enter skips nothing.
+func _audit_card(lines: Array[String], button: String, then: Callable) -> void:
+	_set_overlay_full(false)
+	_overlay_text.text = "[center][b]%s[/b]\n\n%s[/center]" % [_bb_escape(String(sim.content["audit"]["title"])), _bb_escape("\n\n".join(lines))]
+	_clear_overlay_buttons()
+	_answered_at = Time.get_ticks_msec()
+	_overlay_buttons.add_child(_button(button, func() -> void:
+		if Time.get_ticks_msec() - _answered_at >= SKIP_ARM * 1000.0:
+			then.call()))
+	_overlay.visible = true
+	_dim.visible = true
+
+
+func _close_audit() -> void:
+	_overlay.visible = false
+	_dim.visible = false
+	_show_case()
 
 
 func _directive_chosen(option_id: String) -> void:
