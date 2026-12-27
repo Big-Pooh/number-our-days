@@ -32,13 +32,13 @@
     "clock": {
       "credits": {
         "ledger": "Your pay +{paid} CC, living costs -{drain} CC{other}. Left: {left} CC.",
-        "other": ", you spent {n} CC",
+        "other": ", you spent {n} CC", "other_fined": ", costs and fines {n} CC",
         "low": "Without pay, that will not last another day. The Bureau keeps no clerk at zero.",
         "empty": "Your account is empty. You do not get up from your desk. {retired}: you."
       },
       "years": {
         "ledger": "You were paid {paid} years. The day took {drain}{other}. Left: {left} years.",
-        "other": ", you spent {n}",
+        "other": ", you spent {n}", "other_fined": ", costs and fines {n}",
         "reveal": "It was never credits. So far you have been paid {n} of theirs.",
         "low": "One more day takes all of it. Without pay, tomorrow is your last.",
         "empty": "You have no years left. You die at your desk. {retired}: you."
