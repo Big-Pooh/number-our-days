@@ -122,6 +122,7 @@ const KEY_APPROVE := KEY_A
 const KEY_DENY := KEY_D
 const KEY_FORGE := KEY_F
 const KEY_GLASS := KEY_G
+const KEY_NOTE := KEY_N
 ## The player's settings (GameSettings): these work at any moment, on every card; the start screen shows them as switches.
 const KEY_SOUND := KEY_M
 const KEY_MOTION := KEY_R
@@ -838,6 +839,7 @@ func _build_file_slot() -> void:
 	# From calibration "years" the price is a link: hovering or clicking it plays a heartbeat.
 	_file_text.meta_hover_started.connect(_inspect_price)
 	_file_text.meta_clicked.connect(_inspect_price.bind("click"))
+	_file_text.meta_clicked.connect(func(meta: Variant) -> void: if String(meta) == "note": _take_note())
 	var hb: Dictionary = Content.load_all()["calibration"].get("heartbeat", {})
 	_heartbeat = Heartbeat.new(float(hb.get("volume_db", -4.0)))
 	_flat_hz = float(hb.get("flatline_hz", 0.0))
@@ -1487,6 +1489,8 @@ func handle_key(keycode: Key) -> bool:
 			return _press(_forge)
 		KEY_GLASS:
 			return _press(_glass_btn)
+		KEY_NOTE:
+			return _take_note()
 	return false
 
 
@@ -1677,15 +1681,19 @@ func _file_bb(c: Dictionary, level := "") -> String:
 		price = _bb_escape(price)
 	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
 	var note := sim.request_note(c)
-	# A file with the citizen's own words drops the spacer line above the request, so the note costs no height.
+	var folded := _folded_line(c)
+	# A file with the citizen's own words, or with a folded note, drops the spacer line above the request, so the note costs no height.
 	# "(returning)" only from shift 2: on shift 1 nobody at the desk has met her yet.
-	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] and sim.day >= 2 else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _years_bb(c, level), "" if note != "" else "\n"]
+	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] and sim.day >= 2 else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _years_bb(c, level), "" if note != "" or folded != "" else "\n"]
 	txt += "Requests: [b]%s[/b]\nPrice: %s%s" % [_bb_escape(String(req["label"])), price, _pip_legend(c, level)]
 	if note != "":
 		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)
 	var consent := sim.consent_note(c)
 	if consent != "":
 		txt += "\n%s" % _bb_escape(consent)
+	if folded != "":
+		folded = "[i]%s[/i]" % _bb_escape(folded)
+		txt += "\n[color=#%s]%s[/color]" % [C_ACCENT.darkened(0.25).to_html(false), folded if sim.note_text != "" else "[url=note]%s[/url]" % folded]
 	var hint := sim.hint_for(case_index)
 	if hint != "":
 		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), _bb_escape(sim.hint_label()), _bb_escape(hint)]
@@ -1740,6 +1748,25 @@ func _inspect_price(meta: Variant, how := "hover") -> bool:
 	if started:
 		SmokeTrace.say("price bpm %d beats %d via %s" % [roundi(_heartbeat.last_bpm), beats, how])
 	return started
+
+
+## The current file's line about a folded note; none on the demo's last shift, which has no evening to use it.
+func _folded_line(c: Dictionary) -> String:
+	return "" if DemoMode.ends_after(sim.content["shifts"], sim.day) else sim.note_line(c)
+
+
+## Pockets the note folded behind the current file (Direction B2.2b): N, or a click on its line. Its words take
+## the line's place. False (nothing happens) on any other file, under a card and while no file can be stamped.
+func _take_note() -> bool:
+	if _overlay.visible or _approve.disabled or _ageing or case_index >= sim.cases.size():  # _ageing: this file is not on the desk yet
+		return false
+	var c: Dictionary = sim.cases[case_index]
+	if _folded_line(c) == "" or not sim.take_note(c):
+		return false
+	_file_text.text = _file_bb(c, _file_level())
+	_request_fit()
+	SmokeTrace.say("note taken")
+	return true
 
 
 ## A pre-stamped file (sim.is_concluded) moves on by itself: recorded with sim.conclude (no score), its

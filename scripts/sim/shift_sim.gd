@@ -59,6 +59,9 @@ var night_log: Array[Dictionary] = []  ## one {"day", "night", "rest", "tracks"}
 ## The forged stamp is on the desk this shift: the Unstamped trusted the clerk enough when it began (data/tracks.json forge).
 var forge_ready := false
 var _forge_was := false  ## and the shift before (forge_notice)
+var note_case := ""  ## id of today's file with a note folded behind it (data/night.json note); "" = none
+var note_text := ""  ## that note's words, once the clerk has pocketed it today; good for this evening only
+var notes_taken := 0  ## this run (the next note says something else)
 var _evening := false  ## a shift has ended and its night is not chosen yet
 ## The inspector comes once this many of today's files are handled (data/audit.json); 0 = not today, or it is over.
 var audit_after := 0
@@ -88,6 +91,7 @@ func start_shift() -> Dictionary:
 	shift = Content.shift_for_day(content, day)
 	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)), bool(shift.get("deny_under_tips", false)), int(shift.get("doomed", 0)), used_names)
 	CaseGen.deal_consent(content, cases, shift.get("rules", []), int(shift.get("consent", 0)), calibration_id(), seed_value + day)
+	_fold_note()
 	peeked_this_shift = false
 	directive_done = false
 	_evening = false
@@ -1295,7 +1299,7 @@ func choose_night(option_id: String) -> Dictionary:
 ## A night option's button words: what it does to the clerk's own clock is said beforehand, the rest is not. Pure.
 func night_label(option: Dictionary) -> String:
 	var n := _night_data()
-	var out := String(option.get("label", ""))
+	var out := String(option.get("label_note" if _by_note(option) else "label", ""))
 	var cost := -float(option.get("deltas", {}).get("clock", 0.0))
 	var rest := _night_rest(option)
 	if cost > 0.0:
@@ -1314,7 +1318,7 @@ func night_tired_line() -> String:
 	if not night_options().is_empty():
 		for o: Dictionary in _night_data()["options"]:
 			if _night_invited(o) and _night_too_dear(o):
-				return String(_night_data().get("tired", ""))
+				return String(_night_data().get("tired_note" if _by_note(o) else "tired", ""))
 	return ""
 
 
@@ -1330,7 +1334,9 @@ func night_answer() -> Array[String]:
 		if o["id"] != chosen["night"]:
 			continue
 		var been := night_log.filter(func(e: Dictionary) -> bool: return e["night"] == o["id"]).size()
-		out.append(String(o["first_time"] if been == 1 and o.has("first_time") else o.get("after", {}).get(str(day), "")))
+		out.append(String(o["first_time_note" if _by_note(o) else "first_time"] if been == 1 and o.has("first_time") else o.get("after", {}).get(str(day), "")))
+		if o.has("caught"):
+			out.append(_caught_line(o))
 		if o.has("rest"):
 			out.append(String(n["rested"]).replace("{n}", clock_amount(chosen["rest"])) if float(chosen["rest"]) > 0.0 else String(n["rested_full"]))
 			# Not a promise an audit could break tomorrow.
@@ -1357,7 +1363,61 @@ func _evening_spent() -> bool:
 
 
 func _night_invited(option: Dictionary) -> bool:
-	return int(tracks.get("trust", 0)) >= int(option.get("trust_min", 0))
+	return int(tracks.get("trust", 0)) >= int(option.get("trust_min", 0)) or _by_note(option)
+
+
+func _by_note(option: Dictionary) -> bool:
+	return note_text != "" and bool(option.get("by_note", false))
+
+
+## What the meet knows of a caught forgery whose citizen paid after all: the latest one, at the first meet since the run's
+## first such catch; "" at every other. Pure.
+func _caught_line(option: Dictionary) -> String:
+	var paid := audit_log.filter(func(a: Dictionary) -> bool: return a["result"] == "forged" and float(a["price"]) >= 0.05)
+	if paid.is_empty():
+		return ""
+	var since := night_log.filter(func(e: Dictionary) -> bool: return e["night"] == option["id"] and int(e["day"]) >= int(paid[0]["day"]))
+	if since.size() != 1:  # tonight's visit is in the log already
+		return ""
+	return String(option["caught"]).replace("{price}", clock_amount(paid.back()["price"])).replace("{name}", String(paid.back()["entry"]["name"]))
+
+
+# --- The folded note (data/night.json note; Direction B2.2b) ---
+
+## As a shift begins: a clerk nobody has invited yet finds a note behind one stranger's file, on a shift with an evening.
+## Never file 1, a consent file or a cameo; a file from District 4 first, where the note leads. No rng draws, and nothing on
+## the case itself, so the deal is what it was.
+func _fold_note() -> void:
+	note_case = ""
+	note_text = ""
+	var n := _night_data()
+	if not n.has("note") or day < int(n.get("first", 1)) or day >= LAST_DAY \
+		or not n["options"].any(func(o: Dictionary) -> bool: return bool(o.get("by_note", false)) and not _night_invited(o)):
+		return
+	var pool := cases.slice(1).filter(func(c: Dictionary) -> bool: return not bool(c["named"]) and not c.has("consent") and String(c.get("cameo", "")) == "")
+	var near := pool.filter(func(c: Dictionary) -> bool: return int(c["district"]) == int(n["note"]["district"]))
+	pool = pool if near.is_empty() else near
+	if not pool.is_empty():
+		note_case = String(pool[posmod(seed_value + day, pool.size())]["id"])
+
+
+## The clerk pockets the note behind this file: tonight they know where to go. False when there is none, it is taken, or its file has left.
+func take_note(case: Dictionary) -> bool:
+	if note_case == "" or note_text != "" or str(case.get("id", "")) != note_case \
+		or history.any(func(h: Dictionary) -> bool: return int(h["day"]) == day and str(h["case"]) == note_case):  # it left with its file
+		return false
+	var texts: Array = _night_data()["note"]["texts"]
+	note_text = String(texts[mini(notes_taken, texts.size() - 1)])
+	notes_taken += 1
+	return true
+
+
+## The line on a file with a note behind it: that there is something, or, once pocketed, what it says; "" on every other. Pure.
+func note_line(case: Dictionary) -> String:
+	if note_case == "" or str(case.get("id", "")) != note_case:
+		return ""
+	var n: Dictionary = _night_data()["note"]
+	return String(n["hidden"]) if note_text == "" else String(n["taken"]).replace("{text}", note_text)
 
 
 func _night_too_dear(option: Dictionary) -> bool:

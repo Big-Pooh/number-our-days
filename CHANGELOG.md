@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Something is folded behind one of the files. From shift 2, if nobody has chalked under your desk yet, one citizen's file hides a note. Press N (or click it) before you stamp, and you know where to go that evening; stamp first, and it leaves with the file. And if the Board made someone pay after all for a stamp you forged, the people at the laundry have heard.
 - Audits. The closer the inspector's chair, the likelier it is that the inspector stops you between two files and asks for one you stamped today or yesterday. In order: back to work. Stamped against the rules, or forged: it costs you a year of your own clock, on the spot, and it can be your last. And if it was forged, the Board collects from the citizen after all. The shift's first card warns you when it could happen.
 - A third stamp. If the people behind the chalk trust you enough, you find it taped under your desk: FORGE (F). It prints APPROVED and the Board believes it, but no years are taken, you are not paid, and what the citizen asked for never comes. The inspector's chair moves closer each time. Lose their trust and the stamp is gone the next morning.
 - Right after an approval, a look into the City View no longer repeats the line already under that file. It shows someone you approved before that, or the city going about its day.
