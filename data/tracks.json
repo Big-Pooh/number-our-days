@@ -1,5 +1,5 @@
 {
-  "_doc": "The three hidden tracks (Direction B, Two masters): favor = Board Favor, trust = Unstamped Trust, suspicion = how closely the Board watches. Shown only as objects on the desk (scripts/ui/track_object.gd: pins, chalk, a chair), never as a number or a bar; no ending or rule reads them yet. start: each run begins there; every track stays within min..max. Each `tracks` block below, and each directive option's own `tracks` in directives.json and each night option's in night.json, is {track: whole-number change}. citation: per cited file, at most citation_max files a shift; clean_shift: at the end of a shift with no citation and at least one file the rules cover; consent_deny: a DENY on a consent file (someone who knew the price); its APPROVE and a file that approved itself move nothing. quota: the pledge made with `option` of `directive` is judged on the NEXT shift: approved / all files stamped or timed out >= share gives `hit`, less gives `missed`, never clock; hit_line / missed_line stand on that shift's end card ({share} = percent, {approved}, {total}); no years or death words, they are read before shift 5. signs: what the desk says the first time in a run an object changes, up or down (every time with reduced motion); true for a change of any size; the same word rule.",
+  "_doc": "The three hidden tracks (Direction B, Two masters): favor = Board Favor, trust = Unstamped Trust, suspicion = how closely the Board watches. Shown only as objects on the desk (scripts/ui/track_object.gd: pins, chalk, a chair), never as a number or a bar; no ending or rule reads them yet, but Trust opens the forged stamp. start: each run begins there; every track stays within min..max. Each `tracks` block below, and each directive option's own `tracks` in directives.json and each night option's in night.json, is {track: whole-number change}. citation: per cited file, at most citation_max files a shift; clean_shift: at the end of a shift with no citation and at least one file the rules cover; consent_deny: a DENY on a consent file (someone who knew the price); its APPROVE and a file that approved itself move nothing. quota: the pledge made with `option` of `directive` is judged on the NEXT shift: approved / all files stamped or timed out >= share gives `hit`, less gives `missed`, never clock; hit_line / missed_line stand on that shift's end card ({share} = percent, {approved}, {total}); no years or death words, they are read before shift 5. signs: what the desk says the first time in a run an object changes, up or down (every time with reduced motion); true for a change of any size; the same word rule. forge: the forged stamp (B2.3a): on the desk for a whole shift when Trust is at least trust_min as the shift begins. It reads as an APPROVE to the Board, takes no years, pays nothing, and moves `tracks`. button: its words; found / lost: said as the files begin on a shift where it has come or gone; after: the line under a stranger's file, in turn (credits before the clock is in years: no years, life or death words), consent and named instead on those files; named_summary: her line on the end card. The request is never delivered: that is what a forgery costs the citizen.",
   "signs": {
     "favor": {"up": "The Board has pinned more on your lapel.", "down": "The Board has taken back a pin."},
     "trust": {"up": "A chalk line under your desk. Not yours.", "down": "A chalk line has been rubbed out."},
@@ -8,6 +8,26 @@
   "start": {"favor": 1, "trust": 0, "suspicion": 0},
   "min": 0,
   "max": 10,
+  "forge": {
+    "trust_min": 3,
+    "tracks": {"suspicion": 1},
+    "button": "FORGE  (F)",
+    "found": "Taped under your desk: a third stamp. It prints APPROVED, takes nothing, and sends nothing.",
+    "lost": "The tape under your desk is empty. They have taken their stamp back.",
+    "after": {
+      "credits": [
+        "{name} pays nothing and gets nothing. The Board's copy says APPROVED.",
+        "{name} goes home, humming, to wait for something nobody will send."
+      ],
+      "years": [
+        "{name} keeps what is left. The Board's copy says APPROVED.",
+        "{name} waits by the door for something nobody will send. You know why. They don't."
+      ]
+    },
+    "consent": "{name} had said yes. You only pretended to.",
+    "named": "{name} thanked you twice. What she asked for will never come.",
+    "named_summary": "{name} went home to wait for what she asked for. She thinks it is only late."
+  },
   "citation": {"favor": -1},
   "citation_max": 2,
   "clean_shift": {"favor": 1},

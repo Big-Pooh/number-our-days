@@ -194,6 +194,8 @@ func _run() -> void:
 	await _test_desk_tracks()
 	_test_track_shapes()
 	await _test_track_objects()
+	_test_forge_sim()
+	await _test_desk_forge()
 	_test_night_sim()
 	_test_night_players()
 	await _test_desk_night()
@@ -3384,8 +3386,11 @@ func _test_desk_consequence() -> void:
 	for l: String in _consent_after_lines():  # MIGRATED (Direction B2.1, 2026-12-26, logged): approve_again is a list
 		lines.append(l.replace("{name}", long_name))
 	var mira: Dictionary = content["citizens"]["named"][0]
-	for l: Variant in (mira["glass_after_approval"] as Array) + [mira["summary_denied"], mira["glass_death"]]:
+	for l: Variant in (mira["glass_after_approval"] as Array) + [mira["summary_denied"], mira["glass_death"], content["tracks"]["forge"]["named"]]:
 		lines.append(String(l).replace("{name}", String(mira["name"])))
+	var forge: Dictionary = content["tracks"]["forge"]
+	for l: String in forge["after"]["credits"] + forge["after"]["years"] + [forge["consent"], forge["found"], forge["lost"]]:
+		lines.append(l.replace("{name}", long_name))
 	var worst := 0.0
 	var worst_line := ""
 	for l: String in lines:
@@ -11680,6 +11685,243 @@ func _test_desk_consent() -> void:
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
+	frame.queue_free()
+	await process_frame
+
+
+## Direction B2.3a, the forged stamp: the Board reads an APPROVE, nothing happens to the citizen. Every reader of
+## ShiftSim.history is asked what it makes of one.
+func _forge_run(day: int, trust := 3) -> ShiftSim:
+	var sim := ShiftSim.new(content, 7)
+	sim.day = day - 1
+	sim.tracks["trust"] = trust
+	sim.start_shift()
+	return sim
+
+
+func _test_forge_sim() -> void:
+	var f: Dictionary = content["tracks"]["forge"]
+	var need := int(f["trust_min"])
+	check(not _forge_run(4, need - 1).forge_ready and _forge_run(4, need).forge_ready and _forge_run(4, 10).forge_ready, "forge: on the desk from Trust %d" % need)
+	var moved_line := content.duplicate(true)
+	moved_line["tracks"]["forge"]["trust_min"] = 0
+	var early := ShiftSim.new(moved_line, 7)
+	early.start_shift()
+	check(early.forge_ready, "forge: the threshold is the data's")
+	var without := _forge_run(4, 0)
+	var before := [without.scores.duplicate(), without.tracks.duplicate()]
+	check(without.decide(without.cases[0], "forge").is_empty() and without.history.is_empty() and [without.scores, without.tracks] == before, "forge: without the stamp nothing happens")
+	# Found and lost are said once each, on the shift it changes; the Trust of a day's own stamps counts from the next.
+	var sim := _forge_run(4, need)
+	check(sim.forge_notice() == f["found"], "forge: the shift it comes says so")
+	sim.tracks["trust"] = 0
+	check(sim.forge_ready, "forge: it stays the whole shift")
+	sim.start_shift()
+	check(not sim.forge_ready and sim.forge_notice() == f["lost"], "forge: gone the next shift, and said")
+	sim.start_shift()
+	check(sim.forge_notice() == "", "forge: said once")
+	check(not ShiftSim.new(content, 7).forge_ready, "forge: a new run starts without it")
+	# Every file of shifts 2-7 forged: what the Board sees moves, nothing else does.
+	var ok := true
+	var kinds := {"named": 0, "consent": 0, "cited": 0, "fatal": 0}
+	for day in range(2, SLICE_DAYS + 1):
+		sim = _forge_run(day)
+		var years: Dictionary = sim.named_years.duplicate()
+		var strangers := 0
+		for c: Dictionary in sim.cases:
+			var was: Dictionary = sim.scores.duplicate()
+			var tracks: Dictionary = sim.tracks.duplicate()
+			var consent := bool(c.get("consent", false))
+			var right := consent or Rules.correct_verdict(c, sim.shift["rules"]) == "approve"
+			var cites := sim.citations_on_day(day)
+			var e := sim.decide(c, "forge")
+			was["compliance"] += 0 if consent else sim.compliance_delta("approve", "approve" if right else "deny")
+			tracks["suspicion"] = mini(int(tracks["suspicion"]) + int(f["tracks"]["suspicion"]), 10)
+			if not right and cites < int(content["tracks"]["citation_max"]):
+				tracks["favor"] = maxi(int(tracks["favor"]) + int(content["tracks"]["citation"]["favor"]), 0)
+			var at := "shift %d %s" % [day, c["name"]]
+			ok = _check_soft(sim.scores == was, "%s: only compliance moves (%s, want %s)" % [at, sim.scores, was]) and ok
+			ok = _check_soft(sim.tracks == tracks, "%s: Suspicion rises, a citation still costs Favor" % at) and ok
+			ok = _check_soft(e["forged"] and e["verdict"] == "approve" and e["cited"] == not right and not e["killed"] and not e["spared"] and e["years_before"] == e["years_after"], "%s: the entry reads APPROVE, and no years moved" % at) and ok
+			ok = _check_soft(sim.citation(e).is_empty() == right, "%s: the slip is an approval's" % at) and ok
+			var want := String(f["consent"])
+			if c["named"]:
+				want = String(f["named"])
+			elif not consent:
+				var pool: Array = f["after"]["years" if day >= 5 else "credits"]
+				want = String(pool[strangers % pool.size()])
+				strangers += 1
+			ok = _check_soft(sim.consequence_line(e) == want.replace("{name}", c["name"]), "%s: its own line" % at) and ok
+			kinds["named"] += int(c["named"])
+			kinds["consent"] += int(consent)
+			kinds["cited"] += int(not right)
+			kinds["fatal"] += int(sim.approval_kills(c))
+		var all := sim.cases.size()
+		ok = _check_soft(sim.named_years == years and sim.years_spent() == 0.0 and sim.commission_earned == 0.0, "shift %d: nobody pays and nobody is paid" % day) and ok
+		ok = _check_soft(sim.shift_summary()[0].contains("%d of %d" % [all, all]), "shift %d: the Board counts them as approved" % day) and ok
+		ok = _check_soft(sim.named_summary_line("mira") == String(f["named_summary"]).replace("{name}", "Mira Calder"), "shift %d: Mira's line" % day) and ok
+		var idle := ShiftSim.new(content, 7)
+		idle.day = day - 1
+		idle.start_shift()
+		ok = _check_soft(sim.glass_peek_line() == idle.glass_peek_line() and sim.glass_denied_line() == "", "shift %d: the Glass has nothing to show of it" % day) and ok
+		var roll := sim.roll_call()
+		ok = _check_soft((roll["lines"] as Array).is_empty() and roll["title"] == content["endings"]["roll_call"]["title_none"], "shift %d: no name on the roll call" % day) and ok
+		ok = _check_soft(sim.recap()[0] == String(content["endings"]["recap"]["files_forged"]).replace("{approved}", str(all)).replace("{forged}", str(all)).replace("{denied}", "0"), "shift %d: the record says how many" % day) and ok
+	check(ok, "forge: every kind of file, shifts 2-7")
+	check(kinds.values().min() > 0, "forge: the sweep met every kind of file (%s)" % kinds)
+	# Beside real stamps: the Glass and the turns of the lines skip it.
+	sim = _forge_run(4)
+	var plain: Array = sim.cases.filter(func(c: Dictionary) -> bool: return not c["named"] and not bool(c.get("consent", false)) and String(c.get("cameo", "")) == "")
+	sim.decide(plain[0], "approve")
+	var real := sim.consequence_line(sim.history.back())
+	sim.decide(plain[1], "forge")
+	check(sim.glass_peek_line() == real and sim.glass_yesterday_cue("approved") == "", "forge: a look shows the last approval that happened")
+	check((sim.roll_call()["lines"] as Array).size() == 1, "forge: the roll call lists the real one alone")
+	var turn := _forge_run(4)
+	var asked := {}
+	for c: Dictionary in turn.cases:
+		if bool(c.get("consent", false)):
+			asked = c
+	turn.decide(asked, "forge")
+	var again := asked.duplicate(true)
+	again["id"] = "again"
+	turn.decide(again, "approve")
+	check(turn.consequence_line(turn.history.back()) == String(content["citizens"]["consent"]["after"]["approve"]).replace("{name}", asked["name"]), "forge: a consent file's next real approval still has the first line")
+	# The pledge is the Board's: forged approvals keep it.
+	var pledge := _forge_run(3)
+	pledge.directive_log.append({"day": 2, "directive": content["tracks"]["quota"]["directive"], "option": content["tracks"]["quota"]["option"], "defied": false})
+	for c: Dictionary in pledge.cases:
+		pledge.decide(c, "forge")
+	check(pledge.quota_judged() and pledge.quota_met(), "forge: the quota counts forged approvals")
+	# "The files before it had already gone through" is untrue once one of them was forged early.
+	var turned := _late_change_run(_late_change_seed(), 5, "fudge")
+	var had := turned.late_change_line()
+	var first_deny := turned.history.filter(func(h: Dictionary) -> bool: return h["verdict"] == "deny")[0] as Dictionary
+	for forged_on: int in [2, int(first_deny["day"])]:
+		var marked: Dictionary = turned.history.filter(func(h: Dictionary) -> bool: return int(h["day"]) == forged_on and h["verdict"] == "approve")[0]
+		var real_place := turned.history.duplicate()
+		marked["forged"] = true
+		if forged_on != 2:  # before the first DENY, whatever order the shift had
+			turned.history.erase(marked)
+			turned.history.insert(turned.history.find(first_deny), marked)
+		check(had != "" and turned.late_change_line() == "", "forge: no late-change line once a file before the first DENY was forged (shift %d)" % forged_on)
+		marked.erase("forged")
+		turned.history = real_place
+		check(turned.late_change_line() == had, "forge: and it is back without the forgery (shift %d)" % forged_on)
+	# A forgery leaves the last denial's news in the Glass.
+	var after_deny := _forge_run(4)
+	after_deny.decide(plain[0], "deny")
+	var news := after_deny.glass_denied_line()
+	after_deny.decide(plain[1], "forge")
+	check(news != "" and after_deny.glass_denied_line() == news, "forge: the Glass still tells of the last denial")
+	# Words: nothing about years or lives while the desk still says credits.
+	var soft := RegEx.create_from_string("(?i)\\b(year|years|life|lives|die|died|dead|death)\\b")
+	var loose: Array = (f["after"]["credits"] + [f["found"], f["lost"], f["consent"], f["named"], f["named_summary"]]).filter(func(l: String) -> bool: return soft.search(l) != null)
+	check(loose.is_empty(), "forge: no line gives the reveal away (%s)" % [loose])
+
+
+func _test_desk_forge() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.set_process(false)
+	desk._title_screen.begin_button.pressed.emit()
+	var f: Dictionary = content["tracks"]["forge"]
+	var was_large: bool = GameSettings.large_text
+	var open := func(day: int, trust: int) -> void:
+		desk.sim = ShiftSim.new(content, 7)
+		desk.sim.day = day - 1
+		desk.sim.tracks["trust"] = trust
+		desk._show_intro()
+	open.call(4, int(f["trust_min"]) - 1)
+	desk._begin_cases()
+	for i in 3:
+		await process_frame
+	var slot: Vector2 = desk._file_slot.size
+	check(not desk._forge.visible and not desk.handle_key(KEY_F) and desk.sim.history.is_empty() and desk.shown_consequence() == "", "desk forge: no third stamp below the Trust it takes")
+	desk._stamp("forge")
+	check(desk.sim.history.is_empty(), "desk forge: and no way round the button")
+	open.call(4, int(f["trust_min"]))
+	check(not desk.handle_key(KEY_F) and desk.sim.history.is_empty(), "desk forge: F does nothing under a card")
+	desk._begin_cases()
+	check(desk.shown_consequence() == f["found"] and desk._forge.text == f["button"], "desk forge: the desk says it has come")
+	for large: bool in [false, true]:
+		GameSettings.large_text = large
+		desk._apply_settings()
+		for i in 3:
+			await process_frame
+		var fits: bool = desk._file_slot.size.is_equal_approx(slot) and desk._stamps_row.size.x <= desk._file_slot.size.x + 0.5
+		for b: Button in [desk._approve, desk._deny, desk._forge]:
+			var words: float = b.get_theme_font("font").get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, b.get_theme_font_size("font_size")).x
+			fits = fits and b.is_visible_in_tree() and words + 8.0 <= b.size.x and is_equal_approx(b.size.y, desk._approve.size.y)
+		check(fits, "desk forge: three stamps fit the row two had, the file keeps its size (%s text)" % ("large" if large else "normal"))
+	GameSettings.large_text = was_large
+	desk._apply_settings()
+	# A late press was meant for the file that approved itself.
+	desk._late_stamp = 0.1
+	desk.handle_key(KEY_F)
+	check(desk.sim.history.is_empty(), "desk forge: F just after a file approved itself does nothing")
+	desk._late_stamp = 0.0
+	var at := 0
+	var clock: float = desk.sim.scores["clock"]
+	var shown := true
+	while desk.case_index < desk.sim.cases.size():
+		var c: Dictionary = desk.sim.cases[desk.case_index]
+		shown = _check_soft(desk.handle_key(KEY_F) and desk.sim.history.size() == at + 1 and desk.sim.history.back()["forged"], "file %d: F forges it" % (at + 1)) and shown
+		at += 1
+		shown = _check_soft(desk._stamp_mark.text == desk.sim.stamp_mark("approve") and desk._stamp_mark.get_theme_color("font_color") == desk.C_GOOD, "file %d: the mark is APPROVE's own" % at) and shown
+		shown = _check_soft(not desk._ageing and desk.shown_consequence() == desk.sim.consequence_line(desk.sim.history.back()), "file %d: its line, and no face ages" % at) and shown
+		if desk._tick_tween:
+			desk._tick_tween.custom_step(10.0)
+		shown = _check_soft(desk.ghost_years() == {} or String(desk._ghost_text.text).contains(desk._years_bb(c)), "file %d: the years on it stand still" % at) and shown
+	check(shown and at == desk.sim.cases.size(), "desk forge: F stamps every file of a shift")
+	check(desk.sim.scores["clock"] == clock and desk.shown_clock_tick() == "", "desk forge: no pay")
+	check(desk._track_objects["suspicion"].target > 0, "desk forge: the chair comes closer")
+	_last_beat(desk)
+	check(desk._overlay.visible and not desk.handle_key(KEY_F), "desk forge: the directive still comes, and F does nothing under it")
+	# A pre-stamped file takes no stamp at all.
+	desk.sim = ShiftSim.new(content, 7)
+	desk.sim.day = 3
+	desk.sim.tracks["trust"] = 9
+	desk.sim.named_years["mira"] = 0.0
+	desk._show_intro()
+	desk._begin_cases()
+	while not desk.sim.is_concluded(desk.sim.cases[desk.case_index]):
+		desk.handle_key(KEY_D)
+	var stamped: int = desk.sim.history.size()
+	desk.handle_key(KEY_F)
+	desk._stamp("forge")
+	check(desk.sim.history.size() == stamped, "desk forge: a concluded file cannot be forged")
+	# While Mira's face ages, F brings the next file instead of stamping it unread.
+	open.call(4, 9)
+	desk._begin_cases()
+	while not desk.sim.cases[desk.case_index]["named"]:
+		desk.handle_key(KEY_D)
+	desk.handle_key(KEY_A)
+	stamped = desk.sim.history.size()
+	check(desk._ageing and desk.case_index < desk.sim.cases.size(), "desk forge: her face ages after a real approval, with files left")
+	desk._input(_key_event(KEY_F))
+	check(not desk._ageing and desk.sim.history.size() == stamped, "desk forge: F then ends the ageing, it stamps nothing")
+	# The word about the stamp outlives a pre-stamped first file.
+	open.call(4, 9)
+	desk.sim.named_years["mira"] = 0.0
+	desk.sim.cases = desk.sim.cases.filter(func(c: Dictionary) -> bool: return c["named"]) + desk.sim.cases.filter(func(c: Dictionary) -> bool: return not c["named"])
+	desk._begin_cases()
+	desk._conclude_current()
+	check(desk.case_index == 1 and desk.shown_consequence() == f["found"], "desk forge: a pre-stamped first file leaves the word about it")
+	desk.sim.tracks["trust"] = 0
+	desk._show_intro()
+	desk._begin_cases()
+	check(not desk._forge.visible and desk.shown_consequence() == f["lost"], "desk forge: the desk says it is gone")
+	open.call(4, 9)
+	desk._start_over()
+	check(not desk._forge.visible and not desk.sim.forge_ready and desk._approve.custom_minimum_size.x == desk.STAMP_SIZE.x, "desk forge: Start over takes it away")
+	await _settle()
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
 	frame.queue_free()
 	await process_frame
 

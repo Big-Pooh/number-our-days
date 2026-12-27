@@ -56,6 +56,9 @@ var shift_start_earned := 0.0
 var shift_drain := 0.0  ## years the end-of-shift drain really took this shift
 var rested := 0.0  ## years nights at home have given back to the clerk's clock this run (choose_night)
 var night_log: Array[Dictionary] = []  ## one {"day", "night", "rest", "tracks"} per chosen night: rest and tracks as they really moved
+## The forged stamp is on the desk this shift: the Unstamped trusted the clerk enough when it began (data/tracks.json forge).
+var forge_ready := false
+var _forge_was := false  ## and the shift before (forge_notice)
 var _evening := false  ## a shift has ended and its night is not chosen yet
 var shift_start_compliance := 0  ## compliance when the current shift began, so the summary can judge this shift alone
 
@@ -83,6 +86,8 @@ func start_shift() -> Dictionary:
 	peeked_this_shift = false
 	directive_done = false
 	_evening = false
+	_forge_was = forge_ready
+	forge_ready = not _forge_data().is_empty() and int(tracks.get("trust", 0)) >= int(_forge_data()["trust_min"])
 	_close_file()
 	shift_start_compliance = int(scores["compliance"])
 	shift_start_clock = float(scores["clock"])
@@ -223,7 +228,7 @@ func conclude(case: Dictionary) -> Dictionary:
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": "concluded", "correct": "concluded", "delta": {},
 		"request": String(req.get("id", "")), "named": true, "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": "",  # same keys as decide()'s entry
-		"cited": false, "broken": [], "killed": false, "spared": false, "auto": false, "consent": false,
+		"cited": false, "broken": [], "killed": false, "spared": false, "auto": false, "consent": false, "forged": false,
 		"tracks": {},
 	}
 	history.append(entry)
@@ -396,9 +401,11 @@ func board_mood_line(change: int, citations: int = 0, files: int = 0) -> String:
 ## wear after today's stamp, or _named_denied_line). "" when her file did not come to the desk this shift.
 func named_summary_line(citizen_id: String) -> String:
 	var verdict := ""
+	var forged := false
 	for h: Dictionary in history:
 		if int(h["day"]) == day and bool(h.get("named", false)) and String(h.get("citizen", "")) == citizen_id:
 			verdict = String(h["verdict"])
+			forged = bool(h.get("forged", false))
 	if verdict == "":
 		return ""
 	for n: Dictionary in content["citizens"]["named"]:
@@ -406,6 +413,8 @@ func named_summary_line(citizen_id: String) -> String:
 			var text := ""
 			if verdict == "concluded":
 				text = String(n.get("summary_concluded", ""))
+			elif forged:
+				text = String(_forge_data()["named_summary"])
 			elif verdict == "approve":
 				text = _named_banded(n, "summary_approved", "summary_death")
 			else:
@@ -489,11 +498,13 @@ func glass_peek_line() -> String:
 ## (_named_denied_line) after a denial. Unnamed: data/glass.json levels.<today>.approved[request] after an approval, .died when
 ## that approval spent their last years (entry.killed; worded no further than the stamp mark), _denied_text
 ## after a denial, or .spared[<the entry's day>] when that denial saved their life (entry.spared; shift 5 on;
-## here only, never in the Glass). A consent file: _consent_text. "" for a concluded file or missing data. Pure, no rng. Reads today's level and her
+## here only, never in the Glass). A consent file: _consent_text. A forged approval, whoever it was for: _forged_text. "" for a concluded file or missing data. Pure, no rng. Reads today's level and her
 ## current wear, so call it right after decide() (as the desk does).
 func consequence_line(entry: Dictionary) -> String:
 	var verdict := String(entry.get("verdict", ""))
 	var who_name := String(entry.get("name", ""))
+	if bool(entry.get("forged", false)):
+		return _forged_text(entry).replace("{name}", who_name)
 	if bool(entry.get("named", false)):
 		var who := String(entry.get("citizen", ""))
 		if verdict == "approve":
@@ -528,7 +539,7 @@ func _consent_text(entry: Dictionary) -> String:
 	for h: Dictionary in history:
 		if is_same(h, entry):
 			break
-		if h["verdict"] == verdict and bool(h.get("consent", false)):
+		if h["verdict"] == verdict and bool(h.get("consent", false)) and not bool(h.get("forged", false)):
 			before += 1
 	return String(pool[before % pool.size()])
 
@@ -592,17 +603,17 @@ func _glass_outcome(entry: Dictionary) -> String:
 
 ## The history entry glass_peek_line shows: the latest unnamed approval this shift or the previous one
 ## whose request has an outcome at today's level, but never the sentence consequence_line shows right now for
-## the last stamp (a consent file has its own words there, so it does not count); {} when the Glass is idle.
+## the last stamp (a consent file has its own words there, so it does not count), and never a forged one (nothing came of it); {} when the Glass is idle.
 func _glass_approved_entry() -> Dictionary:
 	var on_screen := ""
 	var last: Dictionary = history.back() if not history.is_empty() else {}
-	if int(last.get("day", 0)) == day and last.get("verdict", "") == "approve" and not bool(last.get("named", false)) and not bool(last.get("consent", false)):
+	if int(last.get("day", 0)) == day and last.get("verdict", "") == "approve" and not bool(last.get("forged", false)) and not bool(last.get("named", false)) and not bool(last.get("consent", false)):
 		on_screen = _glass_outcome(last)
 	for i in range(history.size() - 1, -1, -1):
 		var h: Dictionary = history[i]
 		if int(h["day"]) < day - 1:
 			break
-		if h["verdict"] == "approve" and not bool(h.get("named", false)) and not _glass_outcome(h) in ["", on_screen]:
+		if h["verdict"] == "approve" and not bool(h.get("forged", false)) and not bool(h.get("named", false)) and not _glass_outcome(h) in ["", on_screen]:
 			return h
 	return {}
 
@@ -614,7 +625,7 @@ func _glass_denied_entry() -> Dictionary:
 		var h: Dictionary = history[i]
 		if int(h["day"]) < day - 1:
 			break
-		if bool(h.get("named", false)):
+		if bool(h.get("named", false)) or bool(h.get("forged", false)):  # nothing came of a forged one: no news to show
 			continue
 		return h if h["verdict"] == "deny" else {}
 	return {}
@@ -737,7 +748,7 @@ func years_label(level := "") -> String:
 
 
 ## The years a file shows after its stamp: lower by the request's cost on an approval (never below 0),
-## unchanged on a denial. Pure.
+## unchanged on a denial or a forged approval. Pure.
 func years_after(case: Dictionary, verdict: String) -> float:
 	if verdict != "approve":
 		return years_left(case)
@@ -1008,21 +1019,28 @@ func _close_file() -> void:
 ## Stamps a file. `auto`: nobody did, its time ran out (tick_file was true): an APPROVE like any other, except for the pay
 ## (commission_for). A consent file (CaseGen.deal_consent) has no right verdict: either stamp counts as correct, moves no
 ## compliance or conscience, and it is never cited. What is left to weigh: their few years against their wish and the pay.
+## "forge" (only while forge_ready, else {} and nothing happens): the Board reads an APPROVE, so compliance, citations and
+## the quota do too, and history says "approve" with `forged`; but no years, pay, smog or conscience move, and Suspicion rises.
 func decide(case: Dictionary, verdict: String, auto := false) -> Dictionary:
-	assert(verdict == "approve" or (verdict == "deny" and not auto))
+	assert(verdict == "approve" or (verdict in ["deny", "forge"] and not auto))
+	var forged := verdict == "forge"
+	if forged and not forge_ready:
+		return {}
 	_close_file()
 	var rules: Array = shift.get("rules", [])
 	var consent := bool(case.get("consent", false))
+	var real := verdict  # what happened to the citizen; from here on `verdict` is what the Board reads
+	verdict = "approve" if forged else verdict
 	var correct := verdict if consent else Rules.correct_verdict(case, rules)
 	var req: Dictionary = case["request"]
 	var cost := float(req["years_cost"])
 	var after := float(case["years_left"]) - cost
 	var delta := {"compliance": 0 if consent else compliance_delta(verdict, correct)}
 	var kills := approval_kills(case)  # read before named_years drops
-	var killed := verdict == "approve" and kills
+	var killed := real == "approve" and kills
 	# A stranger whose approval would have killed them, saved by this DENY (never Mira, never a cameo).
 	var spared := verdict == "deny" and kills and not bool(case.get("named", false)) and String(case.get("cameo", "")) == ""
-	if verdict == "approve":
+	if real == "approve":
 		delta["planet"] = int(req["pollution"])
 		delta["clock"] = commission_for(case, auto)  # read before named_years drops
 		commission_earned = snappedf(commission_earned + float(delta["clock"]), CLOCK_STEP)
@@ -1031,7 +1049,7 @@ func decide(case: Dictionary, verdict: String, auto := false) -> Dictionary:
 		if case.get("named", false):
 			named_years[case["citizen"]] = max(0.0, float(named_years[case["citizen"]]) - cost)
 			_named_pips_left[case["citizen"]] = vitality_pips(case, years_after(case, "approve"))
-	elif correct == "approve" and after < PROTECT_THRESHOLD_YEARS and not consent:
+	elif real == "deny" and correct == "approve" and after < PROTECT_THRESHOLD_YEARS and not consent:
 		delta["conscience"] = 1
 	_apply(delta)
 	var moved := {}  # the tracks this stamp really moved
@@ -1039,12 +1057,14 @@ func decide(case: Dictionary, verdict: String, auto := false) -> Dictionary:
 		moved = _move_tracks(_tracks_data().get("citation", {}))
 	elif consent and verdict == "deny":
 		moved = _move_tracks(_tracks_data().get("consent_deny", {}))
+	if forged:
+		moved.merge(_move_tracks(_forge_data()["tracks"]))
 	var entry := {
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
 		"request": String(req.get("id", "")), "named": bool(case.get("named", false)), "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": String(case.get("cameo", "")),
-		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed, "spared": spared, "auto": auto, "consent": consent,
-		"years_before": years_left(case), "years_after": years_after(case, verdict),
+		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed, "spared": spared, "auto": auto, "consent": consent, "forged": forged,
+		"years_before": years_left(case), "years_after": years_after(case, real),
 		"tracks": moved,
 	}
 	history.append(entry)
@@ -1371,12 +1391,14 @@ func recap() -> Array[String]:
 		return out
 	var approved := 0
 	var denied := 0
+	var forged := 0
 	for h: Dictionary in history:
 		if h["verdict"] == "approve":
 			approved += 1
+			forged += 1 if bool(h.get("forged", false)) else 0
 		elif h["verdict"] == "deny":
 			denied += 1
-	out.append(String(rc.get("files", "")).replace("{approved}", str(approved)).replace("{denied}", str(denied)))
+	out.append(String(rc.get("files_forged" if forged > 0 else "files", "")).replace("{approved}", str(approved)).replace("{denied}", str(denied)).replace("{forged}", str(forged)))
 	var refused := 0
 	for dl: Dictionary in directive_log:
 		if bool(dl.get("defied", false)):
@@ -1415,6 +1437,8 @@ func late_change_line() -> String:
 	var through := int(lc["approved_through"])
 	var approved_on := {}
 	for h: Dictionary in history:  # in stamping order
+		if bool(h.get("forged", false)):  # it let nothing through: "the files before it had" would be untrue
+			return ""
 		if h["verdict"] == "approve":
 			approved_on[int(h["day"])] = true
 		elif h["verdict"] == "deny":
@@ -1493,7 +1517,7 @@ func named_fate_line(citizen_id: String) -> String:
 	return text.replace("{name}", who).replace("{glass}", glass_noun())
 
 
-## The roll call on the ending card (data/endings.json roll_call), always in the TRUTH labels (the last
+## The roll call on the ending card (data/endings.json roll_call; forged approvals took nothing and are not on it), always in the TRUTH labels (the last
 ## calibration level: "Years of Life", "Dead"), whatever the day: {"opening" (roll_call.by_ending: a line above the
 ## title for this run's ending, "" for most), "title", "lines", "dead", "payoffs",
 ## "named", "named_dead", "fates"}. lines: one per approved unnamed file, in the order stamped (a name that
@@ -1515,7 +1539,7 @@ func roll_call() -> Dictionary:
 	var cameo_spent := {}  # cameo id -> years taken over all her approvals
 	var cameo_left := {}  # cameo id -> years left on her latest approved file
 	for h: Dictionary in history:
-		if h["verdict"] == "approve" and not bool(h.get("named", false)):
+		if h["verdict"] == "approve" and not bool(h.get("forged", false)) and not bool(h.get("named", false)):
 			var cam := String(h.get("cameo", ""))
 			if cam != "":
 				var left_now := float(h.get("years_after", 0.0))
@@ -1527,7 +1551,7 @@ func roll_call() -> Dictionary:
 	var seen := {}  # "name|district" -> lines so far: a second one in the SAME district gets " (2)" (QA 12-08)
 	var cameo_listed := {}
 	for h: Dictionary in history:
-		if h["verdict"] == "approve" and not bool(h.get("named", false)):
+		if h["verdict"] == "approve" and not bool(h.get("forged", false)) and not bool(h.get("named", false)):
 			var cam := String(h.get("cameo", ""))
 			if cam != "":
 				if not cameo_listed.has(cam):
@@ -1601,6 +1625,41 @@ func _apply(delta: Dictionary) -> void:
 
 func _tracks_data() -> Dictionary:
 	return content.get("tracks", {})
+
+
+# --- The forged stamp (data/tracks.json forge; Direction B2.3a) ---
+
+func _forge_data() -> Dictionary:
+	return _tracks_data().get("forge", {})
+
+
+## The line on the desk as a shift's files begin when the forged stamp has come (found) or gone (lost); "" otherwise. Pure.
+func forge_notice() -> String:
+	if forge_ready == _forge_was:
+		return ""
+	return String(_forge_data()["found" if forge_ready else "lost"])
+
+
+## The third button's words. Pure.
+func forge_label() -> String:
+	return String(_forge_data().get("button", ""))
+
+
+## A forged approval's raw line under the file: a named citizen's, a consent file's, or a stranger's in turn (in the clock's
+## words: credits, then years), by how many strangers' forgeries came before this one. `entry` must be the history entry itself. Pure.
+func _forged_text(entry: Dictionary) -> String:
+	var f := _forge_data()
+	if bool(entry["named"]):
+		return String(f["named"])
+	if bool(entry["consent"]):
+		return String(f["consent"])
+	var pool: Array = f["after"]["years" if clock_in_years() else "credits"]
+	var before := 0
+	for h: Dictionary in history:
+		if is_same(h, entry):
+			break
+		before += 1 if bool(h.get("forged", false)) and not bool(h["named"]) and not bool(h["consent"]) else 0
+	return String(pool[before % pool.size()])
 
 
 ## What the desk says when the object of `track` has changed by `change` (data/tracks.json signs). Pure.
