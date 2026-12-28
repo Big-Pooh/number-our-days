@@ -41,6 +41,7 @@
     },
     "files": "Files approved: {approved}. Files denied: {denied}.",
     "files_forged": "Files approved: {approved}, {forged} of them forged. Files denied: {denied}.",
+    "denied_fast": "{n}, {fast} by Fast-track",
     "directives": "Answers that displeased the Board: {refused} of {total}.",
     "late_change": {
       "ending": "empty_tray",

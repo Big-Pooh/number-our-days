@@ -205,6 +205,8 @@ func _run() -> void:
 	_test_note_sim()
 	_test_note_players()
 	await _test_desk_note()
+	_test_fast_sim()
+	await _test_desk_fast()
 	await _test_desk_consent()
 	await _test_desk_file_timer()
 	await _test_desk_timer_setting()
@@ -12142,11 +12144,14 @@ func _test_audit_players() -> void:
 		persona.merge({"night": row[0], "forge": row[1]})
 		var caught := 0
 		var dead := 0
+		var fast := 0
 		for s in RUNS:
 			var r := PlausiblePlayer.run(content, s, persona, 5000 + s)
 			caught += 1 if int(r["caught"]) > 0 else 0
 			dead += 1 if r["ending"] == "empty_desk" else 0
+			fast += int(r["fast"])
 		print("  measured: rule-follower, %s every night, forging %s -> caught in %d, dead in %d of %d" % [row[0], row[1], caught, dead, RUNS])
+		check(fast > RUNS, "audit players: the Fast-track denies for a rule-follower (%d files in %d runs)" % [fast, RUNS])
 		check(caught >= RUNS * float(row[2]) and (row[1] or caught == 0), "audit players: %s, forging %s: caught in %d of %d" % [row[0], row[1], caught, RUNS])
 		check(dead >= RUNS * float(row[3]) and dead <= RUNS * float(row[4]), "audit players: %s, forging %s: dead in %d of %d" % [row[0], row[1], dead, RUNS])
 
@@ -14026,3 +14031,256 @@ func _note_clear(desk: Control) -> bool:
 	var t: Label = desk._title
 	var words_end: float = t.global_position.x + t.get_theme_font("font").get_string_size("COMFORT BUREAU  -  SHIFT 7", HORIZONTAL_ALIGNMENT_LEFT, -1, t.get_theme_font_size("font_size")).x
 	return desk._note.visible and r.position.x > words_end and r.end.x < desk._window.get_global_rect().position.x and r.position.y >= 0.0 and r.end.y <= desk._file_slot.get_global_rect().position.y
+
+
+## A sim on shift `day` begun with this much Board Favor (Direction B2.3b); nobody has left a note (Trust 1).
+func _fast_run(day: int, favor := 9, s := 7) -> ShiftSim:
+	var sim := ShiftSim.new(content, s)
+	sim.day = day - 1
+	sim.tracks["favor"] = favor
+	sim.tracks["trust"] = 1
+	sim.start_shift()
+	return sim
+
+
+## Direction B2.3b: Fast-track in the sim. Its threshold, first shift and hold (tracks.json) are pinned on purpose.
+func _test_fast_sim() -> void:
+	var f: Dictionary = content["tracks"]["fast"]
+	check(int(f["favor_min"]) == 3 and int(f["first"]) == 3 and float(f["hold_seconds"]) == 3.0, "fast: from Favor 3, from shift 3, a file waits 3 s")
+	check(not _fast_run(3, 2).fast_ready and _fast_run(3, 3).fast_ready and not _fast_run(2, 9).fast_ready and _fast_run(7, 10).fast_ready, "fast: on from its Favor and its shift, never before")
+	var moved := content.duplicate(true)
+	moved["tracks"]["fast"].merge({"favor_min": 0, "first": 1}, true)
+	var early := ShiftSim.new(moved, 7)
+	early.start_shift()
+	check(early.fast_ready and not ShiftSim.new(content, 7).fast_ready, "fast: both numbers come from data; a new run starts without it")
+	var words := " ".join(PackedStringArray([f["found"], f["lost"], f["rule"], f["soon"], f["line"], content["shifts"]["summary"]["files_fast"]]))
+	check(RegEx.create_from_string("(?i)\\b(years?|life|lives|die[sd]?|dead|death|dying)\\b").search(words) == null, "fast: no word gives the reveal away")
+
+	# Which files: exactly the rule-breakers nobody needs to read, and nothing at all without the perk.
+	var ok := true
+	var seen := {"fast": 0, "named": 0, "cameo": 0, "consent": 0, "first": 0, "note": 0}
+	for s in 60:
+		for day in range(3, SLICE_DAYS + 1):
+			var sim := _fast_run(day, 9, s)
+			var off := _fast_run(day, 2, s)
+			if s % 2 == 0:  # nobody has invited this clerk: one file has a note behind it
+				sim.tracks["trust"] = 0
+				sim._fold_note()
+			for i in sim.cases.size():
+				var c: Dictionary = sim.cases[i]
+				var breaks := Rules.correct_verdict(c, sim.shift["rules"]) == "deny"
+				var why := "first" if i == 0 else "named" if c["named"] else "cameo" if String(c.get("cameo", "")) != "" else "consent" if c.get("consent", false) else "note" if str(c["id"]) == sim.note_case else ""
+				ok = _check_soft(sim.fast_file(c) == (breaks and why == "") and not off.fast_file(off.cases[i]), "seed %d shift %d file %d (%s)" % [s, day, i + 1, why]) and ok
+				if why != "" and (breaks or why == "consent"):
+					seen[why] += 1
+				seen["fast"] += 1 if sim.fast_file(c) else 0
+	check(ok and seen.values().min() > 0, "fast: denies every other rule-breaker; never file 1, a named citizen, a cameo, a consent file or the folded note's (%s)" % seen)
+
+	# The wait: its own length, twice that with a slow timer or none; it ends once, and never in an approval.
+	for row: Array in [["normal", 3.0], ["x2", 6.0], ["off", 6.0]]:
+		var sim := _fast_run(4)
+		sim.timer_mode = row[0]
+		var c: Dictionary = sim.cases.filter(sim.fast_file)[0]
+		sim.open_file(c)
+		var waits := sim.fast_open() and sim.fuse_burning() and sim.fuse_short() and sim.fuse_left() == 1.0 and not sim.tick_file(9999.0) and not sim.tick_fast(float(row[1]) - 0.1)
+		check(waits and sim.tick_fast(0.2) and not sim.tick_fast(9999.0) and not sim.fuse_burning(), "fast: timer %s: a file waits %.0f s for the Board's hand" % row)
+	var dead := _fast_run(4)
+	dead.open_file(dead.cases.filter(dead.fast_file)[0])
+	dead.scores["clock"] = 0.0
+	check(not dead.tick_fast(9999.0), "fast: nothing is denied for a dead clerk")
+
+	# What it does: a hand-made DENY in every score, track, audit and line, but no credit for a life it saved.
+	var same := true
+	var lives := 0
+	for s in 40:
+		var sim := _fast_run(6, 9, s)
+		var hand := _fast_run(6, 9, s)
+		for i in sim.cases.size():
+			var c: Dictionary = sim.cases[i]
+			if not sim.fast_file(c):
+				continue
+			var a := sim.decide(c, "deny", false, true)
+			var b := hand.decide(hand.cases[i], "deny")
+			lives += 1 if b["spared"] else 0
+			same = _check_soft(a["fast"] and not a["spared"] and not a["cited"] and not b["fast"] and sim.scores == hand.scores and sim.tracks == hand.tracks, "seed %d file %d: scores and tracks" % [s, i + 1]) and same
+			if not b["spared"]:
+				same = _check_soft(sim.consequence_line(a) == hand.consequence_line(b), "seed %d file %d: its line" % [s, i + 1]) and same
+			same = _check_soft(sim.auto_line(a).contains(String(c["name"])) and not sim.auto_line(a).contains("{") and hand.auto_line(b) == "", "seed %d file %d: the slip" % [s, i + 1]) and same
+		var n := sim.history.size()
+		same = _check_soft(sim.audit_pool().is_empty() and hand.audit_pool().size() == n, "seed %d: the inspector never asks the clerk for one" % s) and same
+		var r: Dictionary = content["endings"]["recap"]
+		if n > 0:
+			same = _check_soft(sim.recap()[0].contains("denied: %d, %d by Fast-track." % [n, n]) and hand.recap()[0].contains("denied: %d." % n), "seed %d: nor does the record call it theirs (%s)" % [s, sim.recap()[0]]) and same
+			sim.history[0]["verdict"] = "approve"
+			sim.history[0].merge({"forged": true, "fast": false}, true)
+			same = _check_soft(sim.recap()[0] == String(r["files_forged"]).replace("{approved}", "1").replace("{forged}", "1").replace("{denied}", str(n - 1) + (", %d by Fast-track" % (n - 1) if n > 1 else "")), "seed %d: beside a forgery too (%s)" % [s, sim.recap()[0]]) and same
+			sim.history[0].merge({"verdict": "deny", "forged": false, "fast": true}, true)
+		if n > 0:
+			same = _check_soft(sim.shift_summary()[0].contains("Denied %d, %d by Fast-track" % [n, n]) and not hand.shift_summary()[0].contains("Fast-track"), "seed %d: the end card counts them" % s) and same
+	check(same and lives > 0, "fast: a DENY like the clerk's own, but it never says the clerk saved someone (%d would have)" % lives)
+
+	# The recap never says the clerk turned when the Board's hand denied first.
+	var late: Dictionary = content["endings"]["recap"]["late_change"]
+	for fast: bool in [false, true]:
+		var sim := ShiftSim.new(content, 7)
+		for d in range(1, int(late["approved_through"]) + 1):
+			sim.history.append({"day": d, "verdict": "approve"})
+		sim.history.append({"day": int(late["approved_through"]) + 1, "verdict": "deny", "fast": fast})
+		sim.day = SLICE_DAYS
+		sim.scores["planet"] = 999
+		sim.flags["vents_opened"] = true
+		if String(sim.ending()["id"]) == String(late["ending"]):
+			check((sim.late_change_line() == "") == fast, "fast: 'your first DENY' is only ever the clerk's own (fast %s)" % fast)
+		else:
+			check(false, "fast: the recap check no longer reaches %s (%s)" % [late["ending"], sim.ending()["id"]])
+
+
+## Direction B2.3b: Fast-track on the desk, at both text sizes, and what is left of the clerk's say.
+func _test_desk_fast() -> void:
+	var frame := Control.new()
+	frame.size = Vector2(1280, 720)
+	root.add_child(frame)
+	var desk: Control = load("res://scenes/main.tscn").instantiate()
+	frame.add_child(desk)
+	await process_frame
+	desk.set_process(false)
+	desk._title_screen.begin_button.pressed.emit()
+	var f: Dictionary = content["tracks"]["fast"]
+	var was_large: bool = GameSettings.large_text
+	var open := func(day: int, favor: int) -> void:
+		desk.sim = ShiftSim.new(content, 7)
+		desk.sim.day = day - 1
+		desk.sim.tracks["favor"] = favor
+		desk.sim.tracks["trust"] = 1
+		desk._show_intro()
+		desk._begin_cases()
+	# Stamps by hand until a fast file has landed.
+	var to_fast := func() -> void:
+		while desk.case_index < desk.sim.cases.size() and not desk.sim.fast_file(desk.sim.cases[desk.case_index]):
+			desk._stamp("deny")
+			desk._end_ageing()
+		desk._card_tween.custom_step(5.0)
+		desk._burn_fuse(0.0)
+	open.call(3, 2)
+	check(desk.shown_consequence() == "" and not desk._rules_text.get_parsed_text().contains(f["rule"]), "desk fast: nothing about it below its Favor")
+	var fits := true
+	for day in range(3, SLICE_DAYS + 1):
+		open.call(day, 9)
+		fits = _check_soft(desk.shown_consequence() == f["found"] and desk._rules_text.get_parsed_text().contains(f["rule"]), "shift %d: the desk says it is on" % day) and fits
+		for step in 2:
+			for large: bool in [false, true]:
+				GameSettings.large_text = large
+				desk._apply_settings()
+				for i in 3:
+					await process_frame
+				var at := "shift %d, step %d, large %s" % [day, step, large]
+				fits = _check_soft(desk._rules_text.get_content_height() <= desk._rules_text.size.y, at + ": rules (%.0f of %.0f px)" % [desk._rules_text.get_content_height(), desk._rules_text.size.y]) and fits
+				for line: String in [f["found"], f["lost"]]:
+					var px: float = desk._consequence.get_theme_font("font").get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, desk._consequence.get_theme_font_size("font_size")).x
+					fits = _check_soft(px <= desk._consequence.size.x, at + ": one line (%.0f of %.0f px)" % [px, desk._consequence.size.x]) and fits
+				fits = _check_soft(desk._citation_text.get_content_height() <= desk._citation_text.size.y and desk._citation.get_global_rect().end.y <= desk._citation_holder.get_global_rect().end.y + 0.5, at + ": slip (%.0f of %.0f px)" % [desk._citation_text.get_content_height(), desk._citation_text.size.y]) and fits
+			if step == 0:
+				to_fast.call()
+				if desk.case_index >= desk.sim.cases.size():
+					break
+				for large: bool in [false, true]:
+					GameSettings.large_text = large
+					desk._apply_settings()
+					desk._burn_fuse(0.0)
+					await process_frame
+					var w: Rect2 = Rect2(desk._fuse.words.position, desk._fuse.words.size)
+					var number_w: float = desk._file_text.get_theme_font("normal_font").get_string_size(desk._file_text.get_parsed_text().get_slice("\n", 0), HORIZONTAL_ALIGNMENT_LEFT, -1, desk._file_text.get_theme_font_size("normal_font_size")).x
+					fits = _check_soft(desk._fuse.words.visible and w.position.x > number_w + 8.0 and w.end.x <= desk._fuse.size.x + 0.5, "shift %d, large %s: the waiting file's words clear its number (%s, number %.0f px)" % [day, large, w, number_w]) and fits
+				desk._burn_fuse(9999.0)
+	GameSettings.large_text = was_large
+	desk._apply_settings()
+	check(fits, "desk fast: its lines fit the rules panel and the slip, both text sizes, shifts 3-7")
+
+	desk.sim = ShiftSim.new(content, 7)
+	desk.sim.day = 3
+	desk.sim.tracks = {"favor": 9, "trust": 9, "suspicion": 0}
+	desk._show_intro()
+	desk._begin_cases()
+	check(desk.shown_consequence() == content["tracks"]["forge"]["found"] and desk._rules_text.get_parsed_text().contains(f["rule"]), "desk fast: on the shift the forged stamp comes too, that line wins and the rules panel tells the rest")
+	desk.sim.tracks = {"favor": 2, "trust": 9, "suspicion": 0}
+	desk.sim.forge_ready = false
+	desk._show_intro()
+	desk._begin_cases()
+	check(desk.shown_consequence() == f["lost"] and desk._forge.visible, "desk fast: but losing it is always said")
+	# The Board's hand: announced on the file, stopped by a card and by the lost focus, then the one landing path.
+	open.call(4, 9)
+	to_fast.call()
+	var at: int = desk.case_index
+	var stamped: int = desk.sim.history.size()
+	var who := String(desk.sim.cases[at]["name"])
+	check(desk._fuse.visible and desk._fuse.words.visible and desk._fuse.words.text == f["soon"], "desk fast: the waiting file says what is coming")
+	desk._overlay.visible = true
+	desk._burn_fuse(9999.0)
+	desk._overlay.visible = false
+	desk._away = true
+	desk._burn_fuse(9999.0)
+	desk._away = false
+	check(desk.sim.history.size() == stamped, "desk fast: it waits under a card and while the window has no focus")
+	desk._burn_fuse(9999.0)
+	var entry: Dictionary = desk.sim.history.back()
+	check(desk.sim.history.size() == stamped + 1 and entry["fast"] and entry["verdict"] == "deny" and desk.case_index == at + 1 and desk._stamp_mark.text == desk.sim.stamp_mark("deny"), "desk fast: then the file is denied, by the stamp everybody uses")
+	check(desk._citation.visible and desk._citation_text.get_parsed_text().contains(who) and desk._citation_text.get_parsed_text().contains("Rule: "), "desk fast: a slip names the citizen and the rule")
+	desk.handle_key(KEY_A)
+	check(desk.sim.history.size() == stamped + 1, "desk fast: a stamp key just too late does not hit the next, unread file")
+	desk._burn_fuse(desk.LATE_STAMP + 0.01)
+	check(desk.handle_key(KEY_D) and desk.sim.history.size() == stamped + 2, "desk fast: after a moment the stamps work again")
+
+	# The clerk may be quicker, with any stamp.
+	for key: Key in [KEY_A, KEY_D, KEY_F]:
+		open.call(4, 9)
+		desk.sim.forge_ready = true
+		desk._forge.visible = true
+		to_fast.call()
+		stamped = desk.sim.history.size()
+		desk._burn_fuse(1.0)
+		desk.handle_key(key)
+		desk._burn_fuse(9999.0)  # the next file has not landed: nothing left to deny
+		entry = desk.sim.history.back()
+		check(desk.sim.history.size() == stamped + 1 and not entry["fast"] and entry["cited"] == (key != KEY_D) and entry["forged"] == (key == KEY_F), "desk fast: %s beats the Board's hand" % OS.get_keycode_string(key))
+
+	# The last file of a shift: the directive card, which covers the slip, says it too. Lost Favor takes the perk away.
+	open.call(4, 9)
+	to_fast.call()
+	desk.sim.cases = desk.sim.cases.slice(0, desk.case_index + 1)
+	desk._burn_fuse(9999.0)
+	_last_beat(desk)
+	check(desk._overlay.visible and desk._overlay_text.get_parsed_text().contains(desk.sim.auto_line(desk.sim.history.back())), "desk fast: the directive card repeats a last file's slip")
+	desk.sim.tracks["favor"] = 2
+	desk._show_intro()
+	desk._begin_cases()
+	check(desk.shown_consequence() == f["lost"] and not desk._rules_text.get_parsed_text().contains(f["rule"]), "desk fast: the desk says it is gone")
+	open.call(4, 9)
+	desk._start_over()
+	check(not desk.sim.fast_ready and not desk._rules_text.get_parsed_text().contains(f["rule"]), "desk fast: Start over takes it away")
+
+	# A clerk the Board adores who never stamps (Favor held at the top): fast files are denied, the run still ends.
+	var fast := 0
+	var guard := 0
+	while not desk._ending_sky.visible and guard < 400:
+		guard += 1
+		desk.sim.tracks["favor"] = 10
+		desk.sim.scores["clock"] = maxf(desk.sim.scores["clock"], 5.0)
+		if desk._overlay.visible:
+			desk.finish_typing()
+			desk._burn_fuse(1.0)
+			desk._answered_at = -9999.0
+			desk.handle_key(KEY_1 if desk._overlay_buttons.get_child_count() > 1 else KEY_ENTER)
+		elif desk._conclude_tween != null:
+			desk._conclude_current()
+		elif desk.case_index >= desk.sim.cases.size():
+			_last_beat(desk)
+		else:
+			desk._card_tween.custom_step(5.0)
+			desk._burn_fuse(9999.0)
+			fast += 1 if desk.sim.history.back()["fast"] else 0
+	check(desk._ending_sky.visible and desk.sim.day == SLICE_DAYS and fast > 3, "desk fast: a whole run on it reaches an ending (%d steps, %d denied)" % [guard, fast])
+	await _settle()
+	desk._heartbeat.stop()
+	desk._stamp_sound.stop()
+	frame.queue_free()
+	await process_frame
