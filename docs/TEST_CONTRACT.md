@@ -202,6 +202,9 @@ Nothing migrated. New: `_test_note_sim` (the deal and the dice are equal to a tw
 ## Direction B2.3b: added checks (2026-12-28)
 Nothing migrated. New: `_test_fast_sim`, `_test_desk_fast`; `_test_audit_players` also checks that Fast-track fires. `tests/plausible_player.gd` lets Fast-track have its files, as the desk does; the personas' dice are rolled as before and the floors are unchanged. No golden change.
 
+## Direction B2.5: added checks (2026-12-28)
+Nothing migrated. New: `_test_side_players` (all 11 personas, 30 seeds: the 60% cap over everyone and over the four sides alone, every in-slice ending reached). `tests/plausible_player.gd` has a separate table SIDES; `note` and `forge` may also be a chance, which rolls dice only for those four, so the seven old personas play as before and their floors are unchanged. No golden change.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.

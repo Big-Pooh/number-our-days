@@ -204,6 +204,7 @@ func _run() -> void:
 	await _test_desk_night()
 	_test_note_sim()
 	_test_note_players()
+	_test_side_players()
 	await _test_desk_note()
 	_test_fast_sim()
 	await _test_desk_fast()
@@ -13886,6 +13887,60 @@ func _test_note_players() -> void:
 			met += 1 if int(r["met"]) > 0 else 0
 		print("  measured: %s, every note and every meet -> %s on %d of %d, met on %d, both sides at 3 on %d" % [key, ending, hits, RUNS, met, both])
 		check(hits * 2 >= RUNS and met >= RUNS * 9 / 10, "note players: %s still ends there on half the seeds, and finds the laundry (%d, %d of %d)" % [key, hits, met, RUNS])
+
+
+## Direction B2.5: people who pick a side, next to everyone else. The sides lead to different places on the hidden tracks
+## and to different endings, nobody's habits are impossible, and no single ending swallows the game (cap 60%).
+func _test_side_players() -> void:
+	const RUNS := 30
+	var people: Dictionary = PlausiblePlayer.PERSONAS.duplicate()
+	people.merge(PlausiblePlayer.SIDES)
+	check(people.size() == PlausiblePlayer.PERSONAS.size() + PlausiblePlayer.SIDES.size(), "side players: no name is used twice")
+	var all := {}
+	var seen := {}  # name -> its totals
+	for key: String in people:
+		var t := {"endings": {}, "nights": {}, "favor": 0, "trust": 0, "unknown": 0, "under_3": 0, "dead": 0, "low": INF, "low_day": 0}
+		for s in RUNS:
+			var r := PlausiblePlayer.run(content, s, people[key], 5000 + s)
+			var id := String(r["ending"])
+			t["endings"][id] = int(t["endings"].get(id, 0)) + 1
+			all[id] = int(all.get(id, 0)) + 1
+			for n: String in r["nights"]:
+				t["nights"][n] = int(t["nights"].get(n, 0)) + 1
+			t["favor"] += int(r["tracks"]["favor"])
+			t["trust"] += int(r["tracks"]["trust"])
+			t["unknown"] += int(r["unknown"])
+			t["under_3"] += 1 if float(r["low"]) < 3.0 else 0
+			t["dead"] += 1 if id == "empty_desk" else 0
+			if float(r["low"]) < float(t["low"]):
+				t["low"] = r["low"]
+				t["low_day"] = r["low_day"]
+		seen[key] = t
+		print("  measured: %s -> %s, lowest clock %.1f (shift %d), under 3 on %d, dead %d of %d" % [key, t["endings"], t["low"], t["low_day"], t["under_3"], t["dead"], RUNS])
+		check(int(t["unknown"]) == 0, "side players: every directive option %s picks exists" % key)
+	for id: String in all:
+		check(int(all[id]) * 10 <= people.size() * RUNS * 6, "side players: %s takes at most 60%% of all runs (%d of %d)" % [id, all[id], people.size() * RUNS])
+	var sides := {}  # the same cap over these four alone
+	for key: String in PlausiblePlayer.SIDES:
+		for id: String in seen[key]["endings"]:
+			sides[id] = int(sides.get(id, 0)) + int(seen[key]["endings"][id])
+	for id: String in sides:
+		check(int(sides[id]) * 10 <= PlausiblePlayer.SIDES.size() * RUNS * 6, "side players: %s takes at most 60%% of the runs of people with a side (%d of %d)" % [id, sides[id], PlausiblePlayer.SIDES.size() * RUNS])
+	for e: Dictionary in content["endings"]["endings"]:
+		check(not bool(e.get("in_slice", false)) or all.has(e["id"]), "side players: somebody reaches %s" % e["id"])
+	var board: Dictionary = seen["board_loyalist"]
+	var chalk: Dictionary = seen["unstamped"]
+	var both: Dictionary = seen["double_agent"]
+	# Trust is not always 0: a slip on a consent file at the very end can earn a point.
+	check(int(board["favor"]) >= RUNS * 7 and int(board["trust"]) * 10 <= RUNS and not board["nights"].has("meet"), "side players: the loyalist is the Board's alone (Favor %d, Trust %d in %d runs)" % [board["favor"], board["trust"], RUNS])
+	for key: String in ["unstamped", "unstamped_careless"]:
+		check(int(seen[key]["trust"]) >= RUNS * 5 and int(seen[key]["favor"]) <= RUNS and not seen[key]["nights"].has("review"), "side players: %s belongs to the chalk (Favor %d, Trust %d in %d runs)" % [key, seen[key]["favor"], seen[key]["trust"], RUNS])
+	for id: String in board["endings"]:
+		check(int(board["endings"][id]) * 2 < RUNS or int(chalk["endings"].get(id, 0)) * 2 < RUNS, "side players: the Board's clerk and the chalk's do not mostly end alike (%s)" % id)
+	check(both["nights"].has("meet") and both["nights"].has("review") and int(both["favor"]) >= RUNS * 3 and int(both["trust"]) >= RUNS, "side players: the double agent keeps a foot in each (%s)" % [both["nights"]])
+	check(both["endings"].size() >= 3, "side players: the double agent's last answer still decides (%s)" % [both["endings"]])
+	check(int(board["dead"]) == 0 and int(chalk["under_3"]) > int(board["under_3"]), "side players: the Board's side is the safe one, the chalk's the dangerous one")
+	check(PlausiblePlayer.run(content, 3, people["double_agent"], 9) == PlausiblePlayer.run(content, 3, people["double_agent"], 9), "side players: a run repeats exactly for the same seeds")
 
 
 ## Direction B2.2b: the note on the desk: by key and by click, at both text sizes; missing it never leaves the clerk stuck.
