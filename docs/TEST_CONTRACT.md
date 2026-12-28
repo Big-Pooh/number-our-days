@@ -205,6 +205,13 @@ Nothing migrated. New: `_test_fast_sim`, `_test_desk_fast`; `_test_audit_players
 ## Direction B2.5: added checks (2026-12-28)
 Nothing migrated. New: `_test_side_players` (all 11 personas, 30 seeds: the 60% cap over everyone and over the four sides alone, every in-slice ending reached). `tests/plausible_player.gd` has a separate table SIDES; `note` and `forge` may also be a chance, which rolls dice only for those four, so the seven old personas play as before and their floors are unchanged. No golden change.
 
+## Direction B2.6a: migrated waits (2026-12-28)
+No check removed, no wanted value changed; only how tests wait.
+- `_test_desk_visible_years`, `_test_desk_vitality_pips`: the first file of each kind (denied, approved, in pips and in numbers; one ageing; the first red and first plain) still runs on the clock. The rest step the count-down and the ghost by exactly the old wait (`_tick_by`), then one frame. New check: every kind did run on the clock.
+- Mutations caught: a count 1.6 times too long; a paused count on number files.
+- 15 `_settle()` calls right before a desk is freed are gone: no check followed them, and a voice leaving the tree already hands over its generator. What is lost: a script error in a late callback of those desks.
+- `_test_desk_file_outline`: two frames instead of two settles; the slide-in was already stepped to its end.
+
 ## Next slices
 - (done 2026-12-10) Art pass 2b: `shown_years()` reads the pip shapes back, checks 1-5 unchanged.
 - Later: move the remaining private-field checks onto contract functions, a few per run. Roll call done in slice 6 (the rest of the `_roll_text` reads are reveal mechanics/geometry/markup and stay raw). `_ending_button.text` done in slice 5. (`_glass_text.text` and the movable raw `_file_text.text` reads done in slice 3, the movable `_overlay_text.text` reads in slice 4; ~4223 and ~6267 stay raw: they check the pip [img]/colour BBCode itself.) KEEP RAW on purpose (they check the `[url=price]` markup itself): ~1343, ~4663, ~4817 (2026-12-11 numbering). Source-text checks (code structure, e.g. counts of overrides) are about code, not display, and stay.

@@ -11,8 +11,9 @@ const SLICE_DAYS := 7
 ## unbreakable label this wide still fits every file at 1280x720 (incl. the long day-1 tip), and that every
 ## real label stays inside it. Raise only with that test green.
 const REQUEST_LABEL_BUDGET_PX := 340.0
-## Suite watchdog (backlog "Suite hang", 2026-12-07): a normal run takes ~1 min (3 concurrent runs on 2 CPUs:
-## ~70 s each). Past this, the suite prints "SUITE HANG ... last check: <name>" and kills itself.
+## Suite watchdog (backlog "Suite hang", 2026-12-07): a normal run, alone, takes about 130 s
+## on 2 CPUs (B2.6a, 2026-12-28); web builds or browsers beside it can double that. Past this, the suite prints
+## "SUITE HANG ... last check: <name>" and kills itself.
 ## Run tools/test.sh with an outer timeout above this (e.g. 600 s) so the watchdog can speak first.
 const SUITE_WATCHDOG_S := 300.0
 const SuiteWatchdog := preload("res://tests/suite_watchdog.gd")
@@ -326,6 +327,8 @@ func _test_generator_retire() -> void:
 	# Really wait (never fake the age: releasing early is the bug); the next retire() lets it go.
 	await create_timer(ToneVoice.RETIRE_MS / 1000.0 + 0.05).timeout
 	ToneVoice.retire(null)
+	for i in ToneVoice.retired_count():  # flake hunt (2026-12-28, seen once): who is still held, and by what
+		print("test suite: generator still held after %d ms, playbacks freed: %s" % [Time.get_ticks_msec() - ToneVoice._retired_at[i], ToneVoice._all_freed(ToneVoice._retired_playbacks[i])])
 	check(gen_ref.get_ref() == null and ToneVoice.retired_count() == 0,
 		"generator retire: after RETIRE_MS the generator is released")
 
@@ -1554,6 +1557,19 @@ func _settle() -> void:
 	await create_timer(0.9).timeout
 
 
+## B2.6a (suite time): the stamped file's count-down and its leaving, `secs` later. real = wait that long on the clock;
+## else both tweens are stepped by exactly `secs`, so a count that needs longer still fails.
+func _tick_by(desk: Control, secs: float, real: bool) -> void:
+	if real:
+		await create_timer(secs).timeout
+		await process_frame  # timers fire before tweens: after one slow frame (building a music phrase takes ~70 ms) the tick is still a step behind
+		return
+	for t: Tween in [desk._tick_tween, desk._ghost_tween]:
+		if t and t.is_valid():
+			t.custom_step(secs)
+	await process_frame  # let deferred work and a self-leaving concluded file go on, as the wait did
+
+
 ## Direction B1.5c: a shift's last stamped file gets its beat before the directive card. Runs that beat out at once, on
 ## the desk's own tween, so the card is up as it was before; does nothing when no beat is on.
 func _last_beat(desk: Control) -> void:
@@ -2262,7 +2278,6 @@ func _test_desk_reveal_swap() -> void:
 	_desk_to_day(desk, 7, 6)
 	desk._begin_cases()
 	check(desk.sim.reveal_from_level() == "" and desk.shown_years()["line"] == desk.sim.years_line(desk.sim.cases[0]), "reveal desk: day 6 file 1 shows today's words untouched")
-	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
@@ -6221,7 +6236,6 @@ func _test_citation_reserved_space() -> void:
 		_last_beat(desk)
 		desk._directive_chosen(d["options"][0]["id"])
 	check(all_fit, "every file fits its card at a true 1280x720 desk with the slip space reserved")
-	await _settle()  # let the last stamp sounds finish before freeing their players
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
@@ -6340,7 +6354,6 @@ func _test_worst_case_file_fit() -> void:
 	check(desk.sim.day == 1 and not desk._file_text.get_parsed_text().contains("(returning)") and desk._file_text.get_parsed_text().contains(String(worst["name"])), "after Start over, shift 1's named file has no '(returning)' tag")
 	desk.sim.cases[0] = first_real
 	desk._show_case()
-	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
@@ -6416,7 +6429,6 @@ func _test_label_budget() -> void:
 	check(checked == want_files, "budget label shown on every file of every shift (%d of %d)" % [checked, want_files])
 	check(tip_files == want_tips and want_tips >= 3, "budget label checked on every tip file (%d of %d)" % [tip_files, want_tips])
 	check(all_fit, "a label at the %s px budget fits every file at 1280x720 (tallest %s px of %s px)" % [REQUEST_LABEL_BUDGET_PX, tallest, desk._file_text.size.y])
-	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
@@ -6781,7 +6793,8 @@ func _test_desk_vitality_pips() -> void:
 					detail = "seed %d day %d file %d" % [20 + sd, desk.sim.day, desk.case_index + 1]
 				var want: String = desk.sim.years_line(c, desk.sim.years_after(c, "approve"))
 				desk._stamp("approve")
-				await create_timer(desk.TICK_TIME + 0.05).timeout
+				# MIGRATED (B2.6a, 2026-12-28): the first red and the first plain file run on the clock, the rest are stepped.
+				await _tick_by(desk, desk.TICK_TIME + 0.05, (reds if red else plains) == 1)
 				var ghost: Dictionary = desk.ghost_years()  # INTENT CHANGE (slice 1): exact, red kept, via the contract
 				ghost_ok = ghost_ok and ghost["line"] == want and bool(ghost["red"]) == red
 			var d := Content.directive_by_id(desk.sim.content, String(desk.sim.shift["directive"]))
@@ -6789,7 +6802,6 @@ func _test_desk_vitality_pips() -> void:
 			desk._directive_chosen(d["options"][0]["id"])
 	check(red_ok and reds > 0 and plains > 0, "pips UI: red files show their pips in citation red, others do not (%d red, %d plain) %s" % [reds, plains, detail])
 	check(ghost_ok, "pips UI: an approved file's pips tick down to what is left, keeping the red")
-	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
@@ -6868,12 +6880,12 @@ func _test_desk_pip_shapes() -> void:
 			await create_timer(desk.SLAM_TIME * 0.5).timeout
 			beat_ok = beat_ok and desk.ghost_years()["line"] == before
 			await create_timer(desk.TICK_TIME - desk.SLAM_TIME * 0.5 + 0.05).timeout
+			await process_frame  # timers fire before tweens (see _tick_by)
 			# INTENT CHANGE (item "Pip legend shows the ring shape", 2026-12-10): the leaving card also shows the
 			# legend's ring [img]; the count stays exact (PIPS + that one ring, which must be present when shown).
 			beat_ok = beat_ok and desk.ghost_years()["line"] == after and legend_rings == (1 if not desk.sim.years_as_number() and before.contains(ShiftSim.PIP_STAKE) else 0) and String(desk._ghost_text.text).count("[img ") == ShiftSim.PIPS + legend_rings
 	check(shapes_ok and files > 2, "pip shapes UI: every pip file shows %d tinted shapes and no pip glyph, contract line unchanged (%d files) %s" % [ShiftSim.PIPS, files, detail])
 	check(beat_ok and drains > 0, "pip shapes UI: an approval's pips hold until the stamp lands, then drain by TICK_TIME (%d drains)" % drains)
-	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
@@ -6897,6 +6909,7 @@ func _test_desk_visible_years() -> void:
 	var denials := 0
 	var detail := ""
 	var reveals := 0
+	var timed := {}
 	for day in SLICE_DAYS:
 		desk._show_intro()
 		desk._begin_cases()
@@ -6923,8 +6936,10 @@ func _test_desk_visible_years() -> void:
 			var want: String = desk.sim.years_line(c, desk.sim.years_after(c, verdict))
 			desk._stamp(verdict)
 			# MIGRATED (Direction B1.5, 2026-12-25): on a named citizen's file the years go down beside her ageing face, over AGE_TIME.
-			await create_timer((desk.SLAM_TIME + desk.AGE_TIME if desk._ageing else desk.TICK_TIME) + 0.05).timeout
-			await process_frame  # timers fire before tweens: after one slow frame (building a music phrase takes ~70 ms) the tick is still a step behind
+			# MIGRATED (B2.6a, 2026-12-28): each kind's first file (denied, approved, ageing; pips or number) runs on the clock, the rest are stepped.
+			var kind := ("ageing" if desk._ageing else verdict) + (" number" if desk.sim.years_as_number() else " pips")
+			await _tick_by(desk, (desk.SLAM_TIME + desk.AGE_TIME if desk._ageing else desk.TICK_TIME) + 0.05, not timed.has(kind))
+			timed[kind] = true
 			var ghost: String = desk.ghost_years()["line"]  # INTENT CHANGE (slice 1): exact, via the contract
 			if verdict == "approve":
 				approvals += 1
@@ -6945,13 +6960,14 @@ func _test_desk_visible_years() -> void:
 	desk._stamp("approve")
 	desk._stamp("approve")
 	await create_timer(desk.TICK_TIME + 0.05).timeout
+	await process_frame  # timers fire before tweens (see _tick_by)
 	var g2 := String(desk._ghost_text.text)
 	# INTENT CHANGE (Test contract slice 1): the counted-down years via desk.ghost_years() (exact).
 	check(desk.ghost_years()["line"] == desk.sim.years_line(c2, desk.sim.years_after(c2, "approve")) and g2.contains(String(c2["name"])) and not g2.contains(String(c1["name"]) + "[/b]"), "years UI: two fast approvals end on the second file's counted-down years")
 	check(notes, "years UI: Mira's file shows her note for the day")
 	check(ticked and approvals > 10, "years UI: an approved file's years tick down to what is left after the request (%d approvals)" % approvals)
+	check(timed.has_all(["approve pips", "approve number", "deny pips", "deny number"]) and (timed.has("ageing pips") or timed.has("ageing number")), "years UI: denied and approved files in both forms, and an ageing one, each ran on the clock (%s)" % [timed.keys()])
 	check(kept and denials > 10, "years UI: a denied file keeps its years (%d denials)" % denials)
-	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
@@ -7014,7 +7030,6 @@ func _test_mira_note_fit() -> void:
 		desk._directive_chosen(d["options"][0]["id"])
 	check(longest != "" and checked >= 40, "years UI: note fit ran with her longest note on every file (%d files)" % checked)
 	check(all_fit, "years UI: the worst-case file plus Mira's note (day 1: hers; later: the longest) and a 99.5-year line fits every file at 1280x720")
-	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
@@ -7217,7 +7232,6 @@ func _test_desk_death() -> void:
 		desk._stamp("deny")
 	desk._stamp("approve")
 	check(desk._glass_portrait.visible and not desk._glass_portrait.dead and not desk._ghost_portrait.dead, "death UI: a new run's first approval of Mira shows her in colour again")
-	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
@@ -9604,8 +9618,8 @@ func _test_desk_file_outline() -> void:
 		desk.sim = ShiftSim.new(Content.load_all(), 7)
 		desk._show_intro()
 		desk._begin_cases()
-		await _settle()
-		await _settle()
+		await process_frame  # B2.6a: two frames for the layout; the slide-in is stepped to its end, not waited for
+		await process_frame
 		desk._card_tween.custom_step(5.0)  # the slide-in is over: the card is at rest
 		var slot: Rect2 = desk._file_slot.get_global_rect()
 		var clip: Rect2 = desk._file_clip.get_global_rect()
@@ -11566,7 +11580,6 @@ func _test_track_objects() -> void:
 	GameSettings.large_text = was_large
 	GameSettings.reduced_motion = was_still
 	desk._apply_settings()
-	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
@@ -11633,7 +11646,6 @@ func _test_desk_tracks() -> void:
 	desk.sim.tracks = {"favor": 9, "trust": 8, "suspicion": 7}
 	desk._start_over()
 	check(desk.sim.tracks == ShiftSim.new(content, 1).tracks, "tracks (desk): Start over puts all three back")
-	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
@@ -11690,7 +11702,6 @@ func _test_desk_consent() -> void:
 	check(shown_ok, "desk consent: their words and the line about the rules show on their file, and that line on no other")
 	check(fit_ok, "desk consent: every line fits the file at both text sizes")
 	check(quiet_ok, "desk consent: no slip after either stamp, and the line under it is theirs")
-	await _settle()
 	desk._stamp_sound.stop()
 	desk._heartbeat.stop()
 	await process_frame
@@ -11928,7 +11939,6 @@ func _test_desk_forge() -> void:
 	open.call(4, 9)
 	desk._start_over()
 	check(not desk._forge.visible and not desk.sim.forge_ready and desk._approve.custom_minimum_size.x == desk.STAMP_SIZE.x, "desk forge: Start over takes it away")
-	await _settle()
 	desk._heartbeat.stop()
 	desk._stamp_sound.stop()
 	frame.queue_free()
@@ -12272,7 +12282,6 @@ func _test_desk_audit() -> void:
 	check(desk.sim.audit_log.is_empty() and desk.sim.audit_after == 0 and not desk.sim.audit_waits(), "desk audit: Start over forgets it")
 	GameSettings.large_text = was_large
 	desk._apply_settings()
-	await _settle()
 	desk._heartbeat.stop()
 	desk._stamp_sound.stop()
 	frame.queue_free()
@@ -14042,7 +14051,6 @@ func _test_desk_note() -> void:
 	check(desk.sim.note_text == "" and desk.sim.note_case == "" and desk.sim.notes_taken == 0, "desk note: Start over empties the pocket")
 	GameSettings.large_text = was_large
 	desk._apply_settings()
-	await _settle()
 	desk._heartbeat.stop()
 	desk._stamp_sound.stop()
 	frame.queue_free()
