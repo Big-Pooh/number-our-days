@@ -28,6 +28,7 @@
   "summary": {
     "title": "End of shift {day}",
     "files": "Approved {approved} of {total} files. Denied {denied}.",
+    "files_fast": "Approved {approved} of {total} files. Denied {denied}, {fast} by Fast-track.",
     "cited_file": "Cited: {name}, District {district}.",
     "clock": {
       "credits": {

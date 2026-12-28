@@ -69,7 +69,7 @@ const CLOCK_TICK_HOLD := 1.8  ## and how long it stays
 const CLOCK_RELABEL_HOLD := 3.0  ## the old "Your account" stays this long under the new "Your own years"
 const SUMMARY_EXTRA_H := 72.0  ## extra height of the end-of-shift card, for the clerk's own pay and costs
 const FUSE_STEP_MAX := 0.1  ## one frame never burns more of a fuse than this (a browser tab that was hidden, a hitch)
-const LATE_STAMP := 0.5  ## after a file approved itself, a stamp or an option meant for it is ignored this long
+const LATE_STAMP := 0.5  ## after a file stamped itself (its time ran out, or Fast-track), a stamp or an option meant for it is ignored this long
 const YEARS_SEP := "   -   "  ## between Wellness and the years line on a file
 ## Recalibration on a shift's intro card: per changed label, a line strikes through the old word,
 ## then the new word types in. Rows play one after another.
@@ -122,6 +122,7 @@ const KEY_APPROVE := KEY_A
 const KEY_DENY := KEY_D
 const KEY_FORGE := KEY_F
 const KEY_GLASS := KEY_G
+const KEY_NOTE := KEY_N
 ## The player's settings (GameSettings): these work at any moment, on every card; the start screen shows them as switches.
 const KEY_SOUND := KEY_M
 const KEY_MOTION := KEY_R
@@ -271,6 +272,8 @@ func _burn_fuse(delta: float) -> void:
 	_late_stamp = maxf(_late_stamp - delta, 0.0)
 	if not _overlay.visible and not _away and sim.tick_file(delta):
 		_stamp("approve", true)
+	elif not _overlay.visible and not _away and sim.tick_fast(delta):
+		_stamp("deny", false, true)
 	_update_fuse()
 
 
@@ -279,7 +282,7 @@ func _update_fuse() -> void:
 	_fuse.left = sim.fuse_left()
 	var short := sim.fuse_short()
 	if short:
-		_fuse.place_words(_file_portrait.custom_minimum_size.x + GAP if _file_portrait.visible else 0.0)
+		_fuse.place_words(_file_portrait.custom_minimum_size.x + GAP if _file_portrait.visible else 0.0, sim.fuse_words())
 	_fuse.short = short
 
 
@@ -838,6 +841,7 @@ func _build_file_slot() -> void:
 	# From calibration "years" the price is a link: hovering or clicking it plays a heartbeat.
 	_file_text.meta_hover_started.connect(_inspect_price)
 	_file_text.meta_clicked.connect(_inspect_price.bind("click"))
+	_file_text.meta_clicked.connect(func(meta: Variant) -> void: if String(meta) == "note": _take_note())
 	var hb: Dictionary = Content.load_all()["calibration"].get("heartbeat", {})
 	_heartbeat = Heartbeat.new(float(hb.get("volume_db", -4.0)))
 	_flat_hz = float(hb.get("flatline_hz", 0.0))
@@ -882,7 +886,7 @@ func _build_file_slot() -> void:
 	_file_mark = _mark_label(fholder)
 	_file_mark.add_theme_color_override("font_color", C_DEAD)
 	_file_mark.visible = false
-	_fuse = FileFuse.new(String(Content.load_all()["shifts"].get("conveyor", {}).get("soon", "")))
+	_fuse = FileFuse.new()
 	_file_card.add_child(_fuse)
 	_file_ghost.visible = false
 	_shake.add_child(_file_ghost)
@@ -1250,7 +1254,7 @@ func _citation_bbcode(slip: Dictionary, file_no: int, with_footer := true) -> St
 
 
 ## auto_line: the file approved itself (ShiftSim.auto_line); said first and in plain ink, and the slip then drops its
-## footer to make room. Without a citation the slip is not red.
+## footer to make room. Also what the Fast-track did. Without a citation the slip is not red.
 func _show_citation(slip: Dictionary, file_no: int, auto_line := "") -> void:
 	if _citation_tween:
 		_citation_tween.kill()
@@ -1487,6 +1491,8 @@ func handle_key(keycode: Key) -> bool:
 			return _press(_forge)
 		KEY_GLASS:
 			return _press(_glass_btn)
+		KEY_NOTE:
+			return _take_note()
 	return false
 
 
@@ -1568,6 +1574,8 @@ func _show_intro() -> void:
 	var rules_txt := "[b]Today's rules[/b]\n"
 	for r in shift.get("rules", []):
 		rules_txt += "- %s\n" % _bb_escape(String(r["text"]))
+	if sim.fast_ready:
+		rules_txt += "[i]%s[/i]" % _bb_escape(sim.fast_rule_line())
 	_rules_text.text = rules_txt
 	var changes_txt := ""
 	var change_lines := sim.rule_change_lines()
@@ -1619,7 +1627,11 @@ func _begin_cases() -> void:
 	_update_track_objects()
 	_lounge.start_loop()  # the music starts with the first shift's files and runs until Clock out
 	_show_case()
-	_show_consequence(sim.forge_notice())  # the third stamp has come, or gone
+	# The third stamp or the Fast-track has come, or gone. One line: a closed Fast-track goes first, because nothing else says so
+	# (an open one stands on the rules panel, a new stamp lies under the file).
+	var perk := sim.fast_notice()
+	var third := sim.forge_notice()
+	_show_consequence(perk if perk != "" and (third == "" or not sim.fast_ready) else third)
 
 
 func _show_case() -> void:
@@ -1677,15 +1689,19 @@ func _file_bb(c: Dictionary, level := "") -> String:
 		price = _bb_escape(price)
 	var txt := "[b]FILE %d / %d[/b]\n\n" % [case_index + 1, sim.cases.size()]
 	var note := sim.request_note(c)
-	# A file with the citizen's own words drops the spacer line above the request, so the note costs no height.
+	var folded := _folded_line(c)
+	# A file with the citizen's own words, or with a folded note, drops the spacer line above the request, so the note costs no height.
 	# "(returning)" only from shift 2: on shift 1 nobody at the desk has met her yet.
-	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] and sim.day >= 2 else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _years_bb(c, level), "" if note != "" else "\n"]
+	txt += "[b]%s[/b]%s\nAge %d   -   District %d\nWellness %d%s%s\n%s" % [_bb_escape(String(c["name"])), "  (returning)" if c["named"] and sim.day >= 2 else "", int(c["age"]), int(c["district"]), int(c["wellness"]), YEARS_SEP, _years_bb(c, level), "" if note != "" or folded != "" else "\n"]
 	txt += "Requests: [b]%s[/b]\nPrice: %s%s" % [_bb_escape(String(req["label"])), price, _pip_legend(c, level)]
 	if note != "":
 		txt += "\n[i]\"%s\"[/i]" % _bb_escape(note)
 	var consent := sim.consent_note(c)
 	if consent != "":
 		txt += "\n%s" % _bb_escape(consent)
+	if folded != "":
+		folded = "[i]%s[/i]" % _bb_escape(folded)
+		txt += "\n[color=#%s]%s[/color]" % [C_ACCENT.darkened(0.25).to_html(false), folded if sim.note_text != "" else "[url=note]%s[/url]" % folded]
 	var hint := sim.hint_for(case_index)
 	if hint != "":
 		txt += "\n\n[color=#%s][i]%s: %s[/i][/color]" % [C_ACCENT.darkened(0.25).to_html(false), _bb_escape(sim.hint_label()), _bb_escape(hint)]
@@ -1742,6 +1758,25 @@ func _inspect_price(meta: Variant, how := "hover") -> bool:
 	return started
 
 
+## The current file's line about a folded note; none on the demo's last shift, which has no evening to use it.
+func _folded_line(c: Dictionary) -> String:
+	return "" if DemoMode.ends_after(sim.content["shifts"], sim.day) else sim.note_line(c)
+
+
+## Pockets the note folded behind the current file (Direction B2.2b): N, or a click on its line. Its words take
+## the line's place. False (nothing happens) on any other file, under a card and while no file can be stamped.
+func _take_note() -> bool:
+	if _overlay.visible or _approve.disabled or _ageing or case_index >= sim.cases.size():  # _ageing: this file is not on the desk yet
+		return false
+	var c: Dictionary = sim.cases[case_index]
+	if _folded_line(c) == "" or not sim.take_note(c):
+		return false
+	_file_text.text = _file_bb(c, _file_level())
+	_request_fit()
+	SmokeTrace.say("note taken")
+	return true
+
+
 ## A pre-stamped file (sim.is_concluded) moves on by itself: recorded with sim.conclude (no score), its
 ## ghost leaves with the dead mark already on it (no slam, no sound, no flatline). Called by _conclude_tween;
 ## a test hook too.
@@ -1756,7 +1791,7 @@ func _conclude_current() -> void:
 	_stop_swap_type()
 	var old_text := String(_file_text.text)
 	var line := sim.consequence_line(sim.conclude(c))  # nobody stamped it: clears the line
-	if case_index > 0 or line != "":  # but the shift's first file leaves the word about the third stamp (_begin_cases)
+	if case_index > 0 or line != "":  # but the shift's first file leaves the word about the third stamp or the Fast-track (_begin_cases)
 		_show_consequence(line)
 	_play_stamp("concluded", old_text, 1.0, true)
 	_file_mark.visible = false
@@ -1771,13 +1806,13 @@ func _stop_conclude() -> void:
 		_conclude_tween = null
 
 
-## THE one way a file gets its verdict: a pressed stamp, or auto = its time ran out (_burn_fuse).
-func _stamp(verdict: String, auto := false) -> void:
+## THE one way a file gets its verdict: a pressed stamp, auto = its time ran out, or fast = the Fast-track denied it (_burn_fuse).
+func _stamp(verdict: String, auto := false, fast := false) -> void:
 	if case_index >= sim.cases.size():
 		return
 	if verdict == "forge" and not sim.forge_ready:
 		return
-	if _late_stamp > 0.0 and not auto:  # aimed at the file that just approved itself, not at this unread one
+	if _late_stamp > 0.0 and not auto and not fast:  # aimed at the file that just stamped itself, not at this unread one
 		return
 	if sim.clock_empty():  # the clerk is dead: nothing on this desk can be stamped again
 		return
@@ -1790,11 +1825,14 @@ func _stamp(verdict: String, auto := false) -> void:
 	var old_text := String(_file_text.text)
 	var old_wear := _file_portrait.wear if _file_portrait.visible else -1.0
 	var moved := sim.years_left(c) - sim.years_after(c, verdict)
-	var entry := sim.decide(c, verdict, auto)
-	if auto:
+	var entry := sim.decide(c, verdict, auto, fast)
+	if auto or fast:
 		_late_stamp = LATE_STAMP
 		_set_desk_enabled(false)  # lets go of a stamp button held down for this file; _show_case turns them on again
-		SmokeTrace.say("file %d approved itself" % (case_index + 1))
+		if auto:
+			SmokeTrace.say("file %d approved itself" % (case_index + 1))
+		else:
+			SmokeTrace.say("file %d fast-tracked" % (case_index + 1))
 	var dies := bool(entry["killed"])
 	if not _heartbeat.is_flatlining():
 		_heartbeat.stop()  # the next price beats at its own pace; a flatline plays out
@@ -1803,7 +1841,7 @@ func _stamp(verdict: String, auto := false) -> void:
 	if dies and sim.heartbeat_active():
 		_heartbeat.flatline(_flat_hz, _flat_s, _flat_gain)
 	var new_wear := sim.named_wear(String(c["citizen"])) if c["named"] else -1.0
-	_play_stamp(verdict, old_text, old_wear, dies, auto, moved, new_wear)
+	_play_stamp(verdict, old_text, old_wear, dies, auto or fast, moved, new_wear)
 	_tick_years(c, verdict, old_text)
 	_show_citation(sim.citation(entry), case_index + 1, sim.auto_line(entry, bool(entry["cited"])))
 	if case_index + 1 < sim.cases.size() or _citation.visible:

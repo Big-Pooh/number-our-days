@@ -47,7 +47,8 @@ var timer_mode := "normal":
 		_fuse_stretch = float(modes[mode])
 var _fuse_stretch := 1.0  ## how many times longer timer_mode makes a fuse last; 0 = it never burns
 var _soon_seconds := 0.0  ## conveyor.soon_seconds, read when a fuse is lit (fuse_short is asked every frame)
-var _open_case := {}  ## the file whose fuse burns; {} between files, under a stamp and on an untimed shift
+var _open_fast := false  ## the open file is on the Fast-track: its short hold burns instead (fast_file, tick_fast)
+var _open_case := {}  ## the file whose fuse burns; {} between files, under a stamp and, but for the Fast-track, on an untimed shift
 var history: Array = []  ## one entry per decision, for summaries and tests
 var directive_log: Array[Dictionary] = []  ## one {"day", "directive", "option"} per answered directive, for the ending recap
 var commission_earned := 0.0  ## years the Board has paid onto the clerk's clock this run (every APPROVE's cut)
@@ -59,6 +60,11 @@ var night_log: Array[Dictionary] = []  ## one {"day", "night", "rest", "tracks"}
 ## The forged stamp is on the desk this shift: the Unstamped trusted the clerk enough when it began (data/tracks.json forge).
 var forge_ready := false
 var _forge_was := false  ## and the shift before (forge_notice)
+var fast_ready := false  ## Fast-track is on this shift (data/tracks.json fast)
+var _fast_was := false  ## and the shift before (fast_notice)
+var note_case := ""  ## id of today's file with a note folded behind it (data/night.json note); "" = none
+var note_text := ""  ## that note's words, once the clerk has pocketed it today; good for this evening only
+var notes_taken := 0  ## this run (the next note says something else)
 var _evening := false  ## a shift has ended and its night is not chosen yet
 ## The inspector comes once this many of today's files are handled (data/audit.json); 0 = not today, or it is over.
 var audit_after := 0
@@ -88,11 +94,14 @@ func start_shift() -> Dictionary:
 	shift = Content.shift_for_day(content, day)
 	cases = CaseGen.make_cases(content, day, int(shift.get("cases", 6)), rng, named_years, shift.get("rules", []), int(shift.get("min_deny", 0)), bool(shift.get("deny_under_tips", false)), int(shift.get("doomed", 0)), used_names)
 	CaseGen.deal_consent(content, cases, shift.get("rules", []), int(shift.get("consent", 0)), calibration_id(), seed_value + day)
+	_fold_note()
 	peeked_this_shift = false
 	directive_done = false
 	_evening = false
 	_forge_was = forge_ready
 	forge_ready = not _forge_data().is_empty() and int(tracks.get("trust", 0)) >= int(_forge_data()["trust_min"])
+	_fast_was = fast_ready
+	fast_ready = not _fast_data().is_empty() and day >= int(_fast_data()["first"]) and int(tracks.get("favor", 0)) >= int(_fast_data()["favor_min"])
 	_roll_audit()
 	_close_file()
 	shift_start_compliance = int(scores["compliance"])
@@ -234,7 +243,7 @@ func conclude(case: Dictionary) -> Dictionary:
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": "concluded", "correct": "concluded", "delta": {},
 		"request": String(req.get("id", "")), "named": true, "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": "",  # same keys as decide()'s entry
-		"cited": false, "broken": [], "killed": false, "spared": false, "auto": false, "consent": false, "forged": false,
+		"cited": false, "broken": [], "killed": false, "spared": false, "auto": false, "consent": false, "forged": false, "fast": false,
 		"tracks": {},
 	}
 	history.append(entry)
@@ -306,8 +315,9 @@ func shift_summary() -> Array[String]:
 	var approved: int = n["approved"]
 	var total: int = n["total"]
 	var ruled: int = n["ruled"]  # a consent file earns no compliance, so a perfect shift cannot owe it
-	var files := String(sm.get("files", "Approved {approved} of {total} files."))
-	out.append(files.replace("{approved}", str(approved)).replace("{total}", str(total)).replace("{denied}", str(total - approved)))
+	var fast := history.filter(func(h: Dictionary) -> bool: return int(h["day"]) == day and bool(h.get("fast", false))).size()
+	var files := String(sm.get("files_fast" if fast > 0 else "files", "Approved {approved} of {total} files."))
+	out.append(files.replace("{fast}", str(fast)).replace("{approved}", str(approved)).replace("{total}", str(total)).replace("{denied}", str(total - approved)))
 	var cite_label := String(content["shifts"].get("citation_slip", {}).get("summary_label", "Citations"))
 	out.append("%s: %d" % [cite_label, citations_on_day(day)])
 	var mood := board_mood_line(int(scores["compliance"]) - shift_start_compliance, citations_on_day(day), ruled)
@@ -965,14 +975,20 @@ func file_seconds() -> float:
 	return maxf(float(shift.get("file_seconds", 0.0)), 0.0)
 
 
-## Lights the fuse of the file that just reached the desk. No fuse on an untimed shift, a concluded file (it moves on
+## Lights the fuse of the file that just reached the desk. No fuse on an untimed shift (only the Fast-track's hold), a concluded file (it moves on
 ## by itself), a file already stamped this shift, or once the clerk is dead. Once per file: a second call fills the fuse again.
 func open_file(case: Dictionary) -> void:
 	_close_file()
 	for h: Dictionary in history:
 		if int(h["day"]) == day and h["case"] == case["id"]:
 			return
-	if file_seconds() > 0.0 and not is_concluded(case) and not clock_empty():
+	if is_concluded(case) or clock_empty():
+		return
+	if fast_file(case):
+		_open_case = case
+		_open_fast = true
+		file_time_left = float(_fast_data()["hold_seconds"])
+	elif file_seconds() > 0.0:
 		_open_case = case
 		file_time_left = file_seconds()
 		_soon_seconds = float(content["shifts"].get("conveyor", {}).get("soon_seconds", 0.0))
@@ -983,7 +999,7 @@ func open_file(case: Dictionary) -> void:
 ## fuse runs out: the caller must then call decide(case, "approve", true), so the desk can ready the file for its stamp
 ## first. The time left over is dropped. No rng.
 func tick_file(delta: float) -> bool:
-	if _open_case.is_empty() or clock_empty() or _fuse_stretch <= 0.0:
+	if _open_case.is_empty() or _open_fast or clock_empty() or _fuse_stretch <= 0.0:
 		return false
 	file_time_left -= maxf(delta, 0.0) / _fuse_stretch
 	if file_time_left > 0.0:
@@ -994,23 +1010,34 @@ func tick_file(delta: float) -> bool:
 
 ## How much of the open file's fuse is left, 1 (just arrived) .. 0; 0 when no fuse burns. Pure.
 func fuse_left() -> float:
-	return 0.0 if _open_case.is_empty() or clock_empty() else clampf(file_time_left / file_seconds(), 0.0, 1.0)
+	return 0.0 if _open_case.is_empty() or clock_empty() else clampf(file_time_left / (float(_fast_data()["hold_seconds"]) if _open_fast else file_seconds()), 0.0, 1.0)
 
 
-## True while a fuse burns: a file lies open, the clerk lives and the timer is not off. Pure.
+## True while a fuse burns: a file lies open, the clerk lives and the timer is not off (Fast-track needs no timer). Pure.
 func fuse_burning() -> bool:
-	return not _open_case.is_empty() and not clock_empty() and _fuse_stretch > 0.0
+	return not _open_case.is_empty() and not clock_empty() and (_open_fast or _fuse_stretch > 0.0)
 
 
 ## True near the end of a burning fuse (data/shifts.json conveyor.soon_seconds at normal speed; x2 warns for twice as long). Pure.
 func fuse_short() -> bool:
-	return fuse_burning() and file_time_left <= _soon_seconds
+	return fuse_burning() and (_open_fast or file_time_left <= _soon_seconds)
+
+
+## The words on a file whose fuse is short: what happens next; "" while there is time. Pure.
+func fuse_words() -> String:
+	if not fuse_short():
+		return ""
+	return String(_fast_data()["soon"] if _open_fast else content["shifts"].get("conveyor", {}).get("soon", ""))
 
 
 ## What the desk says when a file approves itself (data/shifts.json conveyor.line, {name}); beside_slip: the shorter
 ## line_cited, next to a citation that already names the file (line_cited_favor when that citation cost Board Favor,
-## because the slip has no room for its footer then). Pure.
+## because the slip has no room for its footer then). A file the Fast-track denied: whose, and the rule it broke. Pure.
 func auto_line(entry: Dictionary, beside_slip := false) -> String:
+	if bool(entry.get("fast", false)):
+		for r: Dictionary in Content.shift_for_day(content, int(entry["day"])).get("rules", []):
+			if r["id"] in entry["broken"]:
+				return String(_fast_data()["line"]).replace("{name}", String(entry["name"])).replace("{rule}", String(r["text"]))
 	if not bool(entry.get("auto", false)):
 		return ""
 	var words: Dictionary = content["shifts"].get("conveyor", {})
@@ -1022,6 +1049,7 @@ func auto_line(entry: Dictionary, beside_slip := false) -> String:
 
 func _close_file() -> void:
 	_open_case = {}
+	_open_fast = false
 	file_time_left = 0.0
 
 
@@ -1030,7 +1058,9 @@ func _close_file() -> void:
 ## compliance or conscience, and it is never cited. What is left to weigh: their few years against their wish and the pay.
 ## "forge" (only while forge_ready, else {} and nothing happens): the Board reads an APPROVE, so compliance, citations and
 ## the quota do too, and history says "approve" with `forged`; but no years, pay, smog or conscience move, and Suspicion rises.
-func decide(case: Dictionary, verdict: String, auto := false) -> Dictionary:
+## `fast`: the Fast-track did (tick_fast was true): the clerk's own DENY in everything but the credit for saving a life.
+func decide(case: Dictionary, verdict: String, auto := false, fast := false) -> Dictionary:
+	assert(not fast or (verdict == "deny" and not auto))
 	assert(verdict == "approve" or (verdict in ["deny", "forge"] and not auto))
 	var forged := verdict == "forge"
 	if forged and not forge_ready:
@@ -1048,7 +1078,7 @@ func decide(case: Dictionary, verdict: String, auto := false) -> Dictionary:
 	var kills := approval_kills(case)  # read before named_years drops
 	var killed := real == "approve" and kills
 	# A stranger whose approval would have killed them, saved by this DENY (never Mira, never a cameo).
-	var spared := verdict == "deny" and kills and not bool(case.get("named", false)) and String(case.get("cameo", "")) == ""
+	var spared := verdict == "deny" and not fast and kills and not bool(case.get("named", false)) and String(case.get("cameo", "")) == ""
 	if real == "approve":
 		delta["planet"] = int(req["pollution"])
 		delta["clock"] = commission_for(case, auto)  # read before named_years drops
@@ -1072,7 +1102,7 @@ func decide(case: Dictionary, verdict: String, auto := false) -> Dictionary:
 		"day": day, "case": case["id"], "name": String(case.get("name", "")), "verdict": verdict, "correct": correct, "delta": delta,
 		"request": String(req.get("id", "")), "named": bool(case.get("named", false)), "citizen": String(case.get("citizen", "")),
 		"district": int(case.get("district", 0)), "cameo": String(case.get("cameo", "")),
-		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed, "spared": spared, "auto": auto, "consent": consent, "forged": forged,
+		"cited": verdict != correct, "broken": Rules.broken_rules(case, rules), "killed": killed, "spared": spared, "auto": auto, "consent": consent, "forged": forged, "fast": fast,
 		"years_before": years_left(case), "years_after": years_after(case, real),
 		"tracks": moved,
 	}
@@ -1295,7 +1325,7 @@ func choose_night(option_id: String) -> Dictionary:
 ## A night option's button words: what it does to the clerk's own clock is said beforehand, the rest is not. Pure.
 func night_label(option: Dictionary) -> String:
 	var n := _night_data()
-	var out := String(option.get("label", ""))
+	var out := String(option.get("label_note" if _by_note(option) else "label", ""))
 	var cost := -float(option.get("deltas", {}).get("clock", 0.0))
 	var rest := _night_rest(option)
 	if cost > 0.0:
@@ -1314,7 +1344,7 @@ func night_tired_line() -> String:
 	if not night_options().is_empty():
 		for o: Dictionary in _night_data()["options"]:
 			if _night_invited(o) and _night_too_dear(o):
-				return String(_night_data().get("tired", ""))
+				return String(_night_data().get("tired_note" if _by_note(o) else "tired", ""))
 	return ""
 
 
@@ -1330,7 +1360,9 @@ func night_answer() -> Array[String]:
 		if o["id"] != chosen["night"]:
 			continue
 		var been := night_log.filter(func(e: Dictionary) -> bool: return e["night"] == o["id"]).size()
-		out.append(String(o["first_time"] if been == 1 and o.has("first_time") else o.get("after", {}).get(str(day), "")))
+		out.append(String(o["first_time_note" if _by_note(o) else "first_time"] if been == 1 and o.has("first_time") else o.get("after", {}).get(str(day), "")))
+		if o.has("caught"):
+			out.append(_caught_line(o))
 		if o.has("rest"):
 			out.append(String(n["rested"]).replace("{n}", clock_amount(chosen["rest"])) if float(chosen["rest"]) > 0.0 else String(n["rested_full"]))
 			# Not a promise an audit could break tomorrow.
@@ -1357,7 +1389,61 @@ func _evening_spent() -> bool:
 
 
 func _night_invited(option: Dictionary) -> bool:
-	return int(tracks.get("trust", 0)) >= int(option.get("trust_min", 0))
+	return int(tracks.get("trust", 0)) >= int(option.get("trust_min", 0)) or _by_note(option)
+
+
+func _by_note(option: Dictionary) -> bool:
+	return note_text != "" and bool(option.get("by_note", false))
+
+
+## What the meet knows of a caught forgery whose citizen paid after all: the latest one, at the first meet since the run's
+## first such catch; "" at every other. Pure.
+func _caught_line(option: Dictionary) -> String:
+	var paid := audit_log.filter(func(a: Dictionary) -> bool: return a["result"] == "forged" and float(a["price"]) >= 0.05)
+	if paid.is_empty():
+		return ""
+	var since := night_log.filter(func(e: Dictionary) -> bool: return e["night"] == option["id"] and int(e["day"]) >= int(paid[0]["day"]))
+	if since.size() != 1:  # tonight's visit is in the log already
+		return ""
+	return String(option["caught"]).replace("{price}", clock_amount(paid.back()["price"])).replace("{name}", String(paid.back()["entry"]["name"]))
+
+
+# --- The folded note (data/night.json note; Direction B2.2b) ---
+
+## As a shift begins: a clerk nobody has invited yet finds a note behind one stranger's file, on a shift with an evening.
+## Never file 1, a consent file or a cameo; a file from District 4 first, where the note leads. No rng draws, and nothing on
+## the case itself, so the deal is what it was.
+func _fold_note() -> void:
+	note_case = ""
+	note_text = ""
+	var n := _night_data()
+	if not n.has("note") or day < int(n.get("first", 1)) or day >= LAST_DAY \
+		or not n["options"].any(func(o: Dictionary) -> bool: return bool(o.get("by_note", false)) and not _night_invited(o)):
+		return
+	var pool := cases.slice(1).filter(func(c: Dictionary) -> bool: return not bool(c["named"]) and not c.has("consent") and String(c.get("cameo", "")) == "")
+	var near := pool.filter(func(c: Dictionary) -> bool: return int(c["district"]) == int(n["note"]["district"]))
+	pool = pool if near.is_empty() else near
+	if not pool.is_empty():
+		note_case = String(pool[posmod(seed_value + day, pool.size())]["id"])
+
+
+## The clerk pockets the note behind this file: tonight they know where to go. False when there is none, it is taken, or its file has left.
+func take_note(case: Dictionary) -> bool:
+	if note_case == "" or note_text != "" or str(case.get("id", "")) != note_case \
+		or history.any(func(h: Dictionary) -> bool: return int(h["day"]) == day and str(h["case"]) == note_case):  # it left with its file
+		return false
+	var texts: Array = _night_data()["note"]["texts"]
+	note_text = String(texts[mini(notes_taken, texts.size() - 1)])
+	notes_taken += 1
+	return true
+
+
+## The line on a file with a note behind it: that there is something, or, once pocketed, what it says; "" on every other. Pure.
+func note_line(case: Dictionary) -> String:
+	if note_case == "" or str(case.get("id", "")) != note_case:
+		return ""
+	var n: Dictionary = _night_data()["note"]
+	return String(n["hidden"]) if note_text == "" else String(n["taken"]).replace("{text}", note_text)
 
 
 func _night_too_dear(option: Dictionary) -> bool:
@@ -1403,13 +1489,16 @@ func recap() -> Array[String]:
 	var approved := 0
 	var denied := 0
 	var forged := 0
+	var fast := 0
 	for h: Dictionary in history:
 		if h["verdict"] == "approve":
 			approved += 1
 			forged += 1 if bool(h.get("forged", false)) else 0
 		elif h["verdict"] == "deny":
 			denied += 1
-	out.append(String(rc.get("files_forged" if forged > 0 else "files", "")).replace("{approved}", str(approved)).replace("{denied}", str(denied)).replace("{forged}", str(forged)))
+			fast += 1 if bool(h.get("fast", false)) else 0
+	var denied_words := str(denied) if fast == 0 else String(rc["denied_fast"]).replace("{n}", str(denied)).replace("{fast}", str(fast))
+	out.append(String(rc.get("files_forged" if forged > 0 else "files", "")).replace("{approved}", str(approved)).replace("{denied}", denied_words).replace("{forged}", str(forged)))
 	var refused := 0
 	for dl: Dictionary in directive_log:
 		if bool(dl.get("defied", false)):
@@ -1453,7 +1542,7 @@ func late_change_line() -> String:
 		if h["verdict"] == "approve":
 			approved_on[int(h["day"])] = true
 		elif h["verdict"] == "deny":
-			if int(h["day"]) <= through:
+			if int(h["day"]) <= through or bool(h.get("fast", false)):  # nor did the clerk turn, if the Fast-track denied first
 				return ""
 			for d in range(1, through + 1):
 				if not approved_on.has(d):
@@ -1669,7 +1758,7 @@ func _roll_audit() -> void:
 func audit_pool() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for h: Dictionary in history:
-		if int(h["day"]) > day - int(_audit_data().get("shifts", 1)) and h["verdict"] != "concluded" and not bool(h["auto"]) and not h.has("audited"):
+		if int(h["day"]) > day - int(_audit_data().get("shifts", 1)) and h["verdict"] != "concluded" and not bool(h["auto"]) and not bool(h.get("fast", false)) and not h.has("audited"):
 			out.append(h)
 	return out
 
@@ -1784,6 +1873,49 @@ func audit_answer(found: Dictionary) -> Array[String]:
 	for i in out.size():
 		out[i] = out[i].replace("{n}", clock_amount(found["took"])).replace("{price}", clock_amount(found["price"])).replace("{name}", String(file["name"]))
 	return out
+
+
+# --- Fast-track, the Board's first perk (data/tracks.json fast; Direction B2.3b) ---
+
+func _fast_data() -> Dictionary:
+	return _tracks_data().get("fast", {})
+
+
+## True when the Board will deny this file for the clerk: it breaks one of today's rules, on a shift with the perk. Never
+## the shift's first file (it carries the day's new words), a named citizen, a cameo, a consent file, or the file with a
+## note behind it (the note would leave unseen). Pure.
+func fast_file(case: Dictionary) -> bool:
+	return fast_ready and case["id"] != cases[0]["id"] and str(case["id"]) != note_case and not bool(case.get("named", false)) \
+		and not bool(case.get("consent", false)) and String(case.get("cameo", "")) == "" and not Rules.broken_rules(case, shift.get("rules", [])).is_empty()
+
+
+## True while the open file waits for the Board's hand, not for its own time. Pure.
+func fast_open() -> bool:
+	return _open_fast and fuse_burning()
+
+
+## Burns that wait by `delta` seconds, as tick_file burns a fuse: twice as long when the timer is slow or off. The clerk may
+## stamp the file first. True exactly once: the caller must then call decide(case, "deny", false, true). No rng.
+func tick_fast(delta: float) -> bool:
+	if not fast_open():
+		return false
+	file_time_left -= maxf(delta, 0.0) / (_fuse_stretch if _fuse_stretch > 0.0 else 2.0)
+	if file_time_left > 0.0:
+		return false
+	_close_file()
+	return true
+
+
+## The line at the desk as a shift's files begin when the perk has come (found) or gone (lost); "" otherwise. Pure.
+func fast_notice() -> String:
+	if fast_ready == _fast_was:
+		return ""
+	return String(_fast_data()["found" if fast_ready else "lost"])
+
+
+## Its line on the rules panel while it is on; "" otherwise. Pure.
+func fast_rule_line() -> String:
+	return String(_fast_data()["rule"]) if fast_ready else ""
 
 
 # --- The forged stamp (data/tracks.json forge; Direction B2.3a) ---
