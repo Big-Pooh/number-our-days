@@ -24,9 +24,8 @@ var short := false:
 var words := Label.new()
 
 
-func _init(soon: String) -> void:
+func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	words.text = soon
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	words.visible = false
 	words.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -37,7 +36,8 @@ func _init(soon: String) -> void:
 
 
 ## Puts the words at the right end of the file's first line, `keep_right` px clear of the edge (a portrait stands there).
-func place_words(keep_right: float) -> void:
+func place_words(keep_right: float, said: String) -> void:
+	words.text = said
 	TextFit.set_size(words, "font_size", GameSkin.SLIP_FONT_LARGE if GameSettings.large_text else GameSkin.LABEL_FONT)
 	words.offset_right = -keep_right
 	words.offset_left = -keep_right

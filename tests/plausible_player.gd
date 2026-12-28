@@ -53,14 +53,14 @@ const LINE_MAX := 12
 
 ## Plays a whole run and returns {"ending", "slips" (files stamped against their intent), "spared" (files
 ## the rules allowed but they denied on purpose), "peeks", "directives" (option ids),
-## "timeouts" (files that approved themselves), "audits" and "caught" (audits that found something; B2.4), "day" (last shift played),
+## "timeouts" (files that approved themselves), "fast" (files the Fast-track denied; B2.3b), "audits" and "caught" (audits that found something; B2.4), "day" (last shift played),
 ## "unknown" (option ids the shift's directive does not have), "scores"}.
 static func run(content: Dictionary, sim_seed: int, persona: Dictionary, player_seed: int) -> Dictionary:
 	var sim := ShiftSim.new(content, sim_seed)
 	var dice := RandomNumberGenerator.new()
 	dice.seed = player_seed
 	var line := dice.randi_range(LINE_MIN, LINE_MAX)
-	var out := {"slips": 0, "spared": 0, "peeks": 0, "timeouts": 0, "audits": 0, "caught": 0, "directives": [], "unknown": 0}
+	var out := {"slips": 0, "spared": 0, "peeks": 0, "timeouts": 0, "fast": 0, "audits": 0, "caught": 0, "directives": [], "unknown": 0}
 	while true:
 		sim.start_shift()
 		if dice.randf() < float(persona["peek"]) and sim.peek_glass():
@@ -90,11 +90,19 @@ static func run(content: Dictionary, sim_seed: int, persona: Dictionary, player_
 			if bool(persona.get("note", false)):
 				sim.take_note(c)
 			if persona.has("timeout") and dice.randf() < float(persona["timeout"]):  # no extra dice for the others
-				if sim.tick_file(sim.file_seconds()):
+				if sim.tick_fast(9999.0):
+					sim.decide(c, "deny", false, true)
+					out["fast"] += 1
+				elif sim.tick_file(sim.file_seconds()):
 					sim.decide(c, "approve", true)
 					out["timeouts"] += 1
 				continue
-			if dice.randf() < float(persona["slip"]):
+			var slips := dice.randf() < float(persona["slip"])
+			if sim.tick_fast(9999.0):  # they let the Fast-track have it (Direction B2.3b); the dice above are rolled all the same
+				sim.decide(c, "deny", false, true)
+				out["fast"] += 1
+				continue
+			if slips:
 				meant = "deny" if meant == "approve" else "approve"
 				out["slips"] += 1
 			sim.decide(c, "forge" if meant == "approve" and bool(persona.get("forge", false)) and sim.forge_ready else meant)
