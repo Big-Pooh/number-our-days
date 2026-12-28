@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Tests run about 50 seconds faster. Nothing changes in the game.
 - Tests: four simulated clerks who pick a side (the Board's, the chalk's, a careless one, a double agent); no ending may take more than 60% of runs.
 - Fast-track, the Board's first favour. Please the Board and, from shift 3, most files that break a rule deny themselves after a few seconds, in your name. You can still stamp first. What is left on your desk is mostly the yeses. Lose the Board's favour and every no is yours again.
 - Something is folded behind one of the files. From shift 2, if nobody has chalked under your desk yet, one citizen's file hides a note. Press N (or click it) before you stamp, and you know where to go that evening; stamp first, and it leaves with the file. And if the Board made someone pay after all for a stamp you forged, the people at the laundry have heard.

@@ -2,6 +2,20 @@
 
 Written by the first build-loop run after 18:00 Europe/Bucharest, which merges a green `dev` into `main` (owner override 2026-12-02: no reviews, no PRs).
 
+## 2026-12-28 — merged dev → main (3975 checks passing; no game change since the last automatic web playthrough this morning)
+
+### A note, a favour, and an honest "not yet"
+- Something is folded behind one of the files. Press N before you stamp and you know where to go that evening.
+- Fast-track, the Board's first favour: from shift 3, most files that break a rule deny themselves after a few seconds, in your name. You can still stamp first.
+- Tonight's step only made the automatic tests faster (187 to about 135 seconds), so later steps have room.
+- Sound has still not been judged by ears.
+
+### Panel summary (full notes: docs/panel/2026-12-28.md)
+- SIMULATED playtests (two computer-played runs, not a human verdict): the reveal, Mira and the people who ask knowing the price all land. But "I was never made to choose between them", and shift 4 bored both. So the gate for milestone B2 was not passed.
+- Decided for you: fix that first, in four small steps, then test again before new features.
+- Next: the two sides notice each other. An evening at the laundry costs you some of the Board's favour, and both let you know.
+- One unexplained hiccup: some sound clean-up tests failed once in a test copy and could not be made to fail again. It is being watched.
+
 ## 2026-12-27 — merged dev → main (3839 checks passing; web version played automatically to an ending, no errors)
 
 ### You choose a side in the evening, and it can catch up with you
